@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Mão coletando</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#efe3cf;--fg:#2c2012;--pn:#dccfb5;--ac:#c4620f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1710;--fg:#f0e2c8;--pn:#33281b;--ac:#f08a2a}}
+:root[data-theme="dark"]{--bg:#1d1710;--fg:#f0e2c8;--pn:#33281b;--ac:#f08a2a}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 "Trebuchet MS",Verdana,sans-serif;overflow:hidden;position:relative}
+#stage{position:absolute;inset:0}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.ui{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:0 12px}
+button{font:inherit;color:var(--fg);background:var(--pn);border:2px solid transparent;padding:8px 16px;cursor:pointer;clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)}
+button[aria-pressed="true"]{background:var(--ac);color:#10170b;font-weight:bold}
+button:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+label{display:flex;gap:6px;align-items:center;margin-left:8px}
+h1{position:absolute;left:16px;top:calc(12px + env(safe-area-inset-top,0px));margin:0;font-size:22px}
+p.h{position:absolute;left:16px;top:calc(44px + env(safe-area-inset-top,0px));margin:0;font-size:13px;opacity:.75;max-width:60ch}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<h1>Mão coletando</h1>
+<p class="h">Clique na cena para coletar. O console expõe <code>hand.bones</code> para animar à mão.</p>
+<div class="ui">
+<button id="go">Coletar</button>
+<button id="loop" aria-pressed="true">Repetir</button>
+<button id="slow" aria-pressed="false">Câmera lenta</button>
+<label><input type="checkbox" id="ax"> Mostrar ossos</label>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE;
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const n=a=>(rnd()-.5)*2*a;
+
+// ---------- texturas 32x32 com ruído ----------
+function tex(fn,rep){
+  const c=document.createElement('canvas');c.width=c.height=32;
+  const x=c.getContext('2d'),im=x.createImageData(32,32);
+  for(let j=0;j<32;j++)for(let i=0;i<32;i++){const p=fn(i,j),k=(j*32+i)*4;im.data[k]=p[0];im.data[k+1]=p[1];im.data[k+2]=p[2];im.data[k+3]=255}
+  x.putImageData(im,0,0);
+  const t=new T.CanvasTexture(c);
+  t.magFilter=t.minFilter=T.NearestFilter;t.wrapS=t.wrapT=T.RepeatWrapping;
+  t.repeat.set(rep||6,1);t.encoding=T.sRGBEncoding;return t;
+}
+const M=(fn,rep,o)=>new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));
+const skin=M((x,y)=>{const v=n(9);return[214+v,160+v,122+v*.9]},3);
+const sleeve=M((x,y)=>{const v=n(8)+((x+y)%2?5:-5);return[128+v,90+v*.8,58+v*.6]});
+
+// ========== AJUSTES ==========
+const ALVO_X=0;        // 0 = centro da tela
+const ALVO_ALTURA=.25; // fração da altura, medida de baixo (use .75 para 1/4 a partir do topo)
+const DURACAO=.7;      // segundos da coleta inteira
+const DIST=.95;        // distância do ponto de coleta até os olhos
+
+const scene=new T.Scene(),axes=[],B={},V=(x,y,z)=>new T.Vector3(x,y,z),UP=V(0,1,0);
+function J(name,parent,x,y,z){const g=new T.Group();g.name=name;g.position.set(x||0,y||0,z||0);parent.add(g);B[name]=g;
+  const a=new T.AxesHelper(.035);a.visible=false;a.material.depthTest=false;a.renderOrder=10;g.add(a);axes.push(a);return g}
+function stretch(q,a,b){const d=b.clone().sub(a);q.position.copy(a).addScaledVector(d,.5);q.scale.y=d.length();q.quaternion.setFromUnitVectors(UP,d.normalize())}
+function bar(p,a,b,ra,rb,m){const q=new T.Mesh(new T.CylinderGeometry(rb,ra,1,6),m);stretch(q,a,b);p.add(q);return q}
+
+// ---------- mão direita articulada: palma para baixo, dedos apontando para -z ----------
+const hand=J('hand',scene);hand.scale.setScalar(1.4);
+bar(hand,V(0,0,.015),V(0,0,-.035),.04,.052,skin).scale.z=.55; // punho e base da palma
+const fingers=[['indicador',-.036,[.042,.03,.025]],['medio',-.012,[.047,.033,.026]],
+               ['anelar',.012,[.044,.031,.025]],['minimo',.035,[.035,.025,.022]]].map(([nome,x,len])=>{
+  bar(hand,V(x*.55,0,0),V(x,0,-.085),.022,.017,skin);
+  let p=hand;
+  const j=len.map((l,i)=>{const g=J(nome+(i+1),p,i?0:x,0,i?-len[i-1]:-.085),r=.0158-i*.0016;
+    bar(g,V(0,0,.004),V(0,0,-l),r,r*.88,skin);p=g;return g});
+  return{x,j};
+});
+const t1=J('polegar1',hand,-.033,-.008,-.012),t2=J('polegar2',t1,0,0,-.05);
+bar(t1,V(0,0,.01),V(0,0,-.05),.026,.018,skin);bar(t2,V(0,0,.004),V(0,0,-.037),.018,.014,skin);
+
+// o = abertura (0 relaxada, 1 aberta), c = fechamento (0 solta, 1 agarrando)
+function pose(o,c){
+  const mix=(r,a,f)=>{const x=r+(a-r)*o;return x+(f-x)*c};
+  fingers.forEach((f,i)=>{
+    f.j[0].rotation.set(mix(-.35-i*.07,.06,-1.15),mix(-f.x*1.5,-f.x*6,-f.x*.8),0);
+    f.j[1].rotation.x=mix(-.55,-.08,-1.4);
+    f.j[2].rotation.x=mix(-.35,-.06,-1.05);
+  });
+  t1.rotation.set(mix(-.25,0,-.6),mix(.55,1.1,.12),0);
+  t2.rotation.set(mix(-.3,-.05,-.55),mix(-.15,0,-.45),0);
+}
+
+// ---------- braço ----------
+const arm=new T.Group();scene.add(arm);
+const link=(ra,rb,m)=>{const q=new T.Mesh(new T.CylinderGeometry(rb,ra,1,6),m);arm.add(q);return q};
+const upper=link(.08,.06,sleeve),fore=link(.062,.039,skin),elbowM=link(.066,.066,sleeve);
+
+// ---------- cena ----------
+scene.add(new T.HemisphereLight(0xffffff,0x445533,.85));
+const sun=new T.DirectionalLight(0xfff0d0,.75);sun.position.set(-1,2,2);scene.add(sun);
+const rim=new T.DirectionalLight(0x88aaff,.3);rim.position.set(2,1,-2);scene.add(rim);
+const stage=document.getElementById('stage');
+const R=new T.WebGLRenderer({antialias:true,alpha:true});
+R.outputEncoding=T.sRGBEncoding;R.setClearColor(0,0);stage.appendChild(R.domElement);
+const cam=new T.PerspectiveCamera(60,1,.05,20);
+let halfW=1;const TAN=Math.tan(Math.PI/6);
+function size(){const w=stage.clientWidth,h=stage.clientHeight;R.setPixelRatio(Math.min(devicePixelRatio,2));R.setSize(w,h,false);cam.aspect=w/h;cam.updateProjectionMatrix();halfW=TAN*w/h}
+addEventListener('resize',size);size();
+
+const ez=x=>x*x*(3-2*x);
+function key(p,k){for(let i=1;i<k.length;i++)if(p<=k[i][0]){const a=k[i-1],b=k[i],u=ez((p-a[0])/(b[0]-a[0]));return a[1]+(b[1]-a[1])*u}return k[k.length-1][1]}
+
+const GRIP=V(0,-.032,-.082); // centro da mão fechada, levado até o alvo
+let time=0,start=.4,looping=true,speed=1;
+const qReach=new T.Quaternion().setFromEuler(new T.Euler(.72,.55,-.3,'YXZ'));
+const qOut=new T.Quaternion().setFromEuler(new T.Euler(.5,.9,-.6,'YXZ'));
+
+function update(){
+  let p=(time-start)/DURACAO;
+  if(looping&&p>1.6){start=time;p=0}
+  const on=p>=0&&p<1;
+  const go=on?key(p,[[0,0],[.42,1],[.6,1],[1,0]]):0;  // 0 fora da tela, 1 no alvo
+  const open=on?key(p,[[0,0],[.3,1],[1,1]]):0;
+  const close=on?key(p,[[0,0],[.42,0],[.56,1],[1,1]]):0;
+  pose(open,close);
+
+  const target=V(ALVO_X*halfW*DIST,(ALVO_ALTURA*2-1)*TAN*DIST,-DIST);
+  hand.quaternion.copy(qOut).slerp(qReach,go);
+  const grip=GRIP.clone().multiplyScalar(hand.scale.x).applyQuaternion(qReach);
+  const near=target.clone().sub(grip);                       // punho no momento de agarrar
+  const far=V(halfW*DIST+.3,-TAN*DIST-.25,-.7);              // canto inferior direito, fora da tela
+  hand.position.copy(far).lerp(near,go);
+  hand.position.y+=Math.sin(go*Math.PI)*.05;                 // leve arco no caminho
+  hand.visible=arm.visible=on;
+  hand.updateMatrixWorld(true);
+
+  const wrist=hand.localToWorld(V(0,0,.01));
+  const shoulder=V(halfW*.9+.25,-.85,0);
+  const elbow=wrist.clone().add(shoulder.clone().sub(wrist).setLength(.46));
+  stretch(upper,shoulder,elbow);stretch(fore,elbow,wrist);
+  elbowM.position.copy(elbow);elbowM.scale.y=.08;elbowM.quaternion.copy(fore.quaternion);
+
+}
+const clk=new T.Clock();
+(function frame(){time+=Math.min(clk.getDelta(),.05)*speed;update();R.render(scene,cam);requestAnimationFrame(frame)})();
+
+// ---------- UI ----------
+const $=id=>document.getElementById(id);
+const collect=()=>{const p=(time-start)/DURACAO;if(p<0||p>=1)start=time};
+$('go').onclick=collect;R.domElement.addEventListener('pointerdown',collect);
+$('loop').onclick=e=>{looping=!looping;e.target.setAttribute('aria-pressed',looping)};
+$('slow').onclick=e=>{speed=speed<1?1:.25;e.target.setAttribute('aria-pressed',speed<1)};
+$('ax').onchange=e=>axes.forEach(a=>a.visible=e.target.checked);
+window.hand={bones:B,coletar:collect,irPara(p){looping=false;speed=0;start=0;time=p*DURACAO}};
+</script>
+</body>
+</html>

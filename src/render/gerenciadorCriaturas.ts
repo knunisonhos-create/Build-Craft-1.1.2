@@ -1,0 +1,6563 @@
+/**
+ * Gerenciador de criaturas hexagonais, IA, ciclo dia/noite, combate e proteção da aldeia.
+ *
+ * - Usa cache compartilhado de texturas/materiais por espécie.
+ * - Analisa o bioma sob cada ponto candidato (mapa inicial ou streaming infinito).
+ * - Filtra monstros noturnos e diurnos automaticamente conforme a hora do dia.
+ * - Espalha bastante pombos (pousados e voando) e mantém monstros raros realmente raros.
+ * - Guardas da aldeia perseguem e derrotam monstros hostis próximos aos aldeões.
+ */
+
+import * as THREE from 'three';
+import { LISTA_BIOMAS } from '../dados/biomas';
+import type { AcampamentoBandidosPlanejado } from '../jogo/acampamentoBandidosLogica';
+import type { CasaNecromantePlanejada } from '../jogo/casaNecromanteLogica';
+import type { InfoCidadeMapa } from '../jogo/distribuicaoCidadesMundo';
+import {
+  ehCriaturaNoturna,
+  ehMonstroForte,
+} from '../jogo/habilidadesLogica';
+import {
+  obterParametrosEncontroInimigos,
+  type ParametrosEncontroInimigos,
+} from '../jogo/encontroInimigosLogica';
+import { gerarRotasNpcsCidadeMurada, type PlanoCidadeMurada } from './cidadeMurada';
+import {
+  CATALOGO_CRIATURAS,
+  obterCandidatasParaBioma,
+  type DefinicaoCriatura,
+  type TipoCriatura,
+} from './criaturas/catalogo';
+import {
+  criarCacheMateriaisEspecie,
+  descartarGeometriasCriatura,
+  type CacheMateriaisEspecie,
+  type InstanciaCriaturaHex,
+  type ModoAnimacaoCriatura,
+} from './criaturas/helpersHex';
+import {
+  calcularPoseMorte,
+  obterPosturaCriatura,
+} from './criaturas/morteLogica';
+import {
+  LIMITE_QUEDA_ABISMO_CRIATURA,
+  RAIO_PRIORIDADE_NPC_MONSTRO,
+  avaliarColisaoArmaMonstro,
+  intersecarSegmentoCilindroVertical,
+  obterTamanhoBandoCriatura,
+  sanitizarPosicaoEAlturaCriatura,
+  selecionarNpcAlvoMonstro,
+  testarAcertoCone,
+  testarContatoCorpoGolpe,
+} from './combateLogica';
+import { ALTURA_TOPO_PISO_LOJA, type VilaHexagonal } from './vila';
+import {
+  avaliarRotinaMorador,
+  criarMoradoresVilaNivel1,
+  escolherTufoCapinador,
+  gerarPontosPatrulhaCapinador,
+  impedirEntradaMonstroMureta,
+  type PapelMoradorVila,
+} from '../jogo/iaVilaLogica';
+import {
+  criarEstadoCaminhoAgente,
+  proximoWaypointAgente,
+  type ConsultaTilesPathfinder,
+  type EstadoCaminhoAgente,
+} from '../jogo/pathfinderTiles';
+import { criarMalhaEnxadaMao } from './criaturas/enxadaMao';
+import { criarMalhaPaMao } from './criaturas/paMao';
+import { desenharSpritePixelArtNoCanvas } from '../ui/pixelArtSprites';
+import type { TipoItemId } from '../jogo/inventarioLogica';
+import {
+  ehAnimalMedioCapturavel,
+  MAPA_PET_PARA_CRIATURA,
+} from '../jogo/gaiolaLogica';
+import {
+  MULTIPLICADOR_ESCALA_CORROMPIDO,
+  RAIO_AURA_CRISTAL_SOMBRIO,
+  calcularDanoCorrompido,
+  calcularEscalaCorrompida,
+  entidadeElegivelCorrupcaoCristal,
+  pontoDentroAuraCristalSombrio,
+  type PosicaoCristalSombrio,
+} from '../jogo/cristalSombrioLogica';
+import {
+  NOMES_ESPECIALIDADE_AJUDANTE,
+  chaveNpcAjudante,
+  contarGuardasEsperadosPorNivel,
+  deveMostrarTrianguloVerdeAjudante,
+  obterPeriodoDiaAjudante,
+  type EspecialidadeAjudanteVila,
+  type EstadoAjudanteVila,
+  type TarefaAjudanteVila,
+} from '../jogo/vilaProgressoLogica';
+
+export interface ResultadoAtaque {
+  uid: number;
+  tipo: TipoCriatura;
+  nome: string;
+  dano: number;
+  morreu: boolean;
+  x: number;
+  y: number;
+  z: number;
+  ehCriaturaMissao?: boolean;
+  missaoId?: string;
+  reacaoFazendeiro?: boolean;
+}
+
+export interface InfoAmostraMundoCriatura {
+  altura: number;
+  ehAgua: boolean;
+  biomaId: string;
+  tileId?: string;
+  /** Altura exata da superfície da água (mar = 0; rio/lago = topo do bloco de água). */
+  alturaAgua?: number;
+}
+
+export interface ContextoAtualizacaoCriaturas {
+  dt: number;
+  tempo: number;
+  hora: number;
+  /** Horas de jogo decorridas desde o início do mundo (Dia 1 = < 24 h). */
+  horasNoMundo?: number;
+  jogadorX: number;
+  jogadorY: number;
+  jogadorZ: number;
+  jogadorYaw?: number;
+  jogadorMorto: boolean;
+  /** Encantamento Sombrio: reduz raio de detecção de monstros pela metade. */
+  furtividadeJogador?: boolean;
+  modoAtivo: boolean;
+  isSoftwareGl: boolean;
+  usarSombras: boolean;
+  vila: VilaHexagonal;
+  outraVila?: VilaHexagonal;
+  vilasExtras?: Array<{ id: string; vila: VilaHexagonal }>;
+  acampamento?: { ativo: boolean; centroX: number; centroZ: number };
+  amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null;
+  resolverColisao?: (
+    x: number,
+    z: number,
+    footY: number,
+    altura: number,
+    raio: number,
+  ) => [number, number];
+  onDanoJogador: (dano: number, fonte: string) => void;
+  /** Busca um tufo de grama dentro da área da vila para os capinadores arrancarem. */
+  buscarGramaNaVila?: (cx: number, cz: number, raio: number) => { id: number; x: number; z: number } | null;
+  /** Remove um tufo de grama arrancado por um capinador da vila. */
+  arrancarGramaNaVila?: (id: number) => boolean;
+  /** Lista os tufos vivos dentro da área da vila (cada capinador escolhe um alcançável e não reservado). */
+  listarGramaNaVila?: (cx: number, cz: number, raio: number) => Array<{ id: number; x: number; z: number }>;
+  /** Consulta O(1) se um tufo alvo de capinador ainda está vivo. */
+  obterGramaPorId?: (id: number) => { id: number; x: number; z: number } | null;
+  /** Busca item de chão próximo (apenas para animação visual de ajudante perto do jogador). */
+  buscarRecursoChaoProximo?: (
+    cx: number,
+    cz: number,
+    raio: number,
+    subtipo?: 'pedra' | 'madeira',
+  ) => { id: number; x: number; z: number } | null;
+  /** Esconde visualmente um item coletado na animação do ajudante (sem contar estoque nem save). */
+  ocultarRecursoChaoVisual?: (id: number) => boolean;
+  /** Emite partículas de sementes jogadas pelo cuidador de galinhas. */
+  emitirParticulasSementes?: (x: number, y: number, z: number) => void;
+  /** Notifica quando o modo de combate da vila termina por fuga ou morte do jogador. */
+  onFimCombateVila?: () => void;
+  /** Notifica quando um aldeão/ajudante/guarda da vila é morto por monstros. */
+  onAldeaoMortoVila?: (evento: { vilaId: string; npcChave: string; nomeNpc: string }) => void;
+  /** Posições dos Cristais Sombrios ativos (não destruídos) no mundo carregado. */
+  cristaisSombrios?: ReadonlyArray<PosicaoCristalSombrio>;
+  /** Dispara eventos sonoros de ambiente/proximidade, combate e morte das criaturas. */
+  onSomCriatura?: (evento: {
+    fase: 'proximidade' | 'combate' | 'morte';
+    tipo: TipoCriatura;
+    uid: number;
+    x: number;
+    z: number;
+    distancia: number;
+  }) => void;
+  /** Disparado quando a criatura explode após ficar 2 s caída no chão (partículas e drops). */
+  onExplosaoMorte?: (evento: {
+    tipo: TipoCriatura;
+    x: number;
+    y: number;
+    z: number;
+    escala: number;
+    mortoPeloJogador: boolean;
+    ehAldeia: boolean;
+  }) => void;
+  /** Disparado quando o necromante hostil lança um projétil mágico em direção ao jogador. */
+  onDisparoMagiaNecromante?: (evento: {
+    origemX: number;
+    origemY: number;
+    origemZ: number;
+    alvoX: number;
+    alvoY: number;
+    alvoZ: number;
+    dano: number;
+  }) => void;
+  /** Efeito visual de invocação dos esqueletos pelo necromante. */
+  onInvocacaoNecromante?: (x: number, y: number, z: number) => void;
+  /** Disparado quando uma casa de necromante se torna hostil (fecha diálogo aberto). */
+  onNecromanteHostil?: (casaId: string) => void;
+}
+
+/** Raio do passeio pelo lado de fora da vila (fora das casas ~10.8, cerca 12.2 e da horta ~16.9). */
+export function raioPerimetroExternoVila(raioVila: number): number {
+  return Math.max(18.5, raioVila + 5.0);
+}
+
+const DIST_VACA_COMECAR_SEGUIR = 2.45;
+const DIST_VACA_PARAR_SEGUIR = 2.05;
+
+interface EntidadeAtiva {
+  uid: number;
+  def: DefinicaoCriatura;
+  inst: InstanciaCriaturaHex;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  vida: number;
+  ehAldeia: boolean;
+  faseAnim: number;
+  modoAnim: ModoAnimacaoCriatura;
+  alvoX: number;
+  alvoZ: number;
+  tempoDecisao: number;
+  cooldownAtaque: number;
+  tempoAtaqueAnim: number;
+  ataqueEmAndamento: boolean;
+  ataqueDuracao: number;
+  ataqueProgresso: number;
+  ataqueJaAcertou: boolean;
+  tempoVoo: number;
+  voando: boolean;
+  alturaVoo: number;
+  anguloVoo: number;
+  raioVoo: number;
+  knockX: number;
+  knockZ: number;
+  danoFlash: number;
+  flashAtivo: boolean;
+  matsOriginais: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
+  tempoFuga: number;
+  fugaOrigemX: number;
+  fugaOrigemZ: number;
+  fugaCurvaAng: number;
+  fugaCurvaDir: number;
+  fugaCurvaTimer: number;
+  fugaCurvaFreq: number;
+  origemX: number;
+  origemZ: number;
+  estadoHostil: 'patrulha' | 'perseguindo' | 'retornando';
+  tempoSemAcertarGolpe: number;
+  cooldownReagressao: number;
+  /** Tempo restante (s) em que a criatura foi provocada por um golpe do jogador e persegue mesmo de longe. */
+  tempoProvocado: number;
+  provocadoDeX: number;
+  provocadoDeZ: number;
+  cooldownCaca: number;
+  ySoloCache: number;
+  yAguaCache: number;
+  temAlturaAgua: boolean;
+  emAgua: boolean;
+  velY: number;
+  ultSoloX: number;
+  ultSoloZ: number;
+  ultSecoX: number;
+  ultSecoZ: number;
+  raioCorpo: number;
+  alturaCorpo: number;
+  centroCorpoY: number;
+  papelVila?: PapelMoradorVila;
+  casaVilaIdx?: number;
+  dormindoNaCasa: boolean;
+  mestreUid?: number;
+  cordaMesh?: THREE.Mesh;
+  tufoAlvoId?: number;
+  /** Capinador: posição do tufo alvo (para detectar quando ele sumiu) e controle de travamento. */
+  capinadorTravadoPor: number;
+  capinadorUltX: number;
+  capinadorUltZ: number;
+  capinadorTempoSemMato: number;
+  capinadorIgnorados?: Map<number, number>;
+  hortaCelulaIdx: number;
+  tempoTrabalhoVila: number;
+  anguloPasseioVila: number;
+  /** Vaca na corda: está caminhando para alcançar o condutor (histerese anti-tremor). */
+  seguindoMestre: boolean;
+  ultXSeguidor: number;
+  ultZSeguidor: number;
+  /** Caminho A* por tiles até o destino atual (waypoints). */
+  caminho: EstadoCaminhoAgente;
+  /** Direção lateral preferida ao contornar quina de pedra/barranco (evita zigue-zague). */
+  desvioLado?: 1 | -1;
+  /** Morador designado como NPC de Missões de Evento (fica parado perto da casa com '!' amarelo piscando). */
+  ehNpcMissaoEvento?: boolean;
+  /** Morador destinatário na segunda vila distante (missão de mensagem). */
+  ehNpcOutraVila?: boolean;
+  /** Identificador da vila a que este NPC pertence ('principal' | 'outra'). */
+  vilaId?: string;
+  /** Chave única do NPC na vila para rastreamento de morte e reposição após 2 dias. */
+  npcChave?: string;
+  /** Turno de patrulha quando é guarda ('dia' | 'noite'). */
+  turnoGuarda?: 'dia' | 'noite';
+  /** NPC ajudante desbloqueado nos níveis 3, 4, 6 e 7 da vila. */
+  ehCidadeNpc?: boolean;
+  ehGuardaEstaticoCidade?: boolean;
+  ehVendedorCidade?: boolean;
+  ehEsqueletoCidade?: boolean;
+  cidadeId?: string;
+  cidadeNome?: string;
+  cidadeCentroX?: number;
+  cidadeCentroZ?: number;
+  cidadeRaioPatrulha?: number;
+  cidadePontosPatrulha?: Array<{ x: number; z: number }>;
+  cidadePatrulhaIdx?: number;
+  cidadePausaRestante?: number;
+  yawFixo?: number;
+  ehNpcAjudante?: boolean;
+  ajudanteId?: string;
+  especialidadeAjudante?: EspecialidadeAjudanteVila;
+  tarefaAjudante?: TarefaAjudanteVila | null;
+  mostrarTrianguloAjudante?: boolean;
+  paAnexada?: THREE.Object3D;
+  marcadorRecursoSprite?: THREE.Sprite;
+  alvoAguaX?: number;
+  alvoAguaZ?: number;
+  tempoBuscaAgua?: number;
+  /** Tempo restante de fuga de volta para a vila após ataque de monstro. */
+  tempoFugaVila?: number;
+  /** Se a vila possui pelo menos 1 forno construído pelo jogador (para o Construtor de Tijolos). */
+  temFornoVila?: boolean;
+  /** Índice do forno alvo na manhã do Construtor de Tijolos (Nível 7). */
+  fornoAlvoIdx?: number;
+  /** Alvo apenas visual para animação de coleta do ajudante quando o jogador está por perto. */
+  alvoVisualColetaId?: number;
+  alvoVisualColetaTipo?: 'pedra' | 'madeira' | 'fibra_grama';
+  /** Marcador vermelho de raiva acima da cabeça após furto na horta. */
+  marcadorBravo?: THREE.Group;
+  /** Quando true, o aldeão corre até o jogador, acerta 1 golpe e volta à rotina. */
+  ataqueUnicoPendente?: boolean;
+  /** Quando true, o NPC (agricultor ou guarda) está em modo combate contínuo da vila. */
+  furiaVila?: boolean;
+  /** Criatura gerada por uma Missão de Evento (não desaparece fora de horário nem despawna cedo). */
+  ehCriaturaMissao?: boolean;
+  /** Identificador da missão de evento à qual esta criatura pertence. */
+  missaoId?: string;
+  /** Marcador 3D de ponto de exclamação amarelo ('!') ou triângulo verde flutuando sobre a cabeça do NPC. */
+  marcadorExclamacao?: THREE.Group;
+  /** Estado de lã das ovelhas (true = pronta para podar, false = tosquiada). */
+  comLa?: boolean;
+  /** Hora acumulada do mundo em que a ovelha foi tosquiada (a lã volta após 12h). */
+  horaTosquia?: number;
+  /** Cooldown individual (s) para emissão sonora ambiente/proximidade. */
+  cooldownSomProximidade: number;
+  /** Controla entrada imediata no raio de 40 tiles para tocar som do monstro junto com a trilha de tensão. */
+  estavaNoRaioSom: boolean;
+  /** True quando a criatura foi corrompida pela aura de um Cristal Sombrio (2× tamanho, 2× dano, hostil). */
+  corrompidoCristal?: boolean;
+  /** Aura rosa brilhante anexada ao corpo quando corrompida por um Cristal Sombrio. */
+  auraCristalSprite?: THREE.Sprite;
+  /** Mapeia materiais clonados com brilho rosa para restaurar após flash de dano. */
+  matsCorrompidos?: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
+  tempoLento?: number;
+  tempoPreso?: number;
+  tempoQueima?: number;
+  tempoVeneno?: number;
+  accDoTMagico?: number;
+  morrendo?: boolean;
+  tempoMorte?: number;
+  ladoQuedaMorte?: 1 | -1;
+  yInicialMorte?: number;
+  ySoloMorte?: number;
+  mortoPeloJogador?: boolean;
+  /** Morador estranho e corcunda da Casa do Necromante (abre troca de ossos). */
+  ehNpcNecromante?: boolean;
+  casaNecromanteId?: string;
+  /** Bandido fixo do Acampamento de Bandidos (hostil dia e noite, não despawna ao amanhecer). */
+  ehBandidoAcampamento?: boolean;
+  acampamentoBandidosId?: string;
+  /** Esqueleto pacífico que acompanha a Casa do Necromante e nunca ataca o jogador. */
+  ehEsqueletoAmigoNecromante?: boolean;
+  /** Esqueleto invocado pelo adorno `esqueleto_ajudante` ou Pet equipado: segue o jogador e ajuda em combate. */
+  ehAjudanteEsqueletoJogador?: boolean;
+  petItemId?: TipoItemId | null;
+  danoPet?: number;
+  cooldownAjudanteAtaque?: number;
+  /** Quando verdadeiro, o necromante está hostil e lança magia no jogador. */
+  necromanteHostil?: boolean;
+  cooldownMagiaNecromante?: number;
+  /** Animal passivo laçado pela corda do jogador (segue o jogador). */
+  lacoJogador?: boolean;
+  /** Animal passivo preso em uma árvore ou cerca da vila por uma corda. */
+  ancoraCorda?: { x: number; y: number; z: number };
+}
+
+function calcularRaioCorpo(def: DefinicaoCriatura): number {
+  let base = 0.44;
+  if (def.id === 'pombo' || def.id === 'galinha') base = 0.28;
+  else if (def.id === 'aldeao' || def.id === 'aldea' || def.id === 'guarda' || def.id === 'esqueleto') base = 0.45;
+  else if (def.id === 'lobisomem_quad' || def.id === 'crocodilo' || def.id === 'escorpiao') base = 0.56;
+  else if (def.id === 'verme_areia') base = 0.82;
+  else if (def.id === 'troll' || def.id === 'monstro_pantano') base = 0.50;
+  return Math.max(0.28, Math.min(0.95, base * Math.max(0.85, def.escala * 0.92)));
+}
+
+const TEMPO_PROVOCADO_SEG = 30;
+const RAIO_ALERTA_MATILHA = 15;
+const CRIATURAS_DE_MATILHA: ReadonlySet<string> = new Set(['goblin', 'goblin_neve', 'lobo', 'lobisomem_quad', 'lobisomem_bipe', 'formiga']);
+const CRIATURAS_GOLPE_DIAGONAL: ReadonlySet<string> = new Set(['troll', 'monstro_neves']);
+const RAIO_SPAWN_MIN = 25;
+const RAIO_SPAWN_MAX = 75;
+const RAIO_MIN_HOSTIL_JOGADOR = 55;
+const RAIO_SPAWN_HOSTIL_MAX = 100;
+const RAIO_DESPAWN = 125;
+const RAIO_SEGURO_ACAMPAMENTO = 24;
+const RAIO_SEGURO_VILA = 20;
+const DIST_ANIM_COMPLETA_SQ = 34 * 34;
+const COOLDOWN_DANO_JOGADOR = 0.85;
+const TEMPO_DESISTENCIA_PADRAO = 30;
+const COOLDOWN_REAGRESSAO_SEG = 6.5;
+const RAIO_CACA_RAPOSA = 10;
+const RAIO_CACA_LOBO = 12;
+const DESVIOS_FUGA = [
+  0,
+  Math.PI / 4,
+  -Math.PI / 4,
+  Math.PI / 2,
+  -Math.PI / 2,
+  (3 * Math.PI) / 4,
+  -(3 * Math.PI) / 4,
+] as const;
+
+function normalizarAngulo(a: number): number {
+  let r = a;
+  while (r > Math.PI) r -= Math.PI * 2;
+  while (r < -Math.PI) r += Math.PI * 2;
+  return r;
+}
+
+function aproximarAngulo(atual: number, alvo: number, passo: number): number {
+  const diff = normalizarAngulo(alvo - atual);
+  if (Math.abs(diff) <= passo) return alvo;
+  return atual + Math.sign(diff) * passo;
+}
+
+export class GerenciadorCriaturas {
+  readonly grupo = new THREE.Group();
+  private readonly entidades: EntidadeAtiva[] = [];
+  private readonly cachesPorEspecie = new Map<TipoCriatura, CacheMateriaisEspecie>();
+  private readonly dimensoesPorEspecie = new Map<TipoCriatura, { altura: number; centroY: number }>();
+  private readonly matFlashDano = new THREE.MeshPhongMaterial({
+    color: 0xff6b5a,
+    emissive: 0xff2211,
+    emissiveIntensity: 0.72,
+    flatShading: true,
+    shininess: 0,
+  });
+  private proximoUid = 1;
+  private acumuladorSpawn = 0;
+  private cooldownSpawnHostil = 18;
+  private cooldownGlobalDano = 0;
+  private aldeiaPopulada = false;
+  private frameCount = 0;
+  private exclamacaoMissaoAtiva = true;
+  private exclamacaoMissaoPorVila = new Map<string, boolean>([['principal', true]]);
+  private exclamacaoOutraVilaAtiva = false;
+  private outraVilaPopulada = false;
+  private vilasPopuladasSet = new Set<string>();
+  private readonly cidadesPopuladasSet = new Set<string>();
+  private readonly cidadesSeguras: Array<{ cidadeId: string; x: number; z: number; raio: number }> = [];
+  private mortosNpcChavesPorVila = new Map<string, Set<string>>();
+  private furiaVilaId: string | null = null;
+  private vilaInvadidaPrincipal = false;
+  private vilaInvadidaOutra = false;
+  private vilasInvadidasSet = new Set<string>();
+  private cacheTexturasIconeRecurso = new Map<string, THREE.CanvasTexture>();
+  private readonly cacheMateriaisCorrompidos = new Map<THREE.Material, THREE.Material>();
+  private texAuraCristal: THREE.CanvasTexture | null = null;
+  private matAuraCristal: THREE.SpriteMaterial | null = null;
+  private readonly casasNecromantePopuladas = new Set<string>();
+  private readonly casasNecromanteHostis = new Set<string>();
+  private readonly acampamentosBandidosPopulados = new Set<string>();
+  private readonly vilarejosRuinasPopulados = new Set<string>();
+  private readonly invocacoesPendentesNecromante: Array<{
+    casaId: string;
+    jogadorX: number;
+    jogadorZ: number;
+  }> = [];
+  private ajudanteEsqueletoUid: number | null = null;
+  private petEquipadoItemId: TipoItemId | null = null;
+  private habDanoNoturnoMult = 1;
+  private habDanoChefeMult = 1;
+  private ehNoiteAtual = false;
+  private domadorMult = 1;
+
+  definirBonusCombateHabilidades(opcoes: {
+    danoNoturnoMult?: number;
+    danoChefeMult?: number;
+    ehNoite?: boolean;
+  }): void {
+    if (opcoes.danoNoturnoMult !== undefined) {
+      this.habDanoNoturnoMult =
+        Number.isFinite(opcoes.danoNoturnoMult) && opcoes.danoNoturnoMult >= 1
+          ? opcoes.danoNoturnoMult
+          : 1;
+    }
+    if (opcoes.danoChefeMult !== undefined) {
+      this.habDanoChefeMult =
+        Number.isFinite(opcoes.danoChefeMult) && opcoes.danoChefeMult >= 1
+          ? opcoes.danoChefeMult
+          : 1;
+    }
+    if (opcoes.ehNoite !== undefined) {
+      this.ehNoiteAtual = opcoes.ehNoite;
+    }
+  }
+
+  definirDomadorMult(mult: number): void {
+    this.domadorMult = Number.isFinite(mult) && mult >= 1 ? mult : 1;
+  }
+
+  private calcularDanoContraEntidade(danoBase: number, e: EntidadeAtiva): number {
+    if (danoBase <= 0) return 0;
+    const multChefe = ehMonstroForte(e.def.id) ? this.habDanoChefeMult : 1;
+    const multNoturno =
+      this.ehNoiteAtual || ehCriaturaNoturna(e.def.id) ? this.habDanoNoturnoMult : 1;
+    return Math.max(1, Math.round(danoBase * multChefe * multNoturno));
+  }
+  private filaAldeia: Array<{
+    tipo: TipoCriatura;
+    x: number;
+    z: number;
+    raio: number;
+    ang: number;
+    papelVila?: PapelMoradorVila;
+    casaVilaIdx?: number;
+    vincularAoPapel?: PapelMoradorVila;
+    ehNpcMissaoEvento?: boolean;
+    ehNpcOutraVila?: boolean;
+    npcChave?: string;
+    turnoGuarda?: 'dia' | 'noite';
+    vilaId?: string;
+  }> = [];
+
+  private obterCache(tipo: TipoCriatura): CacheMateriaisEspecie {
+    let c = this.cachesPorEspecie.get(tipo);
+    if (!c) {
+      c = criarCacheMateriaisEspecie();
+      this.cachesPorEspecie.set(tipo, c);
+    }
+    return c;
+  }
+
+  limpar(): void {
+    for (const e of this.entidades) {
+      if (e.cordaMesh) {
+        this.grupo.remove(e.cordaMesh);
+        e.cordaMesh.geometry.dispose();
+        (e.cordaMesh.material as THREE.Material).dispose();
+      }
+      if (e.marcadorRecursoSprite) {
+        e.inst.root.remove(e.marcadorRecursoSprite);
+        e.marcadorRecursoSprite.material.dispose();
+        e.marcadorRecursoSprite = undefined;
+      }
+      if (e.auraCristalSprite) {
+        e.inst.root.remove(e.auraCristalSprite);
+        e.auraCristalSprite = undefined;
+      }
+      e.matsCorrompidos?.clear();
+      this.grupo.remove(e.inst.root);
+      descartarGeometriasCriatura(e.inst.root);
+    }
+    this.entidades.length = 0;
+    this.filaAldeia.length = 0;
+    this.aldeiaPopulada = false;
+    this.outraVilaPopulada = false;
+    this.vilasPopuladasSet.clear();
+    this.cidadesPopuladasSet.clear();
+    this.casasNecromantePopuladas.clear();
+    this.casasNecromanteHostis.clear();
+    this.acampamentosBandidosPopulados.clear();
+    this.vilarejosRuinasPopulados.clear();
+    this.invocacoesPendentesNecromante.length = 0;
+    this.ajudanteEsqueletoUid = null;
+    this.petEquipadoItemId = null;
+    this.cidadesSeguras.length = 0;
+    this.mortosNpcChavesPorVila.clear();
+    this.vilasInvadidasSet.clear();
+    this.cooldownGlobalDano = 0;
+    this.acumuladorSpawn = 0;
+    this.cooldownSpawnHostil = 18;
+  }
+
+  /** Registra uma cidade habitada como zona totalmente segura (nenhum monstro pode nascer ou permanecer nela). */
+  registrarCidadeSegura(cidadeId: string, x: number, z: number, raio: number): void {
+    const idx = this.cidadesSeguras.findIndex((c) => c.cidadeId === cidadeId);
+    if (idx >= 0) {
+      this.cidadesSeguras[idx] = { cidadeId, x, z, raio };
+    } else {
+      this.cidadesSeguras.push({ cidadeId, x, z, raio });
+    }
+    for (let i = this.entidades.length - 1; i >= 0; i--) {
+      const e = this.entidades[i];
+      if ((e.def.comportamento === 'hostil' || e.corrompidoCristal) && !e.ehAldeia && !e.ehEsqueletoCidade) {
+        const dx = e.x - x;
+        const dz = e.z - z;
+        if (dx * dx + dz * dz <= raio * raio) {
+          this.removerEntidade(i);
+        }
+      }
+    }
+  }
+
+  private estaEmCidadeSegura(sx: number, sz: number): boolean {
+    for (let i = 0; i < this.cidadesSeguras.length; i++) {
+      const c = this.cidadesSeguras[i];
+      const dx = sx - c.x;
+      const dz = sz - c.z;
+      if (dx * dx + dz * dz <= c.raio * c.raio) return true;
+    }
+    return false;
+  }
+
+  private obterDimensoesEspecie(
+    tipo: TipoCriatura,
+    inst: InstanciaCriaturaHex,
+    def: DefinicaoCriatura,
+  ): { altura: number; centroY: number } {
+    const cached = this.dimensoesPorEspecie.get(tipo);
+    if (cached) return cached;
+    const fallbackAlt = def.id === 'pombo' || def.id === 'galinha' ? 0.65 : 1.5;
+    const sx = inst.root.scale.x;
+    const sy = inst.root.scale.y;
+    const sz = inst.root.scale.z;
+    const px = inst.root.position.x;
+    const py = inst.root.position.y;
+    const pz = inst.root.position.z;
+    const rx = inst.root.rotation.x;
+    const ry = inst.root.rotation.y;
+    const rz = inst.root.rotation.z;
+    inst.root.position.set(0, 0, 0);
+    inst.root.rotation.set(0, 0, 0);
+    inst.root.scale.set(1, 1, 1);
+    inst.atualizar(0, 'idle');
+    inst.root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(inst.root);
+    inst.root.position.set(px, py, pz);
+    inst.root.rotation.set(rx, ry, rz);
+    inst.root.scale.set(sx, sy, sz);
+    let dims = { altura: fallbackAlt, centroY: fallbackAlt * 0.5 };
+    if (!box.isEmpty() && Number.isFinite(box.min.y) && Number.isFinite(box.max.y)) {
+      const h = box.max.y - box.min.y;
+      if (h > 0.1) {
+        dims = {
+          altura: h,
+          centroY: (box.min.y + box.max.y) * 0.5,
+        };
+      }
+    }
+    this.dimensoesPorEspecie.set(tipo, dims);
+    return dims;
+  }
+
+  private criarEntidade(
+    tipo: TipoCriatura,
+    x: number,
+    z: number,
+    yBase: number,
+    ehAldeia: boolean,
+    usarSombras: boolean,
+  ): EntidadeAtiva {
+    const def = CATALOGO_CRIATURAS[tipo];
+    const cache = this.obterCache(tipo);
+    const inst = def.criarModelo(cache, usarSombras);
+    const dims = this.obterDimensoesEspecie(tipo, inst, def);
+    inst.root.scale.setScalar(def.escala);
+    const voandoInicial = Boolean(def.voa && (tipo === 'harpia' || Math.random() < 0.65));
+    const alturaVoo = def.voa
+      ? (def.alturaVooMin ?? 2.5) + Math.random() * ((def.alturaVooMax ?? 6.5) - (def.alturaVooMin ?? 2.5))
+      : 0;
+    const y = voandoInicial ? yBase + alturaVoo : yBase;
+    const yaw = Math.random() * Math.PI * 2;
+    inst.root.position.set(x, y, z);
+    inst.root.rotation.y = yaw;
+    this.grupo.add(inst.root);
+
+    const entidade: EntidadeAtiva = {
+      uid: this.proximoUid++,
+      def,
+      inst,
+      x,
+      y,
+      z,
+      yaw,
+      vida: def.vida,
+      ehAldeia,
+      faseAnim: Math.random() * 100,
+      modoAnim: voandoInicial ? 'fly' : 'idle',
+      alvoX: x,
+      alvoZ: z,
+      tempoDecisao: 0.4 + Math.random() * 3.0,
+      cooldownAtaque: 0,
+      tempoAtaqueAnim: 0,
+      ataqueEmAndamento: false,
+      ataqueDuracao: 0.68,
+      ataqueProgresso: 0,
+      ataqueJaAcertou: false,
+      tempoVoo: 3 + Math.random() * 7,
+      voando: voandoInicial,
+      alturaVoo,
+      anguloVoo: Math.random() * Math.PI * 2,
+      raioVoo: 6 + Math.random() * 9,
+      knockX: 0,
+      knockZ: 0,
+      danoFlash: 0,
+      flashAtivo: false,
+      matsOriginais: new Map(),
+      tempoFuga: 0,
+      fugaOrigemX: x,
+      fugaOrigemZ: z,
+      fugaCurvaAng: 0,
+      fugaCurvaDir: Math.random() < 0.5 ? -1 : 1,
+      fugaCurvaTimer: 0.7 + Math.random() * 0.8,
+      fugaCurvaFreq: 2.2 + Math.random() * 1.6,
+      origemX: x,
+      origemZ: z,
+      estadoHostil: 'patrulha',
+      tempoSemAcertarGolpe: 0,
+      cooldownReagressao: 0,
+      tempoProvocado: 0,
+      provocadoDeX: 0,
+      provocadoDeZ: 0,
+      cooldownCaca: 0,
+      ySoloCache: yBase,
+      yAguaCache: yBase,
+      temAlturaAgua: false,
+      emAgua: false,
+      velY: 0,
+      ultSoloX: x,
+      ultSoloZ: z,
+      ultSecoX: x,
+      ultSecoZ: z,
+      raioCorpo: calcularRaioCorpo(def),
+      alturaCorpo: dims.altura,
+      centroCorpoY: dims.centroY,
+      dormindoNaCasa: false,
+      hortaCelulaIdx: 0,
+      tempoTrabalhoVila: 0,
+      capinadorTravadoPor: 0,
+      capinadorUltX: x,
+      capinadorUltZ: z,
+      capinadorTempoSemMato: 0,
+      anguloPasseioVila: yaw,
+      seguindoMestre: false,
+      ultXSeguidor: x,
+      ultZSeguidor: z,
+      caminho: criarEstadoCaminhoAgente(),
+      comLa: def.id === 'ovelha' ? true : undefined,
+      horaTosquia: undefined,
+      cooldownSomProximidade: 0.4 + Math.random() * 2.5,
+      estavaNoRaioSom: false,
+    };
+    this.entidades.push(entidade);
+    return entidade;
+  }
+
+  private removerEntidade(idx: number): void {
+    const e = this.entidades[idx];
+    for (let k = 0; k < this.entidades.length; k++) {
+      const o = this.entidades[k];
+      if (o.mestreUid === e.uid) {
+        o.mestreUid = undefined;
+        if (o.cordaMesh) {
+          this.grupo.remove(o.cordaMesh);
+          o.cordaMesh.geometry.dispose();
+          (o.cordaMesh.material as THREE.Material).dispose();
+          o.cordaMesh = undefined;
+        }
+      }
+    }
+    this.restaurarMaterialFlash(e);
+    e.matsOriginais.clear();
+    if (e.cordaMesh) {
+      this.grupo.remove(e.cordaMesh);
+      e.cordaMesh.geometry.dispose();
+      (e.cordaMesh.material as THREE.Material).dispose();
+    }
+    if (e.marcadorRecursoSprite) {
+      e.inst.root.remove(e.marcadorRecursoSprite);
+      e.marcadorRecursoSprite.material.dispose();
+      e.marcadorRecursoSprite = undefined;
+    }
+    if (e.auraCristalSprite) {
+      e.inst.root.remove(e.auraCristalSprite);
+      e.auraCristalSprite = undefined;
+    }
+    e.matsCorrompidos?.clear();
+    this.grupo.remove(e.inst.root);
+    descartarGeometriasCriatura(e.inst.root);
+    this.entidades.splice(idx, 1);
+  }
+
+  private obterEscalaEfetiva(e: EntidadeAtiva): number {
+    return calcularEscalaCorrompida(e.def.escala, Boolean(e.corrompidoCristal));
+  }
+
+  private obterMaterialCorrompido(matBase: THREE.Material): THREE.Material {
+    const cached = this.cacheMateriaisCorrompidos.get(matBase);
+    if (cached) return cached;
+    const clone = matBase.clone();
+    if ('color' in clone && (clone as THREE.MeshStandardMaterial).color instanceof THREE.Color) {
+      const c = (clone as THREE.MeshStandardMaterial).color;
+      c.lerp(new THREE.Color(0xff55dd), 0.72);
+    }
+    if ('emissive' in clone && (clone as THREE.MeshStandardMaterial).emissive instanceof THREE.Color) {
+      (clone as THREE.MeshStandardMaterial).emissive.setHex(0xe81cff);
+      (clone as THREE.MeshStandardMaterial).emissiveIntensity = 0.62;
+    }
+    this.cacheMateriaisCorrompidos.set(matBase, clone);
+    return clone;
+  }
+
+  private obterMaterialAuraCristal(): THREE.SpriteMaterial | null {
+    if (this.matAuraCristal) return this.matAuraCristal;
+    if (typeof document === 'undefined') return null;
+    const canvas = document.createElement('canvas');
+    canvas.width = 64;
+    canvas.height = 64;
+    const ctx2d = canvas.getContext('2d');
+    if (!ctx2d) return null;
+    const grad = ctx2d.createRadialGradient(32, 32, 4, 32, 32, 31);
+    grad.addColorStop(0, 'rgba(255, 115, 240, 0.72)');
+    grad.addColorStop(0.45, 'rgba(232, 28, 255, 0.42)');
+    grad.addColorStop(0.8, 'rgba(168, 85, 247, 0.14)');
+    grad.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx2d.fillStyle = grad;
+    ctx2d.fillRect(0, 0, 64, 64);
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.texAuraCristal = tex;
+    this.matAuraCristal = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      opacity: 0.85,
+    });
+    return this.matAuraCristal;
+  }
+
+  private aplicarCorrupcaoCristal(e: EntidadeAtiva): void {
+    if (e.corrompidoCristal) return;
+    e.corrompidoCristal = true;
+    e.tempoFuga = 0;
+    e.estadoHostil = 'perseguindo';
+    e.tempoSemAcertarGolpe = 0;
+    e.cooldownReagressao = 0;
+
+    // Dobra tamanho visual e hitbox
+    e.inst.root.scale.setScalar(this.obterEscalaEfetiva(e));
+    e.raioCorpo = calcularRaioCorpo(e.def) * MULTIPLICADOR_ESCALA_CORROMPIDO;
+
+    // Aplica textura/material rosa brilhante preservando UVs originais
+    const mapaCorromp = (e.matsCorrompidos ??= new Map());
+    e.inst.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (!e.matsOriginais.has(obj)) {
+          e.matsOriginais.set(obj, obj.material);
+        }
+        const orig = e.matsOriginais.get(obj)!;
+        const novoMat = Array.isArray(orig)
+          ? orig.map((m) => this.obterMaterialCorrompido(m))
+          : this.obterMaterialCorrompido(orig);
+        mapaCorromp.set(obj, novoMat);
+        if (!e.flashAtivo) {
+          obj.material = novoMat;
+        }
+      }
+    });
+
+    // Aura luminosa rosa ao redor do corpo
+    const matAura = this.obterMaterialAuraCristal();
+    if (matAura && !e.auraCristalSprite) {
+      const sprite = new THREE.Sprite(matAura);
+      const tamBase = Math.max(1.85, e.alturaCorpo * 1.45);
+      sprite.position.set(0, Math.max(0.55, e.centroCorpoY), 0);
+      sprite.scale.set(tamBase, tamBase, 1);
+      sprite.renderOrder = 3;
+      e.inst.root.add(sprite);
+      e.auraCristalSprite = sprite;
+    }
+  }
+
+  private aplicarMaterialFlash(e: EntidadeAtiva): void {
+    if (e.flashAtivo) return;
+    e.flashAtivo = true;
+    e.inst.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (!e.matsOriginais.has(obj)) {
+          e.matsOriginais.set(obj, obj.material);
+        }
+        obj.material = this.matFlashDano;
+      }
+    });
+  }
+
+  private restaurarMaterialFlash(e: EntidadeAtiva): void {
+    if (!e.flashAtivo) return;
+    e.flashAtivo = false;
+    e.inst.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const alvoMat = e.corrompidoCristal
+          ? (e.matsCorrompidos?.get(obj) ?? e.matsOriginais.get(obj))
+          : e.matsOriginais.get(obj);
+        if (alvoMat) {
+          obj.material = alvoMat;
+        }
+      }
+    });
+  }
+
+  /** Remove corrupção do Cristal Sombrio das criaturas dentro do raio (Poção Purificadora). */
+  purificarCristaisEmRaio(x: number, z: number, raio: number): number {
+    let total = 0;
+    const r2 = raio * raio;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (!e.corrompidoCristal || e.vida <= 0) continue;
+      const dx = e.x - x;
+      const dz = e.z - z;
+      if (dx * dx + dz * dz > r2) continue;
+      e.corrompidoCristal = false;
+      e.inst.root.scale.setScalar(this.obterEscalaEfetiva(e));
+      e.raioCorpo = calcularRaioCorpo(e.def);
+      if (e.auraCristalSprite) {
+        e.inst.root.remove(e.auraCristalSprite);
+        e.auraCristalSprite = undefined;
+      }
+      e.inst.root.traverse((obj) => {
+        if (obj instanceof THREE.Mesh) {
+          const orig = e.matsOriginais.get(obj);
+          if (orig && !e.flashAtivo) obj.material = orig;
+        }
+      });
+      if (e.def.comportamento === 'passivo') {
+        e.estadoHostil = 'patrulha';
+      }
+      total++;
+    }
+    return total;
+  }
+
+  /** Aplica dano e/ou efeitos mágicos (lentidão, enraizamento, queimadura, veneno) em área radial. */
+  aplicarEfeitoMagicoEmRaio(
+    x: number,
+    z: number,
+    raio: number,
+    dano: number,
+    opcoes?: {
+      lentoSeg?: number;
+      presoSeg?: number;
+      queimaSeg?: number;
+      venenoSeg?: number;
+    },
+  ): ResultadoAtaque[] {
+    const resultados: ResultadoAtaque[] = [];
+    const r2 = raio * raio;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0) continue;
+      if (
+        !e.ehNpcNecromante &&
+        !e.ehEsqueletoAmigoNecromante &&
+        (e.def.comportamento === 'aldeao' ||
+          e.def.comportamento === 'guarda' ||
+          e.ehAjudanteEsqueletoJogador)
+      ) {
+        continue;
+      }
+      const dx = e.x - x;
+      const dz = e.z - z;
+      if (dx * dx + dz * dz > r2) continue;
+
+      if (opcoes?.lentoSeg) {
+        e.tempoLento = Math.max(e.tempoLento ?? 0, opcoes.lentoSeg);
+      }
+      if (opcoes?.presoSeg) {
+        e.tempoPreso = Math.max(e.tempoPreso ?? 0, opcoes.presoSeg);
+      }
+      if (opcoes?.queimaSeg) {
+        e.tempoQueima = Math.max(e.tempoQueima ?? 0, opcoes.queimaSeg);
+      }
+      if (opcoes?.venenoSeg) {
+        e.tempoVeneno = Math.max(e.tempoVeneno ?? 0, opcoes.venenoSeg);
+      }
+
+      const danoFinal = dano > 0 ? this.calcularDanoContraEntidade(dano, e) : 0;
+      let morreu = false;
+      if (danoFinal > 0) {
+        e.vida -= danoFinal;
+        e.danoFlash = 0.22;
+        this.aplicarMaterialFlash(e);
+        if (e.vida <= 0) {
+          e.mortoPeloJogador = true;
+          morreu = true;
+        } else if (e.def.comportamento === 'hostil' || e.corrompidoCristal) {
+          this.provocarPerseguicao(e, x, z, true);
+        }
+        const dist = Math.hypot(dx, dz) || 1;
+        e.knockX = (dx / dist) * 4.2;
+        e.knockZ = (dz / dist) * 4.2;
+      }
+      resultados.push({
+        uid: e.uid,
+        tipo: e.def.id,
+        nome: e.def.nome,
+        dano: danoFinal,
+        morreu,
+        x: e.x,
+        y: e.y + e.alturaCorpo * 0.5,
+        z: e.z,
+        missaoId: e.missaoId,
+      });
+    }
+    return resultados;
+  }
+
+  /** Lista resumida dos monstros hostis (ou corrompidos por Cristal Sombrio) para combate/trilha. */
+  listarHostisParaCombate(): Array<{ x: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> {
+    const lista: Array<{ x: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> = [];
+    for (const e of this.entidades) {
+      const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
+      if ((!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) || e.ehAldeia) continue;
+      lista.push({
+        x: e.x,
+        z: e.z,
+        vivo: e.vida > 0,
+        hostil: true,
+        perseguindo: e.estadoHostil === 'perseguindo' || Boolean(e.corrompidoCristal),
+      });
+    }
+    return lista;
+  }
+
+  /** Lista monstros hostis vivos próximos do jogador para o radar dos Brincos de prata. */
+  listarMonstrosProximos(x: number, z: number, raio: number): Array<{ mundoX: number; mundoZ: number }> {
+    const r2 = raio * raio;
+    const out: Array<{ mundoX: number; mundoZ: number }> = [];
+    for (const e of this.entidades) {
+      if (e.vida <= 0 || e.ehAldeia || e.ehEsqueletoAmigoNecromante || e.ehAjudanteEsqueletoJogador) continue;
+      const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
+      if (!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) continue;
+      const dx = e.x - x;
+      const dz = e.z - z;
+      if (dx * dx + dz * dz <= r2) {
+        out.push({ mundoX: e.x, mundoZ: e.z });
+      }
+    }
+    return out;
+  }
+
+  /** Resume a distância do monstro hostil vivo mais próximo e se algum está perseguindo o jogador. */
+  obterResumoAmeacaHostil(
+    jogadorX: number,
+    jogadorZ: number,
+  ): { distMaisProximo: number; temMonstroPerseguindo: boolean } {
+    let distMaisProximo = Infinity;
+    let temMonstroPerseguindo = false;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.def.comportamento !== 'hostil' || e.ehAldeia || e.vida <= 0) continue;
+      const d = Math.hypot(e.x - jogadorX, e.z - jogadorZ);
+      if (d < distMaisProximo) distMaisProximo = d;
+      if (e.estadoHostil === 'perseguindo' || e.tempoProvocado > 0) {
+        temMonstroPerseguindo = true;
+      }
+    }
+    return { distMaisProximo, temMonstroPerseguindo };
+  }
+
+  /** Retorna a posição 3D (com uid) do inimigo hostil visível mais próximo em combate, ou null se não houver combate visível. */
+  obterInimigoEmCombate(
+    jogadorX: number,
+    jogadorZ: number,
+    raio = 10,
+    raioPerseguindo = 18,
+    estaVisivel?: (x: number, yBase: number, z: number, alturaTotal: number, raioCorpo: number) => boolean,
+  ): { uid: number; x: number; y: number; z: number } | null {
+    let melhor: { uid: number; x: number; y: number; z: number } | null = null;
+    let melhorDist = Infinity;
+    for (const e of this.entidades) {
+      if (e.def.comportamento !== 'hostil' || e.ehAldeia || e.vida <= 0) continue;
+      const d = Math.hypot(e.x - jogadorX, e.z - jogadorZ);
+      const emCombate =
+        d <= raio ||
+        (e.estadoHostil === 'perseguindo' && d <= raioPerseguindo) ||
+        (e.tempoProvocado > 0 && d <= raioPerseguindo);
+      if (!emCombate) continue;
+      if (estaVisivel && !estaVisivel(e.x, e.y, e.z, e.alturaCorpo * this.obterEscalaEfetiva(e), e.raioCorpo)) {
+        continue;
+      }
+      if (d < melhorDist) {
+        melhorDist = d;
+        melhor = { uid: e.uid, x: e.x, y: e.y + e.alturaCorpo * e.def.escala * 0.55, z: e.z };
+      }
+    }
+    return melhor;
+  }
+
+  /** Retorna a posição atualizada de um inimigo em combate pelo seu uid para manter o look-at durante a esquiva. */
+  obterPosicaoInimigoPorUid(uid: number): { uid: number; x: number; y: number; z: number } | null {
+    for (const e of this.entidades) {
+      if (e.uid === uid && e.vida > 0) {
+        return { uid: e.uid, x: e.x, y: e.y + e.alturaCorpo * e.def.escala * 0.55, z: e.z };
+      }
+    }
+    return null;
+  }
+
+  /** Verifica sem efeitos colaterais se algum golpe alcançará o corpo de alguma criatura. */
+  temCriaturaAlcancavelNoGolpe(
+    origem: THREE.Vector3,
+    direcao: THREE.Vector3,
+    alcance: number,
+    raioGolpe = 0.28,
+  ): boolean {
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0) continue;
+      if (
+        !e.ehNpcNecromante &&
+        !e.ehEsqueletoAmigoNecromante &&
+        (e.ehAldeia ||
+          e.def.comportamento === 'aldeao' ||
+          e.def.comportamento === 'guarda' ||
+          e.ehAjudanteEsqueletoJogador)
+      ) {
+        continue;
+      }
+      const teste = testarContatoCorpoGolpe(origem, direcao, alcance, raioGolpe, {
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        raio: e.raioCorpo,
+        altura: e.alturaCorpo * this.obterEscalaEfetiva(e),
+      });
+      if (teste.acertou) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Aplica dano corpo a corpo às criaturas hostis ou passivas somente quando o golpe
+   * realmente toca no corpo da criatura. Aldeões e guardas nunca são atingidos pelo jogador.
+   */
+  atingirCriaturasNaArea(
+    origem: THREE.Vector3,
+    direcao: THREE.Vector3,
+    alcance: number,
+    _anguloCone: number,
+    dano: number,
+    forcaEmpurrao: number,
+    raioGolpe = 0.30,
+  ): ResultadoAtaque[] {
+    const resultados: ResultadoAtaque[] = [];
+    const dirLenXZ = Math.hypot(direcao.x, direcao.z);
+    const dirEmpX = dirLenXZ > 1e-4 ? direcao.x / dirLenXZ : 0;
+    const dirEmpZ = dirLenXZ > 1e-4 ? direcao.z / dirLenXZ : 0;
+
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0) continue;
+      if (
+        !e.ehNpcNecromante &&
+        !e.ehEsqueletoAmigoNecromante &&
+        (e.def.comportamento === 'aldeao' ||
+          e.def.comportamento === 'guarda' ||
+          e.ehAjudanteEsqueletoJogador)
+      ) {
+        continue;
+      }
+
+      const teste = testarContatoCorpoGolpe(origem, direcao, alcance, raioGolpe, {
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        raio: e.raioCorpo,
+        altura: e.alturaCorpo * this.obterEscalaEfetiva(e),
+      });
+      if (!teste.acertou) continue;
+
+      const danoFinal = this.calcularDanoContraEntidade(dano, e);
+      const acertouNecroOuAmigo = Boolean(e.ehNpcNecromante || e.ehEsqueletoAmigoNecromante);
+      if (e.ehEsqueletoAmigoNecromante) {
+        // Antes de sofrer dano real, sai da vida simbólica (9999) para a vida normal de esqueleto
+        e.vida = Math.min(e.vida, e.def.vida);
+      }
+      e.vida -= danoFinal;
+      if (e.vida <= 0) e.mortoPeloJogador = true;
+      e.danoFlash = 0.22;
+      this.aplicarMaterialFlash(e);
+
+      // Empurra na direção do golpe (fallback radial se golpe vertical)
+      let kx = dirEmpX;
+      let kz = dirEmpZ;
+      if (Math.hypot(kx, kz) < 1e-3) {
+        const rx = e.x - origem.x;
+        const rz = e.z - origem.z;
+        const rn = Math.hypot(rx, rz) || 1;
+        kx = rx / rn;
+        kz = rz / rn;
+      }
+      e.knockX = kx * forcaEmpurrao;
+      e.knockZ = kz * forcaEmpurrao;
+
+      if (acertouNecroOuAmigo) {
+        this.provocarCasaNecromante(e.casaNecromanteId ?? 'necromante_0', origem.x, origem.z);
+      } else if (e.corrompidoCristal && e.vida > 0) {
+        this.provocarPerseguicao(e, origem.x, origem.z, true);
+      } else if (e.def.comportamento === 'passivo') {
+        this.assustarEntidade(e, origem.x, origem.z, 4.5 + Math.random() * 2.5);
+      } else if (e.def.comportamento === 'hostil' && e.vida > 0) {
+        this.provocarPerseguicao(e, origem.x, origem.z, true);
+      }
+      const reacaoFazendeiro = this.reagirAgressaoVacaFazendeiro(e);
+
+      resultados.push({
+        uid: e.uid,
+        tipo: e.def.id,
+        nome: e.def.nome,
+        dano: danoFinal,
+        morreu: e.vida <= 0,
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        ehCriaturaMissao: e.ehCriaturaMissao,
+        missaoId: e.missaoId,
+        reacaoFazendeiro,
+      });
+    }
+
+    return resultados;
+  }
+
+  /**
+   * Testa impacto de um projétil (ex.: flecha) contra criaturas hostis ou passivas
+   * ao longo do segmento [posAnterior, posAtual]. Aldeões e guardas são ignorados.
+   */
+  atingirCriaturaPorProjetil(
+    posAnterior: THREE.Vector3,
+    posAtual: THREE.Vector3,
+    raio: number,
+    dano: number,
+    ignorarUids?: readonly number[],
+  ): ResultadoAtaque | null {
+    let melhor: EntidadeAtiva | null = null;
+    let melhorT = Infinity;
+
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0) continue;
+      if (ignorarUids && ignorarUids.includes(e.uid)) continue;
+      if (
+        !e.ehNpcNecromante &&
+        !e.ehEsqueletoAmigoNecromante &&
+        (e.def.comportamento === 'aldeao' ||
+          e.def.comportamento === 'guarda' ||
+          e.ehAjudanteEsqueletoJogador)
+      ) {
+        continue;
+      }
+
+      const t = intersecarSegmentoCilindroVertical(posAnterior, posAtual, raio, {
+        x: e.x,
+        y: e.y,
+        z: e.z,
+        raio: e.raioCorpo,
+        altura: e.alturaCorpo * this.obterEscalaEfetiva(e),
+      });
+      if (t !== null && t < melhorT) {
+        melhorT = t;
+        melhor = e;
+      }
+    }
+
+    if (!melhor) return null;
+
+    const danoFinal = this.calcularDanoContraEntidade(dano, melhor);
+    const acertouNecroOuAmigo = Boolean(melhor.ehNpcNecromante || melhor.ehEsqueletoAmigoNecromante);
+    if (melhor.ehEsqueletoAmigoNecromante) {
+      melhor.vida = Math.min(melhor.vida, melhor.def.vida);
+    }
+    melhor.vida -= danoFinal;
+    if (melhor.vida <= 0) melhor.mortoPeloJogador = true;
+    melhor.danoFlash = 0.22;
+    this.aplicarMaterialFlash(melhor);
+
+    const vx = posAtual.x - posAnterior.x;
+    const vz = posAtual.z - posAnterior.z;
+    const vn = Math.hypot(vx, vz) || 1;
+    melhor.knockX = (vx / vn) * 4.5;
+    melhor.knockZ = (vz / vn) * 4.5;
+
+    if (acertouNecroOuAmigo) {
+      this.provocarCasaNecromante(melhor.casaNecromanteId ?? 'necromante_0', posAnterior.x, posAnterior.z);
+    } else if (melhor.corrompidoCristal && melhor.vida > 0) {
+      this.provocarPerseguicao(melhor, melhor.x - vx, melhor.z - vz, true);
+    } else if (melhor.def.comportamento === 'passivo') {
+      this.assustarEntidade(melhor, posAnterior.x, posAnterior.z, 4.5 + Math.random() * 2.5);
+    } else if (melhor.def.comportamento === 'hostil' && melhor.vida > 0) {
+      // Flechada de longe: provoca a perseguição mesmo fora do raio normal de detecção
+      this.provocarPerseguicao(melhor, melhor.x - vx, melhor.z - vz, true);
+    }
+    const reacaoFazendeiro = this.reagirAgressaoVacaFazendeiro(melhor);
+
+    return {
+      uid: melhor.uid,
+      tipo: melhor.def.id,
+      nome: melhor.def.nome,
+      dano: danoFinal,
+      morreu: melhor.vida <= 0,
+      x: melhor.x,
+      y: melhor.y,
+      z: melhor.z,
+      ehCriaturaMissao: melhor.ehCriaturaMissao,
+      missaoId: melhor.missaoId,
+      reacaoFazendeiro,
+    };
+  }
+
+  /**
+   * Força uma criatura hostil a perseguir o jogador depois de levar dano dele,
+   * mesmo que o ataque tenha vindo de longe (flecha) fora do raio de detecção.
+   */
+  private provocarPerseguicao(e: EntidadeAtiva, jogadorX: number, jogadorZ: number, alertarMatilha: boolean): void {
+    e.estadoHostil = 'perseguindo';
+    e.tempoSemAcertarGolpe = 0;
+    e.tempoProvocado = TEMPO_PROVOCADO_SEG;
+    e.cooldownReagressao = 0;
+    e.provocadoDeX = jogadorX;
+    e.provocadoDeZ = jogadorZ;
+    if (alertarMatilha && CRIATURAS_DE_MATILHA.has(e.def.id)) {
+      for (const o of this.entidades) {
+        if (o === e || o.vida <= 0 || o.def.id !== e.def.id) continue;
+        if (Math.hypot(o.x - e.x, o.z - e.z) <= RAIO_ALERTA_MATILHA) {
+          this.provocarPerseguicao(o, jogadorX, jogadorZ, false);
+        }
+      }
+    }
+  }
+
+  private contarPorTipo(tipo: TipoCriatura): number {
+    let n = 0;
+    for (const e of this.entidades) {
+      if (e.def.id === tipo) n++;
+    }
+    return n;
+  }
+
+  popularAldeia(
+    vila: VilaHexagonal,
+    _amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    _usarSombras: boolean,
+  ): void {
+    if (!vila.ativa || this.aldeiaPopulada) return;
+    this.aldeiaPopulada = true;
+
+    const moradores = criarMoradoresVilaNivel1();
+    this.filaAldeia.length = 0;
+
+    for (const m of moradores) {
+      const casa = vila.casas[m.casaIdx];
+      const ang = (m.indice / moradores.length) * Math.PI * 2 + 0.2;
+      let x = casa ? casa.portaX : vila.centroX + Math.cos(ang) * 5.0;
+      let z = casa ? casa.portaZ : vila.centroZ + Math.sin(ang) * 5.0;
+      let raio = 5.0;
+
+      if (m.papel === 'vendedor' && casa) {
+        x = casa.interiorX;
+        z = casa.interiorZ;
+        raio = 0;
+      } else if (m.papel === 'guarda') {
+        x = vila.centroX + 14.4;
+        z = vila.centroZ;
+        raio = 14.4;
+      } else if (m.papel === 'agricultor' && vila.celulasHorta.length > 0) {
+        const cel = vila.celulasHorta[m.indice % vila.celulasHorta.length];
+        x = cel.x;
+        z = cel.z;
+        raio = 3.0;
+      } else if (m.papel === 'condutor_animal') {
+        x = vila.centroX + Math.cos(ang) * 11.0;
+        z = vila.centroZ + Math.sin(ang) * 11.0;
+        raio = 11.0;
+      }
+
+      const ehNpcMissaoEvento = m.papel === 'morador' && m.indice === 8;
+      if (ehNpcMissaoEvento && casa) {
+        // Fica parado perto da sua casa o dia todo com o ponto de exclamação amarelo piscando
+        const angLado = casa.yaw + Math.PI * 0.35;
+        x = casa.portaX + Math.sin(angLado) * 1.15;
+        z = casa.portaZ + Math.cos(angLado) * 1.15;
+        raio = 0;
+      }
+
+      const npcChave = `principal:morador:${m.indice}`;
+      const mortosPrincipal = this.mortosNpcChavesPorVila.get('principal');
+      if (mortosPrincipal?.has(npcChave)) {
+        continue;
+      }
+
+      this.filaAldeia.push({
+        tipo: m.modelo,
+        x,
+        z,
+        raio,
+        ang,
+        papelVila: m.papel,
+        casaVilaIdx: m.casaIdx,
+        ehNpcMissaoEvento,
+        npcChave,
+        turnoGuarda: m.papel === 'guarda' ? 'noite' : undefined,
+        vilaId: 'principal',
+      });
+
+      // Animais acompanhantes (vaca na corda para o condutor; 3 galinhas para a cuidadora)
+      if (m.animalCompanheiro && m.qtdCompanheiros) {
+        for (let k = 0; k < m.qtdCompanheiros; k++) {
+          const aOff = ang - 0.18 - k * 0.22;
+          const distOff = m.animalCompanheiro === 'galinha' ? 1.4 + k * 0.6 : 2.1;
+          this.filaAldeia.push({
+            tipo: m.animalCompanheiro,
+            x: x - Math.cos(aOff) * distOff,
+            z: z - Math.sin(aOff) * distOff,
+            raio,
+            ang: aOff,
+            vincularAoPapel: m.papel,
+          });
+        }
+      }
+    }
+  }
+
+  private assustarEntidade(
+    e: EntidadeAtiva,
+    origemX: number,
+    origemZ: number,
+    duracao: number,
+  ): void {
+    const duracaoEfetiva =
+      e.def.comportamento === 'passivo' && this.domadorMult > 1
+        ? duracao / this.domadorMult
+        : duracao;
+    const inicioFuga = e.tempoFuga <= 0.1;
+    e.tempoFuga = Math.max(e.tempoFuga, duracaoEfetiva);
+    e.fugaOrigemX = origemX;
+    e.fugaOrigemZ = origemZ;
+    if (inicioFuga && (e.def.id === 'coelho' || e.def.id === 'raposa')) {
+      e.fugaCurvaDir = Math.random() < 0.5 ? -1 : 1;
+      e.fugaCurvaTimer = 0.65 + Math.random() * 0.75;
+      e.fugaCurvaFreq = 2.2 + Math.random() * 1.6;
+    }
+    if (e.def.voa) {
+      e.voando = true;
+      e.tempoVoo = Math.max(e.tempoVoo, duracao + 2.0);
+    }
+  }
+
+  /** Parâmetros do spawner de hostis conforme as horas decorridas no mundo (Dia 1 x Dia 2+). */
+  private parametrosEncontro: ParametrosEncontroInimigos = obterParametrosEncontroInimigos(0);
+
+  private estaLongeDeOutrosHostis(sx: number, sz: number): boolean {
+    const distMin = this.parametrosEncontro.distMinEntreHostis;
+    const distMinSq = distMin * distMin;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'hostil') continue;
+      const dx = o.x - sx;
+      const dz = o.z - sz;
+      if (dx * dx + dz * dz < distMinSq) return false;
+    }
+    return true;
+  }
+
+  private impedirMonstroNaMuretaVila(
+    e: EntidadeAtiva,
+    x: number,
+    z: number,
+    ctx: ContextoAtualizacaoCriaturas,
+  ): { bloqueado: boolean; x: number; z: number } {
+    if (e.def.comportamento !== 'hostil' || e.ehAldeia) {
+      return { bloqueado: false, x, z };
+    }
+    const margem = e.raioCorpo + 0.55;
+    if (ctx.vila.ativa && ctx.vila.temMuretaNivel8 && ctx.vila.raioMureta > 0) {
+      const res = impedirEntradaMonstroMureta(
+        x,
+        z,
+        {
+          centroX: ctx.vila.centroX,
+          centroZ: ctx.vila.centroZ,
+          raio: ctx.vila.raioMureta,
+          angPortao: ctx.vila.angPortaoMureta,
+        },
+        margem,
+      );
+      if (res.bloqueado) return res;
+    }
+    if (ctx.outraVila?.ativa && ctx.outraVila.temMuretaNivel8 && ctx.outraVila.raioMureta > 0) {
+      const res = impedirEntradaMonstroMureta(
+        x,
+        z,
+        {
+          centroX: ctx.outraVila.centroX,
+          centroZ: ctx.outraVila.centroZ,
+          raio: ctx.outraVila.raioMureta,
+          angPortao: ctx.outraVila.angPortaoMureta,
+        },
+        margem,
+      );
+      if (res.bloqueado) return res;
+    }
+    if (ctx.vilasExtras) {
+      for (const ve of ctx.vilasExtras) {
+        if (!ve.vila.ativa || !ve.vila.temMuretaNivel8 || ve.vila.raioMureta <= 0) continue;
+        const res = impedirEntradaMonstroMureta(
+          x,
+          z,
+          {
+            centroX: ve.vila.centroX,
+            centroZ: ve.vila.centroZ,
+            raio: ve.vila.raioMureta,
+            angPortao: ve.vila.angPortaoMureta,
+          },
+          margem,
+        );
+        if (res.bloqueado) return res;
+      }
+    }
+    return { bloqueado: false, x, z };
+  }
+
+  private estaEmZonaSegura(ctx: ContextoAtualizacaoCriaturas, sx: number, sz: number): boolean {
+    const dvX = sx - ctx.vila.centroX;
+    const dvZ = sz - ctx.vila.centroZ;
+    const raioSeguroPrincipal =
+      ctx.vila.ativa && ctx.vila.temMuretaNivel8 && ctx.vila.raioMureta > 0
+        ? ctx.vila.raioMureta + 3.0
+        : RAIO_SEGURO_VILA;
+    if (ctx.vila.ativa && dvX * dvX + dvZ * dvZ < raioSeguroPrincipal * raioSeguroPrincipal) {
+      return true;
+    }
+    if (ctx.vilasExtras) {
+      for (const ve of ctx.vilasExtras) {
+        if (!ve.vila.ativa) continue;
+        const r =
+          ve.vila.temMuretaNivel8 && ve.vila.raioMureta > 0
+            ? ve.vila.raioMureta + 3.0
+            : RAIO_SEGURO_VILA;
+        const ex = sx - ve.vila.centroX;
+        const ez = sz - ve.vila.centroZ;
+        if (ex * ex + ez * ez < r * r) return true;
+      }
+    }
+    const ac = ctx.acampamento;
+    if (
+      ac?.ativo &&
+      (sx - ac.centroX) * (sx - ac.centroX) + (sz - ac.centroZ) * (sz - ac.centroZ) <
+        RAIO_SEGURO_ACAMPAMENTO * RAIO_SEGURO_ACAMPAMENTO
+    ) {
+      return true;
+    }
+    if (this.estaEmCidadeSegura(sx, sz)) {
+      return true;
+    }
+    return false;
+  }
+
+  prePopularArredores(ctx: ContextoAtualizacaoCriaturas): void {
+    const qtdPassivos = ctx.isSoftwareGl ? 2 : 3;
+    for (let i = 0; i < qtdPassivos; i++) {
+      this.tentarSpawnAleatorio(ctx, 25, 60, false, 'passivo');
+    }
+    // Pré-popula 1–2 hostis distantes para ocuparem territórios antes da chegada do jogador
+    const qtdHostis = ctx.isSoftwareGl ? 1 : 2;
+    for (let i = 0; i < qtdHostis; i++) {
+      this.tentarSpawnAleatorio(ctx, 60, 95, true, 'hostil');
+    }
+  }
+
+  private tentarSpawnHostilDistante(
+    ctx: ContextoAtualizacaoCriaturas,
+    ehNoite: boolean,
+    rMin: number,
+    rMax: number,
+    atualizarCooldown: boolean,
+  ): boolean {
+    for (let tentativa = 0; tentativa < 8; tentativa++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = rMin + Math.random() * (rMax - rMin);
+      const sx = ctx.jogadorX + Math.cos(ang) * dist;
+      const sz = ctx.jogadorZ + Math.sin(ang) * dist;
+
+      const amostra = ctx.amostrarMundo(sx, sz);
+      if (!amostra || amostra.ehAgua) continue;
+      if (this.estaEmZonaSegura(ctx, sx, sz)) continue;
+      if (!this.estaLongeDeOutrosHostis(sx, sz)) continue;
+
+      const candidatasBase = obterCandidatasParaBioma(amostra.biomaId, ehNoite);
+      const candidatas: DefinicaoCriatura[] = [];
+      let pesoTotal = 0;
+      for (let i = 0; i < candidatasBase.length; i++) {
+        const c = candidatasBase[i];
+        if (c.comportamento !== 'hostil') continue;
+        if (this.contarPorTipo(c.id) >= c.maxAtivos) continue;
+        candidatas.push(c);
+        pesoTotal += c.pesoSpawn;
+      }
+      if (candidatas.length === 0) continue;
+
+      let sorteio = Math.random() * pesoTotal;
+      let escolhida = candidatas[0];
+      for (let i = 0; i < candidatas.length; i++) {
+        const c = candidatas[i];
+        sorteio -= c.pesoSpawn;
+        if (sorteio <= 0) {
+          escolhida = c;
+          break;
+        }
+      }
+
+      if (atualizarCooldown) {
+        this.cooldownSpawnHostil =
+          this.parametrosEncontro.cooldownSpawnMin +
+          Math.random() * this.parametrosEncontro.cooldownSpawnVar;
+      }
+      const tamBando = obterTamanhoBandoCriatura(escolhida.id);
+      const restantesPermitidos = Math.max(1, escolhida.maxAtivos - this.contarPorTipo(escolhida.id));
+      const qtdCriar = Math.min(tamBando, restantesPermitidos);
+      this.criarEntidade(escolhida.id, sx, sz, amostra.altura, false, ctx.usarSombras);
+      for (let b = 1; b < qtdCriar; b++) {
+        const angB = (b / Math.max(1, qtdCriar - 1)) * Math.PI * 2 + Math.random() * 0.9;
+        const raioB = 1.8 + Math.random() * 2.8;
+        const bx = sx + Math.cos(angB) * raioB;
+        const bz = sz + Math.sin(angB) * raioB;
+        const amB = ctx.amostrarMundo(bx, bz);
+        if (amB && !amB.ehAgua && !this.estaEmZonaSegura(ctx, bx, bz)) {
+          this.criarEntidade(escolhida.id, bx, bz, amB.altura, false, ctx.usarSombras);
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  private tentarSpawnAleatorio(
+    ctx: ContextoAtualizacaoCriaturas,
+    rMin = RAIO_SPAWN_MIN,
+    rMax = RAIO_SPAWN_MAX,
+    permitirHostis = true,
+    modo: 'auto' | 'passivo' | 'hostil' = 'auto',
+  ): boolean {
+    const ehNoite = ctx.hora < 5.5 || ctx.hora >= 18.5;
+
+    let hostisAtivos = 0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      if (this.entidades[i].def.comportamento === 'hostil') hostisAtivos++;
+    }
+
+    if (modo === 'hostil') {
+      if (!permitirHostis || hostisAtivos >= this.parametrosEncontro.maxHostisRegiao) return false;
+      return this.tentarSpawnHostilDistante(
+        ctx,
+        ehNoite,
+        Math.max(RAIO_MIN_HOSTIL_JOGADOR, rMin),
+        Math.min(RAIO_SPAWN_HOSTIL_MAX, Math.max(RAIO_MIN_HOSTIL_JOGADOR, rMax)),
+        false,
+      );
+    }
+
+    if (
+      modo === 'auto' &&
+      permitirHostis &&
+      hostisAtivos < this.parametrosEncontro.maxHostisRegiao &&
+      this.cooldownSpawnHostil <= 0 &&
+      Math.random() < this.parametrosEncontro.chancePermitirHostil
+    ) {
+      if (
+        this.tentarSpawnHostilDistante(
+          ctx,
+          ehNoite,
+          RAIO_MIN_HOSTIL_JOGADOR,
+          RAIO_SPAWN_HOSTIL_MAX,
+          true,
+        )
+      ) {
+        return true;
+      }
+    }
+
+    for (let tentativa = 0; tentativa < 6; tentativa++) {
+      const ang = Math.random() * Math.PI * 2;
+      const dist = rMin + Math.random() * (rMax - rMin);
+      const sx = ctx.jogadorX + Math.cos(ang) * dist;
+      const sz = ctx.jogadorZ + Math.sin(ang) * dist;
+
+      const amostra = ctx.amostrarMundo(sx, sz);
+      if (!amostra) continue;
+      if (amostra.ehAgua) {
+        // Permite apenas pombo sobrevoando água
+        if (Math.random() < 0.35 && this.contarPorTipo('pombo') < CATALOGO_CRIATURAS.pombo.maxAtivos) {
+          const ySup = amostra.alturaAgua ?? Math.max(amostra.altura, 0);
+          const pombo = this.criarEntidade('pombo', sx, sz, ySup, false, ctx.usarSombras);
+          pombo.emAgua = true;
+          pombo.yAguaCache = ySup;
+          pombo.temAlturaAgua = amostra.alturaAgua !== undefined;
+          pombo.voando = true;
+          pombo.y = ySup + pombo.alturaVoo;
+          return true;
+        }
+        continue;
+      }
+
+      const candidatasBase = obterCandidatasParaBioma(amostra.biomaId, ehNoite);
+      const candidatas: DefinicaoCriatura[] = [];
+      let pesoTotal = 0;
+      for (let i = 0; i < candidatasBase.length; i++) {
+        const c = candidatasBase[i];
+        if (c.comportamento === 'hostil') continue;
+        if (this.contarPorTipo(c.id) >= c.maxAtivos) continue;
+        candidatas.push(c);
+        pesoTotal += c.pesoSpawn;
+      }
+      if (candidatas.length === 0) continue;
+
+      let sorteio = Math.random() * pesoTotal;
+      let escolhida = candidatas[0];
+      for (let i = 0; i < candidatas.length; i++) {
+        const c = candidatas[i];
+        sorteio -= c.pesoSpawn;
+        if (sorteio <= 0) {
+          escolhida = c;
+          break;
+        }
+      }
+
+      this.criarEntidade(escolhida.id, sx, sz, amostra.altura, false, ctx.usarSombras);
+      return true;
+    }
+    return false;
+  }
+
+  atualizar(ctx: ContextoAtualizacaoCriaturas): void {
+    if (!ctx.modoAtivo) return;
+    this.parametrosEncontro = obterParametrosEncontroInimigos(ctx.horasNoMundo ?? 0);
+
+    const dt = Math.min(0.08, ctx.dt);
+    const ehNoite = ctx.hora < 5.5 || ctx.hora >= 18.5;
+    if (this.cooldownGlobalDano > 0) this.cooldownGlobalDano -= dt;
+    if (this.cooldownSpawnHostil > 0) this.cooldownSpawnHostil -= dt;
+
+    if (ctx.vila.ativa && !this.aldeiaPopulada) {
+      this.popularAldeia(ctx.vila, ctx.amostrarMundo, ctx.usarSombras);
+    }
+
+    // Instancia moradores da aldeia aos poucos (1 por frame) para evitar picos no WebGL
+    if (this.filaAldeia.length > 0) {
+      const item = this.filaAldeia.shift()!;
+      const ehMorador = item.tipo === 'aldeao' || item.tipo === 'aldea' || item.tipo === 'guarda';
+      const defItem = CATALOGO_CRIATURAS[item.tipo];
+      const raioItem = calcularRaioCorpo(defItem);
+
+      let spawnX = item.x;
+      let spawnZ = item.z;
+      let info = ctx.amostrarMundo(spawnX, spawnZ);
+      // Resolve colisão contra casas/poço/pedras e evita nascer sobre lagos
+      if (ctx.resolverColisao && info) {
+        [spawnX, spawnZ] = ctx.resolverColisao(spawnX, spawnZ, info.altura, 1.7, raioItem);
+        info = ctx.amostrarMundo(spawnX, spawnZ);
+      }
+      if (!defItem.voa && (!info || info.ehAgua)) {
+        for (let k = 0; k < 12; k++) {
+          const angT = (k / 12) * Math.PI * 2;
+          const rT = 1.2 + (k % 3) * 1.1;
+          let cx = item.x + Math.cos(angT) * rT;
+          let cz = item.z + Math.sin(angT) * rT;
+          let amT = ctx.amostrarMundo(cx, cz);
+          if (!amT || amT.ehAgua) continue;
+          if (ctx.resolverColisao) {
+            [cx, cz] = ctx.resolverColisao(cx, cz, amT.altura, 1.7, raioItem);
+            amT = ctx.amostrarMundo(cx, cz);
+          }
+          if (amT && !amT.ehAgua) {
+            spawnX = cx;
+            spawnZ = cz;
+            info = amT;
+            break;
+          }
+        }
+      }
+
+      if (info && (defItem.voa || !info.ehAgua)) {
+        // Vendedor fica exatamente dentro da Loja atrás do balcão sem ser empurrado pela colisão da casa
+        const ehVendedor = item.papelVila === 'vendedor';
+        const pxFinal = ehVendedor ? item.x : spawnX;
+        const pzFinal = ehVendedor ? item.z : spawnZ;
+        const ent = this.criarEntidade(
+          item.tipo,
+          pxFinal,
+          pzFinal,
+          info.altura,
+          ehMorador || Boolean(item.vincularAoPapel),
+          ctx.usarSombras,
+        );
+        ent.papelVila = item.papelVila;
+        ent.casaVilaIdx = item.casaVilaIdx;
+        ent.anguloPasseioVila = item.ang;
+        ent.ehNpcMissaoEvento = item.ehNpcMissaoEvento;
+        ent.ehNpcOutraVila = item.ehNpcOutraVila;
+        ent.npcChave = item.npcChave;
+        ent.turnoGuarda = item.turnoGuarda;
+        if (ehMorador && !ent.vilaId) {
+          ent.vilaId = item.vilaId ?? (item.ehNpcOutraVila ? 'outra' : 'principal');
+        }
+        if (item.ehNpcMissaoEvento) {
+          ent.vilaId = 'principal';
+          ent.origemX = pxFinal;
+          ent.origemZ = pzFinal;
+          const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
+          ent.inst.root.add(marcador);
+          ent.marcadorExclamacao = marcador;
+          marcador.visible = this.exclamacaoMissaoPorVila.get('principal') ?? this.exclamacaoMissaoAtiva;
+        } else if (item.ehNpcOutraVila) {
+          ent.vilaId = 'outra';
+          ent.origemX = pxFinal;
+          ent.origemZ = pzFinal;
+          const marcador = this.criarMarcadorExclamacao3D(0x38bdf8);
+          ent.inst.root.add(marcador);
+          ent.marcadorExclamacao = marcador;
+          marcador.visible = this.exclamacaoOutraVilaAtiva;
+        }
+        if (item.papelVila === 'agricultor') {
+          this.anexarEnxada3D(ent);
+          ent.hortaCelulaIdx = (item.casaVilaIdx ?? 0) * 7;
+        }
+        if (item.vincularAoPapel) {
+          const mestre = this.entidades.find((o) => o.papelVila === item.vincularAoPapel);
+          if (mestre) {
+            ent.mestreUid = mestre.uid;
+            ent.vilaId = mestre.vilaId ?? item.vilaId ?? 'principal';
+            if (item.vincularAoPapel === 'condutor_animal') {
+              ent.cordaMesh = this.criarCorda3D();
+              this.grupo.add(ent.cordaMesh);
+            }
+          }
+        }
+        if (ehMorador) {
+          ent.alvoX = ctx.vila.centroX + Math.cos(item.ang + 1.0) * item.raio;
+          ent.alvoZ = ctx.vila.centroZ + Math.sin(item.ang + 1.0) * item.raio;
+        }
+      }
+    }
+
+    this.frameCount++;
+
+    // Encerra modo combate da vila se o jogador morreu ou fugiu para longe (> 45 m)
+    if (this.furiaVilaId !== null) {
+      let vilaFuria = ctx.vila;
+      if (this.furiaVilaId === 'outra' && ctx.outraVila?.ativa) {
+        vilaFuria = ctx.outraVila;
+      } else if (this.furiaVilaId !== 'principal' && ctx.vilasExtras) {
+        const encontrada = ctx.vilasExtras.find((ve) => ve.id === this.furiaVilaId && ve.vila.ativa);
+        if (encontrada) vilaFuria = encontrada.vila;
+      }
+      const distVilaFuria = Math.hypot(
+        ctx.jogadorX - vilaFuria.centroX,
+        ctx.jogadorZ - vilaFuria.centroZ,
+      );
+      if (ctx.jogadorMorto || distVilaFuria > 45) {
+        this.encerrarCombateVila();
+        ctx.onFimCombateVila?.();
+      }
+    }
+
+    // Spawner contínuo conforme bioma atual e ciclo dia/noite
+    const maxTotal = ctx.isSoftwareGl ? 12 : 20;
+    this.acumuladorSpawn += dt;
+    if (this.filaAldeia.length === 0 && this.acumuladorSpawn >= (ctx.isSoftwareGl ? 2.8 : 2.2)) {
+      this.acumuladorSpawn = 0;
+      let naoAldeia = 0;
+      for (let i = 0; i < this.entidades.length; i++) {
+        if (!this.entidades[i].ehAldeia) naoAldeia++;
+      }
+      if (naoAldeia < maxTotal) {
+        this.tentarSpawnAleatorio(ctx);
+      }
+    }
+
+    // Processa invocações pendentes dos necromantes provocados pelo jogador
+    if (this.invocacoesPendentesNecromante.length > 0) {
+      this.processarInvocacoesPendentesNecromante(ctx);
+    }
+
+    const rDespawnSq = RAIO_DESPAWN * RAIO_DESPAWN;
+
+    // Verifica se algum monstro está invadindo a vila para despertar guardas de qualquer turno
+    this.vilaInvadidaPrincipal = false;
+    this.vilaInvadidaOutra = false;
+    this.vilasInvadidasSet.clear();
+    const raioInvPrincipal =
+      ctx.vila.ativa
+        ? Math.max(24, ctx.vila.temMuretaNivel8 && ctx.vila.raioMureta > 0 ? ctx.vila.raioMureta + 4 : ctx.vila.raio + 7)
+        : 0;
+    const raioInvOutra =
+      ctx.outraVila?.ativa
+        ? Math.max(24, ctx.outraVila.temMuretaNivel8 && ctx.outraVila.raioMureta > 0 ? ctx.outraVila.raioMureta + 4 : ctx.outraVila.raio + 7)
+        : 0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if ((o.def.comportamento !== 'hostil' && !o.corrompidoCristal) || o.ehAldeia || o.vida <= 0) continue;
+      if (ctx.vila.ativa) {
+        const dx = o.x - ctx.vila.centroX;
+        const dz = o.z - ctx.vila.centroZ;
+        if (dx * dx + dz * dz <= raioInvPrincipal * raioInvPrincipal) {
+          this.vilaInvadidaPrincipal = true;
+        }
+      }
+      if (ctx.outraVila?.ativa) {
+        const dx = o.x - ctx.outraVila.centroX;
+        const dz = o.z - ctx.outraVila.centroZ;
+        if (dx * dx + dz * dz <= raioInvOutra * raioInvOutra) {
+          this.vilaInvadidaOutra = true;
+          this.vilasInvadidasSet.add('outra');
+        }
+      }
+      if (ctx.vilasExtras) {
+        for (const ve of ctx.vilasExtras) {
+          if (!ve.vila.ativa) continue;
+          const rInv = Math.max(24, ve.vila.temMuretaNivel8 && ve.vila.raioMureta > 0 ? ve.vila.raioMureta + 4 : ve.vila.raio + 7);
+          const dx = o.x - ve.vila.centroX;
+          const dz = o.z - ve.vila.centroZ;
+          if (dx * dx + dz * dz <= rInv * rInv) {
+            this.vilasInvadidasSet.add(ve.id);
+          }
+        }
+      }
+    }
+
+    for (let i = this.entidades.length - 1; i >= 0; i--) {
+      const e = this.entidades[i];
+
+      // Morte: bípedes caem para frente, quadrúpedes caem de lado, ficam 2 s caídos e depois explodem
+      if (e.vida <= 0) {
+        if (!e.morrendo) {
+          e.morrendo = true;
+          e.tempoMorte = 0;
+          e.ladoQuedaMorte = Math.random() < 0.5 ? 1 : -1;
+          e.yInicialMorte = e.y;
+          e.ySoloMorte = e.emAgua ? e.yAguaCache : e.ySoloCache;
+          e.knockX = 0;
+          e.knockZ = 0;
+          e.velY = 0;
+          e.ataqueEmAndamento = false;
+          e.tempoAtaqueAnim = 0;
+          e.danoFlash = 0;
+          this.restaurarMaterialFlash(e);
+          // Desliga marcadores flutuantes e solta animais presos na corda
+          if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
+          if (e.marcadorBravo) e.marcadorBravo.visible = false;
+          if (e.marcadorRecursoSprite) e.marcadorRecursoSprite.visible = false;
+          if (e.auraCristalSprite) e.auraCristalSprite.visible = false;
+          if (e.cordaMesh) {
+            this.grupo.remove(e.cordaMesh);
+            e.cordaMesh.geometry.dispose();
+            (e.cordaMesh.material as THREE.Material).dispose();
+            e.cordaMesh = undefined;
+          }
+          for (let k = 0; k < this.entidades.length; k++) {
+            const o = this.entidades[k];
+            if (o.mestreUid === e.uid) {
+              o.mestreUid = undefined;
+              if (o.cordaMesh) {
+                this.grupo.remove(o.cordaMesh);
+                o.cordaMesh.geometry.dispose();
+                (o.cordaMesh.material as THREE.Material).dispose();
+                o.cordaMesh = undefined;
+              }
+            }
+          }
+          if (
+            e.ehAldeia &&
+            e.npcChave &&
+            (e.def.comportamento === 'aldeao' || e.def.comportamento === 'guarda')
+          ) {
+            const nomeNpc = e.ehNpcAjudante
+              ? NOMES_ESPECIALIDADE_AJUDANTE[e.especialidadeAjudante ?? 'versatil']
+              : e.papelVila === 'guarda'
+                ? e.turnoGuarda === 'dia'
+                  ? 'Guarda Diurno'
+                  : 'Guarda Noturno'
+                : e.def.nome;
+            const vilaIdMorte = e.vilaId ?? (e.ehNpcOutraVila ? 'outra' : 'principal');
+            if (ctx.onAldeaoMortoVila) {
+              let setMortos = this.mortosNpcChavesPorVila.get(vilaIdMorte);
+              if (!setMortos) {
+                setMortos = new Set<string>();
+                this.mortosNpcChavesPorVila.set(vilaIdMorte, setMortos);
+              }
+              setMortos.add(e.npcChave);
+            }
+            ctx.onAldeaoMortoVila?.({
+              vilaId: vilaIdMorte,
+              npcChave: e.npcChave,
+              nomeNpc,
+            });
+          }
+          if (ctx.onSomCriatura && !ctx.jogadorMorto) {
+            const distMorte = Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+            if (distMorte <= 34) {
+              ctx.onSomCriatura({
+                fase: 'morte',
+                tipo: e.def.id,
+                uid: e.uid,
+                x: e.x,
+                z: e.z,
+                distancia: distMorte,
+              });
+            }
+          }
+          if (e.def.comportamento === 'hostil') {
+            this.cooldownSpawnHostil = Math.max(
+              this.cooldownSpawnHostil,
+              this.parametrosEncontro.cooldownMorteMin +
+                Math.random() * this.parametrosEncontro.cooldownMorteVar,
+            );
+          }
+        }
+
+        e.tempoMorte = (e.tempoMorte ?? 0) + dt;
+        const postura = obterPosturaCriatura(e.def.id);
+        const pose = calcularPoseMorte(
+          e.tempoMorte,
+          postura,
+          e.ladoQuedaMorte ?? 1,
+          e.raioCorpo,
+        );
+        const yIni = e.yInicialMorte ?? e.y;
+        const ySolo = e.ySoloMorte ?? (e.emAgua ? e.yAguaCache : e.ySoloCache);
+        const yBase = yIni + (ySolo - yIni) * (pose.progressoQueda * pose.progressoQueda);
+        e.y = yBase;
+
+        if (pose.prontoParaExplodir) {
+          this.restaurarMaterialFlash(e);
+          const escalaExp = this.obterEscalaEfetiva(e);
+          ctx.onExplosaoMorte?.({
+            tipo: e.def.id,
+            x: e.x,
+            y: yBase + pose.offsetY,
+            z: e.z,
+            escala: escalaExp,
+            mortoPeloJogador: Boolean(e.mortoPeloJogador),
+            ehAldeia: e.ehAldeia,
+          });
+          this.removerEntidade(i);
+          continue;
+        }
+
+        const escalaEf = this.obterEscalaEfetiva(e) * pose.escalaPulso;
+        e.inst.root.scale.setScalar(escalaEf);
+        e.inst.root.position.set(e.x, yBase + pose.offsetY, e.z);
+        e.inst.root.rotation.order = 'YXZ';
+        e.inst.root.rotation.set(pose.rotX, e.yaw, pose.rotZ);
+        if (pose.piscarExplosao) {
+          this.aplicarMaterialFlash(e);
+        } else {
+          this.restaurarMaterialFlash(e);
+        }
+        continue;
+      }
+
+      // Nenhum monstro hostil externo pode permanecer dentro das cidades habitadas
+      if (
+        (e.def.comportamento === 'hostil' || e.corrompidoCristal) &&
+        !e.ehAldeia &&
+        !e.ehEsqueletoCidade &&
+        this.cidadesSeguras.length > 0 &&
+        this.estaEmCidadeSegura(e.x, e.z)
+      ) {
+        this.removerEntidade(i);
+        continue;
+      }
+
+      // Remove criaturas não-aldeia muito distantes ou fora do horário permitido
+      if (!e.ehAldeia) {
+        const dxJ = e.x - ctx.jogadorX;
+        const dzJ = e.z - ctx.jogadorZ;
+        if (e.ehEsqueletoCidade) {
+          // Esqueletos da 4ª cidade especial nunca desaparecem por horário de dia
+          if (dxJ * dxJ + dzJ * dzJ > 260 * 260) {
+            this.removerEntidade(i);
+            continue;
+          }
+        } else if (e.ehCriaturaMissao || e.ehBandidoAcampamento || e.lacoJogador || e.ancoraCorda) {
+          // Criaturas de missão, bandidos do acampamento ou presas na corda permanecem ativas dia e noite
+          if (dxJ * dxJ + dzJ * dzJ > 240 * 240) {
+            this.removerEntidade(i);
+            continue;
+          }
+        } else {
+          if (dxJ * dxJ + dzJ * dzJ > rDespawnSq) {
+            this.removerEntidade(i);
+            continue;
+          }
+          const foraHorario =
+            (e.def.horario === 'noite' && !ehNoite) ||
+            (e.def.horario === 'dia' && ehNoite && e.def.comportamento === 'hostil');
+          if (foraHorario && dxJ * dxJ + dzJ * dzJ > 16 * 16) {
+            this.removerEntidade(i);
+            continue;
+          }
+        }
+      }
+
+      // Decrementa timers
+      if (e.cooldownAtaque > 0) e.cooldownAtaque -= dt;
+      if (e.tempoAtaqueAnim > 0) e.tempoAtaqueAnim -= dt;
+      if (e.tempoFuga > 0) e.tempoFuga -= dt;
+      if (e.tempoFugaVila && e.tempoFugaVila > 0) e.tempoFugaVila -= dt;
+      if (e.cooldownReagressao > 0) e.cooldownReagressao -= dt;
+      if (e.tempoProvocado > 0) e.tempoProvocado -= dt;
+      if (e.cooldownCaca > 0) e.cooldownCaca -= dt;
+      if (e.cooldownSomProximidade > 0) e.cooldownSomProximidade -= dt;
+      if (
+        ctx.onSomCriatura &&
+        e.def.comportamento === 'hostil' &&
+        !e.ehAldeia &&
+        !ctx.jogadorMorto
+      ) {
+        const dSom = Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+        const dentroRaioSom = dSom <= 40;
+        if (dentroRaioSom) {
+          if (!e.estavaNoRaioSom || e.cooldownSomProximidade <= 0) {
+            e.estavaNoRaioSom = true;
+            e.cooldownSomProximidade = 6.5 + Math.random() * 5.0;
+            ctx.onSomCriatura({
+              fase: e.estadoHostil === 'perseguindo' ? 'combate' : 'proximidade',
+              tipo: e.def.id,
+              uid: e.uid,
+              x: e.x,
+              z: e.z,
+              distancia: dSom,
+            });
+          }
+        } else {
+          e.estavaNoRaioSom = false;
+        }
+      }
+      if (e.danoFlash > 0) {
+        e.danoFlash -= dt;
+        this.aplicarMaterialFlash(e);
+      } else if (e.flashAtivo) {
+        this.restaurarMaterialFlash(e);
+      }
+
+      // Vendedor, guardas estáticos, necromante pacífico e esqueletos amigos nunca recebem knockback
+      if (
+        e.papelVila === 'vendedor' ||
+        e.ehVendedorCidade ||
+        e.ehGuardaEstaticoCidade ||
+        (e.ehNpcNecromante && !e.necromanteHostil) ||
+        e.ehEsqueletoAmigoNecromante
+      ) {
+        e.knockX = 0;
+        e.knockZ = 0;
+      }
+
+      // Corrupção por Cristal Sombrio: monstros e animais que entram na aura dobram tamanho,
+      // ficam rosa brilhantes e tornam-se hostis contra o jogador e qualquer criatura próxima.
+      if (
+        !e.corrompidoCristal &&
+        ctx.cristaisSombrios &&
+        ctx.cristaisSombrios.length > 0 &&
+        entidadeElegivelCorrupcaoCristal(e.def.comportamento, e.ehAldeia) &&
+        pontoDentroAuraCristalSombrio(e.x, e.z, ctx.cristaisSombrios, RAIO_AURA_CRISTAL_SOMBRIO)
+      ) {
+        this.aplicarCorrupcaoCristal(e);
+      }
+
+      // Knockback suave (permite empurrar criaturas para a água e penhascos)
+      if (Math.abs(e.knockX) > 0.05 || Math.abs(e.knockZ) > 0.05) {
+        let knx = e.x + e.knockX * dt;
+        let knz = e.z + e.knockZ * dt;
+        if (ctx.resolverColisao) {
+          [knx, knz] = ctx.resolverColisao(knx, knz, e.ySoloCache, e.alturaCorpo * this.obterEscalaEfetiva(e), e.raioCorpo);
+        }
+        const amK = ctx.amostrarMundo(knx, knz);
+        if (amK && Number.isFinite(amK.altura) && amK.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+          e.x = knx;
+          e.z = knz;
+        } else {
+          e.knockX = 0;
+          e.knockZ = 0;
+        }
+        const damp = Math.exp(-8 * dt);
+        e.knockX *= damp;
+        e.knockZ *= damp;
+      }
+
+      // Status mágicos e encantamentos (queima, veneno, lentidão, raízes)
+      let dtEfetivo = dt;
+      if ((e.tempoQueima ?? 0) > 0 || (e.tempoVeneno ?? 0) > 0) {
+        e.tempoQueima = Math.max(0, (e.tempoQueima ?? 0) - dt);
+        e.tempoVeneno = Math.max(0, (e.tempoVeneno ?? 0) - dt);
+        e.accDoTMagico = (e.accDoTMagico ?? 0) + dt;
+        if (e.accDoTMagico >= 1) {
+          e.accDoTMagico -= 1;
+          const danoDoT = ((e.tempoQueima ?? 0) > 0 ? 3 : 0) + ((e.tempoVeneno ?? 0) > 0 ? 2 : 0);
+          if (danoDoT > 0 && e.vida > 0) {
+            e.vida -= danoDoT;
+            e.danoFlash = 0.14;
+            this.aplicarMaterialFlash(e);
+            if (e.vida <= 0) e.mortoPeloJogador = true;
+          }
+        }
+      }
+      if ((e.tempoPreso ?? 0) > 0) {
+        e.tempoPreso = Math.max(0, (e.tempoPreso ?? 0) - dt);
+        dtEfetivo = 0;
+      } else if ((e.tempoLento ?? 0) > 0) {
+        e.tempoLento = Math.max(0, (e.tempoLento ?? 0) - dt);
+        dtEfetivo = dt * 0.45;
+      }
+
+      // IA por comportamento
+      if (e.ehNpcNecromante) {
+        this.atualizarNpcNecromante(e, ctx, dtEfetivo);
+      } else if (e.ehEsqueletoAmigoNecromante) {
+        this.atualizarEsqueletoAmigoNecromante(e, ctx, dtEfetivo);
+      } else if (e.ehAjudanteEsqueletoJogador) {
+        this.atualizarAjudanteEsqueletoJogador(e, ctx, dtEfetivo);
+      } else if (e.corrompidoCristal) {
+        this.atualizarCorrompido(e, ctx, dtEfetivo);
+      } else if (e.def.voa) {
+        this.atualizarVoador(e, ctx, dtEfetivo);
+      } else if (e.def.comportamento === 'guarda') {
+        this.atualizarGuarda(e, ctx, dtEfetivo);
+      } else if (e.def.comportamento === 'aldeao') {
+        this.atualizarAldeao(e, ctx, dtEfetivo);
+      } else if (e.def.comportamento === 'hostil') {
+        this.atualizarHostil(e, ctx, dtEfetivo);
+      } else {
+        this.atualizarPassivo(e, ctx, dtEfetivo);
+      }
+    }
+
+    // Separação física entre entidades terrestres (não atravessam uns aos outros nem o jogador)
+    this.separarEntidades(ctx);
+
+    // Alinha altura ao terreno/água e impede que criaturas caiam em buracos infinitos / fora dos limites
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.morrendo || e.vida <= 0) continue;
+
+      const bloqueioMureta = this.impedirMonstroNaMuretaVila(e, e.x, e.z, ctx);
+      if (bloqueioMureta.bloqueado) {
+        e.x = bloqueioMureta.x;
+        e.z = bloqueioMureta.z;
+        e.knockX = 0;
+        e.knockZ = 0;
+      }
+
+      if (e.papelVila === 'vendedor' && ctx.vila.ativa && ctx.vila.casas[0]) {
+        const loja = ctx.vila.casas[0];
+        const yPiso = loja.y + ALTURA_TOPO_PISO_LOJA;
+        e.x = loja.interiorX;
+        e.z = loja.interiorZ;
+        e.y = yPiso;
+        e.ySoloCache = yPiso;
+        e.velY = 0;
+        e.emAgua = false;
+        e.ultSoloX = e.x;
+        e.ultSoloZ = e.z;
+      } else {
+        const amostra = ctx.amostrarMundo(e.x, e.z);
+        const centroVisual = e.centroCorpoY * this.obterEscalaEfetiva(e);
+
+        if (amostra && Number.isFinite(amostra.altura) && amostra.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+          e.ySoloCache = amostra.altura;
+          e.emAgua = amostra.ehAgua;
+          e.temAlturaAgua = amostra.alturaAgua !== undefined;
+          e.yAguaCache = amostra.ehAgua
+            ? (amostra.alturaAgua ?? Math.max(amostra.altura, 0))
+            : amostra.altura;
+          if (!amostra.ehAgua) {
+            e.ultSecoX = e.x;
+            e.ultSecoZ = e.z;
+          }
+          e.ultSoloX = e.x;
+          e.ultSoloZ = e.z;
+        }
+
+        const san = sanitizarPosicaoEAlturaCriatura({
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          velY: e.velY,
+          knockX: e.knockX,
+          knockZ: e.knockZ,
+          ySoloCache: e.ySoloCache,
+          ultSecoX: e.ultSecoX,
+          ultSecoZ: e.ultSecoZ,
+          origemX: e.origemX,
+          origemZ: e.origemZ,
+          alturaAmostra: amostra ? amostra.altura : null,
+          ehAguaAmostra: Boolean(amostra?.ehAgua),
+          alturaAguaAmostra: amostra?.alturaAgua,
+          centroVisual,
+        });
+        if (san.recuperouAbismo) {
+          e.x = san.x;
+          e.z = san.z;
+          e.velY = san.velY;
+          e.knockX = san.knockX;
+          e.knockZ = san.knockZ;
+          e.ySoloCache = san.ySoloCache;
+          const amRec = ctx.amostrarMundo(e.x, e.z);
+          if (amRec && Number.isFinite(amRec.altura) && amRec.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+            e.y = amRec.altura;
+            e.ySoloCache = amRec.altura;
+            e.emAgua = amRec.ehAgua;
+            e.ultSoloX = e.x;
+            e.ultSoloZ = e.z;
+          } else {
+            e.y = san.y;
+          }
+        }
+
+        const ySolo = e.ySoloCache;
+        const ySuperficie = e.emAgua ? e.yAguaCache : ySolo;
+        const pomboPousandoLocal = e.def.id === 'pombo' && !e.voando && e.y > ySuperficie + 0.08;
+        if (e.def.voa && (e.voando || pomboPousandoLocal)) {
+          e.velY = 0;
+          if (e.voando) {
+            const alvoY = Math.max(ySuperficie + 1.1, e.y);
+            e.y += (alvoY - e.y) * Math.min(1, dt * 3);
+          }
+        } else {
+          const yAlvo = e.emAgua
+            ? (e.temAlturaAgua ? Math.max(ySolo, e.yAguaCache - centroVisual) : ySolo - centroVisual)
+            : ySolo;
+
+          if (e.y > yAlvo + 0.08) {
+            // Queda livre real ao cair de penhascos ou degraus altos
+            e.velY = Math.max(-28, e.velY - 22.0 * dt);
+            e.y += e.velY * dt;
+            if (e.y <= yAlvo) {
+              e.y = yAlvo;
+              e.velY = 0;
+            }
+          } else {
+            e.velY = 0;
+            const kY = Math.min(1, dt * 15);
+            e.y += (yAlvo - e.y) * kY;
+            if (Math.abs(e.y - yAlvo) < 0.012) e.y = yAlvo;
+          }
+        }
+      }
+      const pomboPousando =
+        e.def.id === 'pombo' &&
+        !e.voando &&
+        e.y > (e.emAgua ? e.yAguaCache : e.ySoloCache) + 0.08;
+
+      e.inst.root.position.set(e.x, e.y, e.z);
+      e.inst.root.rotation.order = 'YXZ';
+      e.inst.root.rotation.y = e.yaw;
+      const pitchAlvo = pomboPousando ? 0.36 : 0;
+      e.inst.root.rotation.x += (pitchAlvo - e.inst.root.rotation.x) * Math.min(1, dt * 6);
+
+      // Crescimento natural da lã da ovelha após 12 horas de jogo
+      if (
+        e.def.id === 'ovelha' &&
+        e.comLa === false &&
+        typeof e.horaTosquia === 'number' &&
+        typeof ctx.horasNoMundo === 'number' &&
+        ctx.horasNoMundo - e.horaTosquia >= 12
+      ) {
+        e.comLa = true;
+        e.horaTosquia = undefined;
+        e.inst.definirLa?.(true);
+      }
+
+      const djx = e.x - ctx.jogadorX;
+      const djz = e.z - ctx.jogadorZ;
+      const dSq = djx * djx + djz * djz;
+      if (dSq <= DIST_ANIM_COMPLETA_SQ) {
+        const divisor = dSq < 18 * 18 ? 1 : dSq < 28 * 28 ? 2 : 4;
+        if (divisor === 1 || (this.frameCount + e.uid) % divisor === 0) {
+          const modoFinal: ModoAnimacaoCriatura =
+            e.tempoAtaqueAnim > 0 && !e.def.voa ? 'atk' : e.modoAnim;
+          e.inst.atualizar(ctx.tempo + e.faseAnim, modoFinal);
+        }
+        if (e.auraCristalSprite) {
+          const tamBase = Math.max(1.85, e.alturaCorpo * 1.45);
+          const pulso = 0.94 + Math.sin(ctx.tempo * 3.8 + e.faseAnim) * 0.12;
+          e.auraCristalSprite.scale.set(tamBase * pulso, tamBase * pulso, 1);
+        }
+      }
+    }
+  }
+
+  /** Impede que NPCs, animais e monstros atravessem uns aos outros ou invadam o jogador. */
+  private separarEntidades(ctx: ContextoAtualizacaoCriaturas): void {
+    const n = this.entidades.length;
+    for (let i = 0; i < n; i++) {
+      const a = this.entidades[i];
+      if (a.morrendo || a.vida <= 0) continue;
+      if (a.def.voa && a.voando) continue;
+      if (a.papelVila === 'vendedor') continue;
+
+      for (let j = i + 1; j < n; j++) {
+        const b = this.entidades[j];
+        if (b.morrendo || b.vida <= 0) continue;
+        if (b.def.voa && b.voando) continue;
+        if (b.papelVila === 'vendedor') continue;
+        // Animal preso pela corda/seguindo seu dono não é empurrado por ele (evita tremor)
+        if (a.mestreUid === b.uid || b.mestreUid === a.uid) continue;
+
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        const somaR = a.raioCorpo + b.raioCorpo;
+        const dSq = dx * dx + dz * dz;
+        if (dSq >= somaR * somaR) continue;
+
+        const d = Math.sqrt(dSq);
+        const nx = d > 0.0001 ? dx / d : Math.cos((a.uid * 2.1 + b.uid) % (Math.PI * 2));
+        const nz = d > 0.0001 ? dz / d : Math.sin((a.uid * 2.1 + b.uid) % (Math.PI * 2));
+        const empurrao = (somaR - d) * 0.52;
+
+        let ax = a.x - nx * empurrao;
+        let az = a.z - nz * empurrao;
+        let bx = b.x + nx * empurrao;
+        let bz = b.z + nz * empurrao;
+
+        if (ctx.resolverColisao) {
+          [ax, az] = ctx.resolverColisao(ax, az, a.ySoloCache, a.alturaCorpo * a.def.escala, a.raioCorpo);
+          [bx, bz] = ctx.resolverColisao(bx, bz, b.ySoloCache, b.alturaCorpo * b.def.escala, b.raioCorpo);
+        }
+        const amA = ctx.amostrarMundo(ax, az);
+        if (amA && Number.isFinite(amA.altura) && amA.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+          a.x = ax;
+          a.z = az;
+        }
+        const amB = ctx.amostrarMundo(bx, bz);
+        if (amB && Number.isFinite(amB.altura) && amB.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+          b.x = bx;
+          b.z = bz;
+        }
+      }
+
+      // Evita que a criatura atravesse o corpo do jogador
+      if (!ctx.jogadorMorto) {
+        const dxJ = a.x - ctx.jogadorX;
+        const dzJ = a.z - ctx.jogadorZ;
+        const somaRJ = a.raioCorpo + 0.42;
+        const dJSq = dxJ * dxJ + dzJ * dzJ;
+        if (dJSq < somaRJ * somaRJ && Math.abs(ctx.jogadorY - a.y) < 1.8) {
+          const dJ = Math.sqrt(dJSq);
+          const nxJ = dJ > 0.0001 ? dxJ / dJ : 1;
+          const nzJ = dJ > 0.0001 ? dzJ / dJ : 0;
+          let ax = ctx.jogadorX + nxJ * somaRJ;
+          let az = ctx.jogadorZ + nzJ * somaRJ;
+          if (ctx.resolverColisao) {
+            [ax, az] = ctx.resolverColisao(ax, az, a.ySoloCache, a.alturaCorpo * a.def.escala, a.raioCorpo);
+          }
+          const amA = ctx.amostrarMundo(ax, az);
+          if (amA && Number.isFinite(amA.altura) && amA.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+            a.x = ax;
+            a.z = az;
+          }
+        }
+      }
+    }
+  }
+
+  private moverEmDirecao(
+    e: EntidadeAtiva,
+    tx: number,
+    tz: number,
+    vel: number,
+    dt: number,
+    ctx: ContextoAtualizacaoCriaturas,
+    evitarAgua = true,
+  ): number {
+    const distDestino = Math.hypot(tx - e.x, tz - e.z);
+    if (distDestino < 0.08) return 0;
+
+    // Pathfinding A* por tiles: segue a rota planejada desviando de casas, poço, árvores,
+    // rochas, água e barrancos íngremes considerando o raio real da criatura.
+    let alvoMovX = tx;
+    let alvoMovZ = tz;
+    if (!e.def.voa && distDestino > 1.1) {
+      const consulta = this.obterConsultaTiles(ctx, e, evitarAgua);
+      const ehPerseguicao = e.estadoHostil === 'perseguindo';
+      const wp = proximoWaypointAgente(e.caminho, e.x, e.z, tx, tz, ctx.tempo, consulta, {
+        maxNos: ehPerseguicao ? 1500 : 900,
+        margem: ehPerseguicao ? 14 : 8,
+        desnivelMax: 1.25,
+        permitirDesnivelAlto: false,
+        raioChegada: Math.max(0.38, e.raioCorpo * 0.72),
+        raioBuscaDestino: e.raioCorpo >= 0.65 ? 5 : 3,
+      });
+      if (wp) {
+        alvoMovX = wp.x;
+        alvoMovZ = wp.z;
+      }
+    } else if (distDestino <= 1.1) {
+      e.caminho.pontos = [];
+      e.caminho.indice = 0;
+    }
+
+    const dx = alvoMovX - e.x;
+    const dz = alvoMovZ - e.z;
+    const dist = Math.hypot(dx, dz);
+    if (dist < 0.04) return distDestino;
+
+    const dirX = dx / dist;
+    const dirZ = dz / dist;
+    const naAgua = e.emAgua && !(e.def.voa && e.voando);
+    const velEfetiva = naAgua ? vel * 0.7 : vel;
+    const passo = Math.min(dist, velEfetiva * dt);
+    const prevX = e.x;
+    const prevZ = e.z;
+    const alturaFisica = Math.max(0.8, e.alturaCorpo * e.def.escala);
+    const baseAtual = e.emAgua ? Math.max(e.ySoloCache, e.yAguaCache) : e.ySoloCache;
+
+    const tentarPasso = (ux: number, uz: number): { x: number; z: number; moveu: number; bloqueouBarranco: boolean } | null => {
+      let cx = prevX + ux * passo;
+      let cz = prevZ + uz * passo;
+      const muro = this.impedirMonstroNaMuretaVila(e, cx, cz, ctx);
+      if (muro.bloqueado) {
+        return { x: cx, z: cz, moveu: 0, bloqueouBarranco: true };
+      }
+      if (ctx.resolverColisao) {
+        [cx, cz] = ctx.resolverColisao(cx, cz, e.ySoloCache, alturaFisica, e.raioCorpo);
+      }
+      const am = ctx.amostrarMundo(cx, cz);
+      if (!am || !Number.isFinite(am.altura) || am.altura < LIMITE_QUEDA_ABISMO_CRIATURA) {
+        return null;
+      }
+      if (evitarAgua) {
+        const altDest = am.ehAgua && am.alturaAgua !== undefined
+          ? Math.max(am.altura, am.alturaAgua)
+          : am.altura;
+        if (altDest - baseAtual > 1.45) {
+          return { x: cx, z: cz, moveu: 0, bloqueouBarranco: true };
+        }
+      }
+      return { x: cx, z: cz, moveu: Math.hypot(cx - prevX, cz - prevZ), bloqueouBarranco: false };
+    };
+
+    const direto = tentarPasso(dirX, dirZ);
+    let finalX = direto ? direto.x : prevX;
+    let finalZ = direto ? direto.z : prevZ;
+    let moveu = direto && !direto.bloqueouBarranco ? direto.moveu : 0;
+    let usouDesvio = false;
+
+    if (!e.def.voa && (!direto || direto.bloqueouBarranco || direto.moveu < passo * 0.45)) {
+      const angBase = Math.atan2(dirZ, dirX);
+      const ladoPref = e.desvioLado ?? (e.uid % 2 === 0 ? 1 : -1);
+      const angulosDesvio = [
+        ladoPref * 0.65,
+        -ladoPref * 0.65,
+        ladoPref * 1.15,
+        -ladoPref * 1.15,
+        ladoPref * 1.52,
+        -ladoPref * 1.52,
+      ];
+      let melhorCand: { x: number; z: number; moveu: number; lado: 1 | -1 } | null = null;
+      for (let i = 0; i < angulosDesvio.length; i++) {
+        const off = angulosDesvio[i];
+        const ang = angBase + off;
+        const res = tentarPasso(Math.cos(ang), Math.sin(ang));
+        if (!res || res.bloqueouBarranco) continue;
+        if (res.moveu >= passo * 0.45) {
+          melhorCand = { x: res.x, z: res.z, moveu: res.moveu, lado: off >= 0 ? 1 : -1 };
+          break;
+        }
+        if (res.moveu > (melhorCand?.moveu ?? 0)) {
+          melhorCand = { x: res.x, z: res.z, moveu: res.moveu, lado: off >= 0 ? 1 : -1 };
+        }
+      }
+      if (melhorCand && melhorCand.moveu > moveu + 0.001) {
+        finalX = melhorCand.x;
+        finalZ = melhorCand.z;
+        moveu = melhorCand.moveu;
+        e.desvioLado = melhorCand.lado;
+        usouDesvio = true;
+      } else if (!direto || direto.bloqueouBarranco) {
+        e.tempoDecisao = 0.2;
+        e.caminho.calculadoEm = -Infinity;
+        return dist;
+      }
+    } else if (!direto || direto.bloqueouBarranco) {
+      e.tempoDecisao = 0.2;
+      return dist;
+    } else {
+      e.desvioLado = undefined;
+    }
+
+    e.x = finalX;
+    e.z = finalZ;
+    if (moveu < passo * 0.35 && !e.def.voa) {
+      // Obstáculo sólido bloqueando (pedra/árvore/parede/casa) — força nova rota imediata
+      e.tempoDecisao = Math.min(e.tempoDecisao, 0.25);
+      e.caminho.calculadoEm = -Infinity;
+    } else if (usouDesvio) {
+      e.caminho.calculadoEm = Math.min(e.caminho.calculadoEm, ctx.tempo - 0.5);
+    }
+    const moveDx = finalX - prevX;
+    const moveDz = finalZ - prevZ;
+    const yawAlvo = moveu > 0.01 ? Math.atan2(moveDx, moveDz) : Math.atan2(dirX, dirZ);
+    e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 6.5);
+    return distDestino;
+  }
+
+  private readonly consultasTiles = new WeakMap<
+    EntidadeAtiva,
+    ConsultaTilesPathfinder & { evitarAgua: boolean; ctx: ContextoAtualizacaoCriaturas }
+  >();
+
+  /** Consulta de tiles (obstáculos sólidos, água, desníveis) usada pelo A* de cada agente. */
+  private obterConsultaTiles(
+    ctx: ContextoAtualizacaoCriaturas,
+    e: EntidadeAtiva,
+    evitarAgua: boolean,
+  ): ConsultaTilesPathfinder {
+    const existente = this.consultasTiles.get(e);
+    if (existente && existente.evitarAgua === evitarAgua) {
+      existente.ctx = ctx;
+      return existente;
+    }
+    const raioConsulta = Math.max(0.38, e.raioCorpo + 0.06);
+    const alturaConsulta = Math.max(0.8, e.alturaCorpo * e.def.escala);
+    const podeAgua = e.def.id === 'crocodilo';
+    void podeAgua;
+    const nova: ConsultaTilesPathfinder & { evitarAgua: boolean; ctx: ContextoAtualizacaoCriaturas } = {
+      evitarAgua,
+      ctx,
+      bloqueado: (tx, tz) => {
+        const cx = tx + 0.5;
+        const cz = tz + 0.5;
+        const cAtual = nova.ctx;
+        if (this.impedirMonstroNaMuretaVila(e, cx, cz, cAtual).bloqueado) {
+          return true;
+        }
+        const am = cAtual.amostrarMundo(cx, cz);
+        if (!am) return true;
+        if (cAtual.resolverColisao) {
+          const [rx, rz] = cAtual.resolverColisao(cx, cz, am.altura, alturaConsulta, raioConsulta);
+          if (Math.hypot(rx - cx, rz - cz) > 0.03) return true;
+        }
+        return false;
+      },
+      altura: (tx, tz) => {
+        const am = nova.ctx.amostrarMundo(tx + 0.5, tz + 0.5);
+        if (!am) return null;
+        return am.ehAgua && am.alturaAgua !== undefined
+          ? Math.max(am.altura, am.alturaAgua)
+          : am.altura;
+      },
+    };
+    this.consultasTiles.set(e, nova);
+    return nova;
+  }
+
+  private moverEmFuga(
+    e: EntidadeAtiva,
+    origemX: number,
+    origemZ: number,
+    vel: number,
+    dt: number,
+    ctx: ContextoAtualizacaoCriaturas,
+  ): boolean {
+    const dx = e.x - origemX;
+    const dz = e.z - origemZ;
+    let angBase = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dz, dx) : Math.random() * Math.PI * 2;
+    const naAgua = e.emAgua && !(e.def.voa && e.voando);
+    const velEfetiva = naAgua ? vel * 0.7 : vel;
+    const passo = velEfetiva * dt;
+    const distTeste = Math.max(passo, 0.75);
+    const prevX = e.x;
+    const prevZ = e.z;
+    const baseAtual = e.emAgua ? Math.max(e.ySoloCache, e.yAguaCache) : e.ySoloCache;
+
+    // Coelhos e raposas fazem curvas suaves durante a fuga para dificultar flechadas
+    if (e.def.id === 'coelho' || e.def.id === 'raposa') {
+      e.fugaCurvaTimer -= dt;
+      if (e.fugaCurvaTimer <= 0) {
+        if (Math.random() < 0.7) {
+          e.fugaCurvaDir = -e.fugaCurvaDir;
+        }
+        e.fugaCurvaTimer = 0.6 + Math.random() * 0.75;
+      }
+      const alvoCurva =
+        e.fugaCurvaDir * 0.58 + Math.sin(ctx.tempo * e.fugaCurvaFreq + e.faseAnim) * 0.42;
+      e.fugaCurvaAng += (alvoCurva - e.fugaCurvaAng) * Math.min(1, dt * 3.8);
+      angBase += e.fugaCurvaAng;
+    }
+
+    for (let i = 0; i < DESVIOS_FUGA.length; i++) {
+      const ang = angBase + DESVIOS_FUGA[i];
+      const dirX = Math.cos(ang);
+      const dirZ = Math.sin(ang);
+
+      const tx = prevX + dirX * distTeste;
+      const tz = prevZ + dirZ * distTeste;
+      const amTeste = ctx.amostrarMundo(tx, tz);
+      if (!amTeste || !Number.isFinite(amTeste.altura) || amTeste.altura < LIMITE_QUEDA_ABISMO_CRIATURA) {
+        continue;
+      }
+      // Bloqueia apenas escalar paredão vertical; permite atravessar água e cair de penhascos
+      const altTeste = amTeste.ehAgua && amTeste.alturaAgua !== undefined
+        ? Math.max(amTeste.altura, amTeste.alturaAgua)
+        : amTeste.altura;
+      if (altTeste - baseAtual > 1.45) {
+        continue;
+      }
+
+      let nx = prevX + dirX * passo;
+      let nz = prevZ + dirZ * passo;
+      if (ctx.resolverColisao) {
+        [nx, nz] = ctx.resolverColisao(nx, nz, e.ySoloCache, e.alturaCorpo * e.def.escala, e.raioCorpo);
+      }
+      const amFinal = ctx.amostrarMundo(nx, nz);
+      if (!amFinal) {
+        continue;
+      }
+      const altFinal = amFinal.ehAgua && amFinal.alturaAgua !== undefined
+        ? Math.max(amFinal.altura, amFinal.alturaAgua)
+        : amFinal.altura;
+      if (altFinal - baseAtual > 1.45) {
+        continue;
+      }
+      if (Math.hypot(nx - prevX, nz - prevZ) < passo * 0.35) {
+        continue;
+      }
+
+      e.x = nx;
+      e.z = nz;
+      e.yaw = aproximarAngulo(e.yaw, Math.atan2(dirX, dirZ), dt * 8.0);
+      return true;
+    }
+
+    return false;
+  }
+
+  private buscarPresaProxima(predador: EntidadeAtiva, raio: number): EntidadeAtiva | null {
+    let melhor: EntidadeAtiva | null = null;
+    let melhorDSq = raio * raio;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o === predador || o.vida <= 0) continue;
+      if (o.def.id !== 'coelho' && o.def.id !== 'galinha') continue;
+      const dx = o.x - predador.x;
+      const dz = o.z - predador.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < melhorDSq) {
+        melhorDSq = dSq;
+        melhor = o;
+      }
+    }
+    return melhor;
+  }
+
+  private tentarCacarPresa(
+    e: EntidadeAtiva,
+    raio: number,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): boolean {
+    if (e.cooldownCaca > 0) return false;
+    const presa = this.buscarPresaProxima(e, raio);
+    if (!presa) return false;
+
+    this.assustarEntidade(presa, e.x, e.z, 5.0);
+
+    const d = this.moverEmDirecao(e, presa.x, presa.z, e.def.velocidadePerseguicao, dt, ctx);
+    e.modoAnim = e.def.id === 'lobo' && d > 4.0 ? 'run' : 'walk';
+
+    const alcanceCaca = Math.max(e.def.raioAtaque, 1.5);
+    if (d <= alcanceCaca && e.cooldownAtaque <= 0) {
+      e.cooldownAtaque = e.def.cooldownAtaque;
+      e.tempoAtaqueAnim = 0.55;
+      const danoCaca = Math.max(6, e.def.dano);
+      presa.vida -= danoCaca;
+      presa.danoFlash = 0.22;
+      this.aplicarMaterialFlash(presa);
+      const kx = presa.x - e.x;
+      const kz = presa.z - e.z;
+      const kn = Math.hypot(kx, kz) || 1;
+      presa.knockX = (kx / kn) * 3.5;
+      presa.knockZ = (kz / kn) * 3.5;
+      e.cooldownCaca = 25 + Math.random() * 15;
+    }
+    return true;
+  }
+
+  private atualizarVoador(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (e.def.id === 'pombo') {
+      const dJ = ctx.jogadorMorto
+        ? Infinity
+        : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+      if (e.def.temperamento === 'arisco' && dJ < e.def.raioDeteccao / Math.sqrt(this.domadorMult)) {
+        this.assustarEntidade(e, ctx.jogadorX, ctx.jogadorZ, e.tempoFuga < 3.0 ? 4.5 + Math.random() * 2.5 : 4.5);
+      }
+
+      if (e.tempoFuga > 0) {
+        const dxF = e.x - e.fugaOrigemX;
+        const dzF = e.z - e.fugaOrigemZ;
+        const nF = Math.hypot(dxF, dzF) || 1;
+        const tx = e.x + (dxF / nF) * 10;
+        const tz = e.z + (dzF / nF) * 10;
+        this.moverEmDirecao(e, tx, tz, e.def.velocidadePerseguicao, dt, ctx, false);
+        const am = ctx.amostrarMundo(e.x, e.z);
+        const solo = am ? (am.ehAgua ? (am.alturaAgua ?? Math.max(am.altura, 0)) : am.altura) : 0;
+        e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 2.4);
+        e.modoAnim = 'fly';
+        return;
+      }
+
+      e.tempoVoo -= dt;
+      if (e.tempoVoo <= 0) {
+        e.voando = !e.voando;
+        e.tempoVoo = e.voando ? 5 + Math.random() * 8 : 3 + Math.random() * 6;
+      }
+      if (e.voando) {
+        e.anguloVoo += dt * 0.55;
+        const cx = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroX : e.origemX;
+        const cz = ctx.vila.ativa && dJ > 28 ? ctx.vila.centroZ : e.origemZ;
+        const tx = cx + Math.cos(e.anguloVoo) * e.raioVoo;
+        const tz = cz + Math.sin(e.anguloVoo) * e.raioVoo;
+        this.moverEmDirecao(e, tx, tz, e.def.velocidade, dt, ctx, false);
+        const am = ctx.amostrarMundo(e.x, e.z);
+        const solo = am ? (am.ehAgua ? (am.alturaAgua ?? Math.max(am.altura, 0)) : am.altura) : 0;
+        e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.8);
+        e.modoAnim = 'fly';
+      } else {
+        const am = ctx.amostrarMundo(e.x, e.z);
+        if (am?.ehAgua) {
+          // Pombo não pousa no fundo da água: volta a voar sobre a superfície
+          e.voando = true;
+          e.tempoVoo = 4 + Math.random() * 6;
+          e.modoAnim = 'fly';
+          return;
+        }
+        const solo = am ? am.altura : e.ySoloCache;
+        if (e.y > solo + 0.08) {
+          // Pouso suave em 45° como um avião: deslocamento horizontal igual à descida vertical
+          const velPlaneio = Math.max(2.2, e.def.velocidade * 0.85);
+          const dirX = Math.sin(e.yaw);
+          const dirZ = Math.cos(e.yaw);
+          const tx = e.x + dirX * 4.0;
+          const tz = e.z + dirZ * 4.0;
+          const xAntes = e.x;
+          const zAntes = e.z;
+          this.moverEmDirecao(e, tx, tz, velPlaneio, dt, ctx, false);
+          const distHoriz = Math.hypot(e.x - xAntes, e.z - zAntes);
+          const descida = Math.max(velPlaneio * dt * 0.7, distHoriz);
+          e.y = Math.max(solo, e.y - descida);
+          e.modoAnim = 'fly';
+        } else {
+          e.y = solo;
+          e.modoAnim = 'idle';
+        }
+      }
+      return;
+    }
+
+    // Harpia (hostil voadora territorial que mergulha sobre o jogador!)
+    const dJ = ctx.jogadorMorto
+      ? Infinity
+      : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+
+    if (e.estadoHostil === 'retornando' && e.tempoProvocado > 0 && !ctx.jogadorMorto) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+    }
+    if (e.estadoHostil === 'retornando') {
+      const distOrigem = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+      if (distOrigem < 3.0) {
+        e.estadoHostil = 'patrulha';
+      } else {
+        this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 1.2, dt, ctx, false);
+        const am = ctx.amostrarMundo(e.x, e.z);
+        const solo = am ? (am.ehAgua ? (am.alturaAgua ?? Math.max(am.altura, 0)) : am.altura) : 0;
+        e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.8);
+        e.modoAnim = 'fly';
+        return;
+      }
+    }
+
+    if (e.def.comportamento === 'hostil') {
+      const npcProximo4 = this.buscarNpcAlvoParaMonstro(e, ctx, RAIO_PRIORIDADE_NPC_MONSTRO);
+      if (npcProximo4) {
+        e.ataqueEmAndamento = false;
+        this.atacarNpcComMonstro(e, npcProximo4, ctx, dt, true);
+        return;
+      }
+    }
+
+    const raioDetVoo = ctx.furtividadeJogador ? e.def.raioDeteccao * 0.5 : e.def.raioDeteccao;
+    if (e.estadoHostil === 'patrulha' && !ctx.jogadorMorto && dJ <= raioDetVoo && e.cooldownReagressao <= 0) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+      ctx.onSomCriatura?.({
+        fase: 'combate',
+        tipo: e.def.id,
+        uid: e.uid,
+        x: e.x,
+        z: e.z,
+        distancia: dJ,
+      });
+    }
+
+    if (e.estadoHostil === 'perseguindo') {
+      e.tempoSemAcertarGolpe += dt;
+      const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
+      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || (dJ > e.def.raioDeteccao * 2.2 && e.tempoProvocado <= 0)) {
+        e.estadoHostil = 'retornando';
+        e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
+        e.tempoSemAcertarGolpe = 0;
+        e.tempoProvocado = 0;
+        return;
+      }
+
+      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx, false);
+      const alvoY = dJ < 4.5 ? ctx.jogadorY + 1.0 : ctx.jogadorY + 3.4;
+      e.y += (alvoY - e.y) * Math.min(1, dt * 2.5);
+      e.modoAnim = dJ < 6.0 ? 'swoop' : 'fly';
+
+      if (e.ataqueEmAndamento) {
+        e.ataqueProgresso += dt / Math.max(0.2, e.ataqueDuracao);
+        e.modoAnim = 'atk';
+        if (!e.ataqueJaAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
+          const hit = avaliarColisaoArmaMonstro({
+            monstroX: e.x,
+            monstroY: e.y,
+            monstroZ: e.z,
+            monstroYaw: e.yaw,
+            escala: this.obterEscalaEfetiva(e),
+            alcanceArma: e.def.raioAtaque,
+            progressoAnim: e.ataqueProgresso,
+            jogadorX: ctx.jogadorX,
+            jogadorY: ctx.jogadorY,
+            jogadorZ: ctx.jogadorZ,
+            golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
+          });
+          if (hit.acertou) {
+            e.ataqueJaAcertou = true;
+            e.tempoSemAcertarGolpe = 0;
+            this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+            ctx.onDanoJogador(calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal)), e.def.nome);
+          }
+        }
+        if (e.ataqueProgresso >= 1) {
+          e.ataqueEmAndamento = false;
+        }
+      } else if (dJ <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.ataqueEmAndamento = true;
+        e.ataqueDuracao = 0.65;
+        e.ataqueProgresso = 0;
+        e.ataqueJaAcertou = false;
+        e.tempoAtaqueAnim = 0.65;
+        e.modoAnim = 'atk';
+        ctx.onSomCriatura?.({
+          fase: 'combate',
+          tipo: e.def.id,
+          uid: e.uid,
+          x: e.x,
+          z: e.z,
+          distancia: dJ,
+        });
+      }
+      return;
+    }
+
+    // Patrulha aérea ao redor do território inicial
+    e.anguloVoo += dt * 0.48;
+    const tx = e.origemX + Math.cos(e.anguloVoo) * 11;
+    const tz = e.origemZ + Math.sin(e.anguloVoo) * 11;
+    this.moverEmDirecao(e, tx, tz, e.def.velocidade, dt, ctx, false);
+    const am = ctx.amostrarMundo(e.x, e.z);
+    const solo = am ? am.altura : 0;
+    e.y += (solo + e.alturaVoo - e.y) * Math.min(1, dt * 1.5);
+    e.modoAnim = 'fly';
+  }
+
+  /**
+   * Enxada 3D do agricultor presa DIRETAMENTE na mão direita (joint handR), então acompanha
+   * 100% o braço em qualquer animação. O cabo atravessa a mão e a lâmina (a parte que vai
+   * na terra) fica na ponta, perpendicular ao cabo e apontando para baixo (-Y) durante o
+   * movimento de capinar.
+   */
+  private anexarEnxada3D(e: EntidadeAtiva): void {
+    const grp = criarMalhaEnxadaMao();
+    const mao = e.inst.root.getObjectByName('handR');
+    if (mao) {
+      grp.position.set(0, -0.02, 0);
+      grp.rotation.set(0, 0, 0);
+      mao.add(grp);
+    } else {
+      grp.position.set(0.3, 0.78, 0.1);
+      e.inst.root.add(grp);
+    }
+  }
+
+  /** Liga ou desliga o ponto de exclamação amarelo piscando sobre o NPC de Missão de Evento da vila principal. */
+  definirExclamacaoMissao(ativa: boolean): void {
+    this.definirExclamacaoMissaoVila('principal', ativa);
+  }
+
+  /** Liga ou desliga o ponto de exclamação amarelo para uma vila específica ('principal' | 'outra'). */
+  definirExclamacaoMissaoVila(vilaId: string, ativa: boolean): void {
+    if (vilaId === 'principal') {
+      this.exclamacaoMissaoAtiva = ativa;
+    }
+    this.exclamacaoMissaoPorVila.set(vilaId, ativa);
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      const eVila = e.vilaId ?? (e.ehNpcOutraVila ? 'outra' : 'principal');
+      if (e.ehNpcMissaoEvento && eVila === vilaId && e.marcadorExclamacao) {
+        const mostrarOutra = Boolean(e.ehNpcOutraVila && this.exclamacaoOutraVilaAtiva);
+        e.marcadorExclamacao.visible = (ativa || mostrarOutra) && !e.dormindoNaCasa;
+      }
+    }
+  }
+
+  /** Liga ou desliga o indicador sobre o destinatário da segunda vila distante. */
+  definirExclamacaoOutraVila(ativa: boolean): void {
+    this.exclamacaoOutraVilaAtiva = ativa;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.ehNpcOutraVila && e.marcadorExclamacao) {
+        const missaoOutra = this.exclamacaoMissaoPorVila.get('outra') ?? false;
+        e.marcadorExclamacao.visible = (ativa || (Boolean(e.ehNpcMissaoEvento) && missaoOutra)) && !e.dormindoNaCasa;
+      }
+    }
+  }
+
+  /**
+   * Sincroniza moradores mortos já repostos, guardas (dia/noite conforme o nível)
+   * e NPCs ajudantes especialistas de uma vila.
+   */
+  sincronizarNivelVila(
+    vilaId: string,
+    vila: VilaHexagonal,
+    nivel: number,
+    ajudantes: readonly EstadoAjudanteVila[],
+    mortosNpcChaves: ReadonlySet<string>,
+    hora: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    if (!vila.ativa) return;
+
+    const setMortosVila = new Set(mortosNpcChaves);
+    this.mortosNpcChavesPorVila.set(vilaId, setMortosVila);
+
+    // 0. Garante que NPCs ainda pendentes do prazo de 2 dias não permaneçam ativos/enfileirados (ex.: ao recarregar save)
+    if (setMortosVila.size > 0) {
+      for (let i = this.entidades.length - 1; i >= 0; i--) {
+        const e = this.entidades[i];
+        const eVila = e.vilaId ?? (e.ehNpcOutraVila ? 'outra' : 'principal');
+        if (!e.morrendo && eVila === vilaId && e.npcChave && setMortosVila.has(e.npcChave)) {
+          this.removerEntidade(i);
+        }
+      }
+      this.filaAldeia = this.filaAldeia.filter((f) => {
+        const fVila = f.vilaId ?? (f.ehNpcOutraVila ? 'outra' : 'principal');
+        return !(fVila === vilaId && f.npcChave && setMortosVila.has(f.npcChave));
+      });
+    }
+
+    // 1. Reposição de moradores base Nível 1 quando o prazo de 2 dias termina
+    if (vilaId === 'principal' && this.aldeiaPopulada) {
+      const base = criarMoradoresVilaNivel1();
+      for (const m of base) {
+        const chave = `${vilaId}:morador:${m.indice}`;
+        if (setMortosVila.has(chave)) continue;
+        const jaExiste =
+          this.entidades.some((e) => e.npcChave === chave) ||
+          this.filaAldeia.some((f) => f.npcChave === chave);
+        if (jaExiste) continue;
+        const casa = vila.casas[m.casaIdx] ?? vila.casas[0];
+        const ang = (m.indice / base.length) * Math.PI * 2 + 0.2;
+        let rx = casa ? casa.portaX : vila.centroX + Math.cos(ang) * 5.0;
+        let rz = casa ? casa.portaZ : vila.centroZ + Math.sin(ang) * 5.0;
+        if (m.papel === 'vendedor' && casa) {
+          rx = casa.interiorX;
+          rz = casa.interiorZ;
+        } else if (m.papel === 'guarda') {
+          rx = vila.centroX + 14.4;
+          rz = vila.centroZ;
+        } else if (m.papel === 'agricultor' && vila.celulasHorta.length > 0) {
+          const cel = vila.celulasHorta[m.indice % vila.celulasHorta.length];
+          rx = cel.x;
+          rz = cel.z;
+        } else if (m.papel === 'condutor_animal') {
+          rx = vila.centroX + Math.cos(ang) * 11.0;
+          rz = vila.centroZ + Math.sin(ang) * 11.0;
+        }
+        const ehNpcMissaoEvento = m.papel === 'morador' && m.indice === 8;
+        if (ehNpcMissaoEvento && casa) {
+          const angLado = casa.yaw + Math.PI * 0.35;
+          rx = casa.portaX + Math.sin(angLado) * 1.15;
+          rz = casa.portaZ + Math.cos(angLado) * 1.15;
+        }
+        const am = amostrarMundo(rx, rz);
+        const ent = this.criarEntidade(m.modelo, rx, rz, am ? am.altura : vila.alturaBase, true, usarSombras);
+        ent.npcChave = chave;
+        ent.vilaId = vilaId;
+        ent.papelVila = m.papel;
+        ent.casaVilaIdx = m.casaIdx;
+        ent.anguloPasseioVila = ang;
+        if (m.papel === 'guarda') ent.turnoGuarda = 'noite';
+        if (m.papel === 'agricultor') {
+          this.anexarEnxada3D(ent);
+          ent.hortaCelulaIdx = m.casaIdx * 7;
+        }
+        if (ehNpcMissaoEvento) {
+          ent.ehNpcMissaoEvento = true;
+          ent.origemX = rx;
+          ent.origemZ = rz;
+          const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
+          ent.inst.root.add(marcador);
+          ent.marcadorExclamacao = marcador;
+          marcador.visible = this.exclamacaoMissaoPorVila.get('principal') ?? this.exclamacaoMissaoAtiva;
+        }
+      }
+    } else if (vilaId !== 'principal' && (this.vilasPopuladasSet.has(vilaId) || (vilaId === 'outra' && this.outraVilaPopulada))) {
+      const totalBase = Math.max(1, Math.min(4, vila.casas.length));
+      for (let i = 0; i < totalBase; i++) {
+        const chave = `${vilaId}:morador:${i}`;
+        if (setMortosVila.has(chave)) continue;
+        const jaExiste =
+          this.entidades.some((e) => e.npcChave === chave) ||
+          this.filaAldeia.some((f) => f.npcChave === chave);
+        if (jaExiste) continue;
+        const c = vila.casas[i] ?? vila.casas[0];
+        const rx = c ? c.portaX : vila.centroX + 3.5;
+        const rz = c ? c.portaZ : vila.centroZ + 3.5;
+        const am = amostrarMundo(rx, rz);
+        const modelo = i === 0 ? 'aldeao' : i % 2 === 0 ? 'aldeao' : 'aldea';
+        const ent = this.criarEntidade(modelo, rx, rz, am ? am.altura : vila.alturaBase, true, usarSombras);
+        ent.npcChave = chave;
+        ent.vilaId = vilaId;
+        ent.ehNpcOutraVila = vilaId === 'outra';
+        ent.origemX = rx;
+        ent.origemZ = rz;
+        if (c) ent.yaw = c.yaw;
+        if (i === 0) {
+          ent.ehNpcMissaoEvento = true;
+          const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
+          ent.inst.root.add(marcador);
+          ent.marcadorExclamacao = marcador;
+          marcador.visible =
+            (vilaId === 'outra' && this.exclamacaoOutraVilaAtiva) ||
+            (this.exclamacaoMissaoPorVila.get(vilaId) ?? true);
+        }
+      }
+    }
+
+    // 2. Guardas esperados pelo nível da vila (Nível 3: +1 dia; Nível 5: 2 dia e 3 noite)
+    const { dia: qtdDia, noite: qtdNoite } = contarGuardasEsperadosPorNivel(nivel);
+    const garantirGuarda = (chave: string, turno: 'dia' | 'noite', idxOrdem: number) => {
+      if (mortosNpcChaves.has(chave)) return;
+      const jaExiste =
+        this.entidades.some((e) => e.npcChave === chave) ||
+        this.filaAldeia.some((f) => f.npcChave === chave);
+      if (jaExiste) return;
+      const ang = (idxOrdem * 1.9 + (turno === 'dia' ? 0.5 : 2.1)) % (Math.PI * 2);
+      const r = vila.temMuretaNivel8 && vila.raioMureta > 0 ? Math.max(11, vila.raioMureta - 2.5) : 14.4;
+      const gx = vila.centroX + Math.cos(ang) * r;
+      const gz = vila.centroZ + Math.sin(ang) * r;
+      const am = amostrarMundo(gx, gz);
+      const ent = this.criarEntidade('guarda', gx, gz, am ? am.altura : vila.alturaBase, true, usarSombras);
+      ent.npcChave = chave;
+      ent.vilaId = vilaId;
+      ent.papelVila = 'guarda';
+      ent.turnoGuarda = turno;
+      ent.casaVilaIdx = Math.min(1 + idxOrdem, Math.max(0, vila.casas.length - 1));
+      ent.alvoX = gx;
+      ent.alvoZ = gz;
+    };
+
+    for (let k = 0; k < qtdDia; k++) {
+      garantirGuarda(`${vilaId}:guarda_dia:${k}`, 'dia', k);
+    }
+    for (let k = 1; k < qtdNoite; k++) {
+      garantirGuarda(`${vilaId}:guarda_noite:${k}`, 'noite', k);
+    }
+
+    // 3. Ajudantes especialistas
+    this.sincronizarAjudantesVila(
+      vilaId,
+      vila,
+      ajudantes,
+      hora,
+      amostrarMundo,
+      usarSombras,
+      mortosNpcChaves,
+    );
+  }
+
+  /** Sincroniza os NPCs ajudantes desbloqueados nos níveis 3, 4, 6 e 7 de uma vila. */
+  sincronizarAjudantesVila(
+    vilaId: string,
+    vila: VilaHexagonal,
+    ajudantes: readonly EstadoAjudanteVila[],
+    hora: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+    mortosNpcChaves?: ReadonlySet<string>,
+  ): void {
+    if (!vila.ativa) return;
+    for (let idx = 0; idx < ajudantes.length; idx++) {
+      const aj = ajudantes[idx];
+      const chaveAj = chaveNpcAjudante(vilaId, aj.id);
+      if (mortosNpcChaves?.has(chaveAj)) continue;
+
+      let ent = this.entidades.find(
+        (e) => e.ehNpcAjudante && e.ajudanteId === aj.id && (e.vilaId ?? 'principal') === vilaId,
+      );
+      if (!ent) {
+        const ang = 0.8 + aj.slotIdx * 1.45;
+        const sx = vila.centroX + Math.cos(ang) * 4.4;
+        const sz = vila.centroZ + Math.sin(ang) * 4.4;
+        const am = amostrarMundo(sx, sz);
+        const y0 = am ? am.altura : vila.alturaBase;
+        ent = this.criarEntidade(
+          aj.slotIdx % 2 === 0 ? 'aldeao' : 'aldea',
+          sx,
+          sz,
+          y0,
+          true,
+          usarSombras,
+        );
+        ent.ehNpcAjudante = true;
+        ent.ajudanteId = aj.id;
+        ent.especialidadeAjudante = aj.especialidade;
+        ent.npcChave = chaveAj;
+        ent.vilaId = vilaId;
+        ent.papelVila = 'morador';
+        ent.casaVilaIdx = Math.min(Math.max(1, 1 + aj.slotIdx), Math.max(0, vila.casas.length - 1));
+        ent.origemX = sx;
+        ent.origemZ = sz;
+        ent.alvoX = sx;
+        ent.alvoZ = sz;
+        ent.hortaCelulaIdx = aj.slotIdx * 7;
+        ent.fornoAlvoIdx = 0;
+
+        const tri = this.criarMarcadorTrianguloVerde3D();
+        ent.inst.root.add(tri);
+        ent.marcadorExclamacao = tri;
+
+        const pa = criarMalhaPaMao();
+        const mao = ent.inst.root.getObjectByName('handR');
+        if (mao) {
+          pa.position.set(0, -0.02, 0);
+          mao.add(pa);
+        } else {
+          pa.position.set(0.3, 0.78, 0.1);
+          ent.inst.root.add(pa);
+        }
+        pa.visible = false;
+        ent.paAnexada = pa;
+      }
+
+      const mudouTarefa = ent.tarefaAjudante !== aj.tarefa;
+      const mudouEsp = ent.especialidadeAjudante !== aj.especialidade;
+      const temFornoNaVila = vila.fornosVila.length > 0;
+      ent.especialidadeAjudante = aj.especialidade;
+      ent.tarefaAjudante = aj.tarefa;
+      ent.temFornoVila = temFornoNaVila;
+      ent.mostrarTrianguloAjudante = deveMostrarTrianguloVerdeAjudante(aj, hora, temFornoNaVila);
+
+      const ehEspecialistaAuto = aj.especialidade !== 'versatil';
+      const temTrabalhoVisivel =
+        aj.especialidade === 'construtor_tijolos'
+          ? temFornoNaVila
+          : ehEspecialistaAuto || aj.tarefa !== null;
+      const chaveIcone: string | null = ehEspecialistaAuto
+        ? aj.especialidade
+        : aj.tarefa;
+
+      if (ent.paAnexada) {
+        const periodo = obterPeriodoDiaAjudante(hora);
+        ent.paAnexada.visible =
+          aj.tarefa === 'terra_seca' ||
+          (aj.especialidade === 'construtor_tijolos' && temFornoNaVila && periodo === 'tarde');
+      }
+
+      if (mudouTarefa || mudouEsp || (chaveIcone !== null && !ent.marcadorRecursoSprite)) {
+        if (ent.marcadorRecursoSprite) {
+          ent.inst.root.remove(ent.marcadorRecursoSprite);
+          ent.marcadorRecursoSprite.material.dispose();
+          ent.marcadorRecursoSprite = undefined;
+        }
+        if (chaveIcone) {
+          const sprite = this.criarSpriteIconeRecurso3D(chaveIcone);
+          ent.inst.root.add(sprite);
+          ent.marcadorRecursoSprite = sprite;
+        }
+        if (aj.tarefa !== 'terra_seca' && aj.especialidade !== 'construtor_tijolos') {
+          ent.alvoAguaX = undefined;
+          ent.alvoAguaZ = undefined;
+        }
+      }
+
+      if (ent.marcadorExclamacao) {
+        ent.marcadorExclamacao.visible = Boolean(ent.mostrarTrianguloAjudante) && !ent.dormindoNaCasa;
+      }
+      if (ent.marcadorRecursoSprite) {
+        ent.marcadorRecursoSprite.visible = temTrabalhoVisivel && !ent.dormindoNaCasa;
+      }
+    }
+  }
+
+  /** Busca uma ovelha viva na mira para poda com tesoura de lã. */
+  buscarOvelhaAlvo(
+    orig: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 3.8,
+  ): { uid: number; comLa: boolean; x: number; y: number; z: number; dist: number } | null {
+    let melhor: { uid: number; comLa: boolean; x: number; y: number; z: number; dist: number } | null = null;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.def.id !== 'ovelha' || e.vida <= 0 || !e.inst.root.visible) continue;
+      const tHit = intersecarSegmentoCilindroVertical(
+        orig,
+        {
+          x: orig.x + dir.x * maxDist,
+          y: orig.y + dir.y * maxDist,
+          z: orig.z + dir.z * maxDist,
+        },
+        0.22,
+        {
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          raio: Math.max(0.55, e.raioCorpo + 0.18),
+          altura: Math.max(1.1, e.alturaCorpo * e.def.escala * 0.65),
+        },
+      );
+      const dist = tHit !== null ? tHit * maxDist : null;
+      if (dist !== null && (!melhor || dist < melhor.dist)) {
+        melhor = { uid: e.uid, comLa: e.comLa !== false, x: e.x, y: e.y, z: e.z, dist };
+      }
+    }
+    return melhor;
+  }
+
+  /** Poda a lã de uma ovelha, alternando seu modelo 3D imediatamente para o estado sem lã. */
+  tosquiarOvelha(
+    uid: number,
+    horasNoMundo: number,
+  ): { ok: boolean; qtdLa: number; x: number; y: number; z: number } {
+    const e = this.entidades.find((item) => item.uid === uid);
+    if (!e || e.def.id !== 'ovelha' || e.vida <= 0 || e.comLa === false) {
+      return { ok: false, qtdLa: 0, x: 0, y: 0, z: 0 };
+    }
+    e.comLa = false;
+    e.horaTosquia = horasNoMundo;
+    e.inst.definirLa?.(false);
+    const qtdLa = 2 + Math.floor(Math.random() * 2); // 2 a 3 lãs por poda
+    return { ok: true, qtdLa, x: e.x, y: e.y + 0.6, z: e.z };
+  }
+
+  /** Busca o monstro hostil na mira para exibir vida aproximada com Olho do Caçador. */
+  buscarMonstroAlvo(
+    orig: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 14,
+  ): { uid: number; nome: string; vida: number; vidaMax: number; dist: number } | null {
+    let melhor: { uid: number; nome: string; vida: number; vidaMax: number; dist: number } | null = null;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
+      if (
+        e.vida <= 0 ||
+        e.morrendo ||
+        !e.inst.root.visible ||
+        e.ehAldeia ||
+        e.ehAjudanteEsqueletoJogador ||
+        e.ehEsqueletoAmigoNecromante
+      ) {
+        continue;
+      }
+      if (!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) {
+        continue;
+      }
+      const tHit = intersecarSegmentoCilindroVertical(
+        orig,
+        {
+          x: orig.x + dir.x * maxDist,
+          y: orig.y + dir.y * maxDist,
+          z: orig.z + dir.z * maxDist,
+        },
+        0.28,
+        {
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          raio: Math.max(0.45, e.raioCorpo + 0.15),
+          altura: Math.max(1.2, e.alturaCorpo * this.obterEscalaEfetiva(e)),
+        },
+      );
+      if (tHit === null) continue;
+      const dist = tHit * maxDist;
+      if (!melhor || dist < melhor.dist) {
+        melhor = {
+          uid: e.uid,
+          nome: e.def.nome,
+          vida: Math.max(1, Math.round(e.vida)),
+          vidaMax: e.def.vida,
+          dist,
+        };
+      }
+    }
+    return melhor;
+  }
+
+  /** Busca um animal terrestre não-hostil na mira para laçar ou desamarrar com a corda. */
+  buscarPassivoAlvo(
+    orig: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 4.2,
+  ): {
+    uid: number;
+    tipo: TipoCriatura;
+    nome: string;
+    lacado: boolean;
+    amarrado: boolean;
+    x: number;
+    y: number;
+    z: number;
+    dist: number;
+  } | null {
+    let melhor: {
+      uid: number;
+      tipo: TipoCriatura;
+      nome: string;
+      lacado: boolean;
+      amarrado: boolean;
+      x: number;
+      y: number;
+      z: number;
+      dist: number;
+    } | null = null;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (
+        e.vida <= 0 ||
+        e.morrendo ||
+        !e.inst.root.visible ||
+        e.def.comportamento !== 'passivo' ||
+        e.def.voa ||
+        e.ehAldeia ||
+        e.ehCidadeNpc ||
+        e.ehAjudanteEsqueletoJogador ||
+        e.mestreUid !== undefined
+      ) {
+        continue;
+      }
+      const tHit = intersecarSegmentoCilindroVertical(
+        orig,
+        {
+          x: orig.x + dir.x * maxDist,
+          y: orig.y + dir.y * maxDist,
+          z: orig.z + dir.z * maxDist,
+        },
+        0.26,
+        {
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          raio: Math.max(0.55, e.raioCorpo + 0.2),
+          altura: Math.max(1.1, e.alturaCorpo * e.def.escala * 0.72),
+        },
+      );
+      const dist = tHit !== null ? tHit * maxDist : null;
+      if (dist !== null && (!melhor || dist < melhor.dist)) {
+        melhor = {
+          uid: e.uid,
+          tipo: e.def.id,
+          nome: e.def.nome,
+          lacado: Boolean(e.lacoJogador),
+          amarrado: Boolean(e.ancoraCorda),
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          dist,
+        };
+      }
+    }
+    return melhor;
+  }
+
+  obterAnimalLacadoPeloJogador(): { uid: number; tipo: TipoCriatura; nome: string } | null {
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.lacoJogador && e.vida > 0 && !e.morrendo) {
+        return { uid: e.uid, tipo: e.def.id, nome: e.def.nome };
+      }
+    }
+    return null;
+  }
+
+  private limparCordaEntidade(e: EntidadeAtiva): void {
+    e.lacoJogador = false;
+    e.ancoraCorda = undefined;
+    if (e.cordaMesh) {
+      this.grupo.remove(e.cordaMesh);
+      e.cordaMesh.geometry.dispose();
+      (e.cordaMesh.material as THREE.Material).dispose();
+      e.cordaMesh = undefined;
+    }
+  }
+
+  soltarLacoJogador(): boolean {
+    let soltou = false;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.lacoJogador) {
+        this.limparCordaEntidade(e);
+        soltou = true;
+      }
+    }
+    return soltou;
+  }
+
+  lacarAnimalPeloJogador(uid: number): { ok: boolean; nome: string } {
+    const e = this.entidades.find((item) => item.uid === uid);
+    if (
+      !e ||
+      e.vida <= 0 ||
+      e.morrendo ||
+      e.def.comportamento !== 'passivo' ||
+      e.def.voa ||
+      e.ehAjudanteEsqueletoJogador ||
+      e.mestreUid !== undefined
+    ) {
+      return { ok: false, nome: '' };
+    }
+    this.soltarLacoJogador();
+    e.ancoraCorda = undefined;
+    e.lacoJogador = true;
+    e.tempoFuga = 0;
+    e.seguindoMestre = false;
+    e.ultXSeguidor = e.x;
+    e.ultZSeguidor = e.z;
+    if (!e.cordaMesh) {
+      e.cordaMesh = this.criarCorda3D();
+      this.grupo.add(e.cordaMesh);
+    }
+    return { ok: true, nome: e.def.nome };
+  }
+
+  prenderAnimalLacadoEm(
+    ax: number,
+    ay: number,
+    az: number,
+  ): { ok: boolean; uid: number; nome: string } {
+    const e = this.entidades.find((item) => item.lacoJogador && item.vida > 0 && !item.morrendo);
+    if (!e) return { ok: false, uid: 0, nome: '' };
+    e.lacoJogador = false;
+    e.ancoraCorda = { x: ax, y: ay, z: az };
+    e.tempoFuga = 0;
+    if (!e.cordaMesh) {
+      e.cordaMesh = this.criarCorda3D();
+      this.grupo.add(e.cordaMesh);
+    }
+    return { ok: true, uid: e.uid, nome: e.def.nome };
+  }
+
+  desamarrarAnimal(uid: number): { ok: boolean; nome: string } {
+    const e = this.entidades.find((item) => item.uid === uid);
+    if (!e || (!e.ancoraCorda && !e.lacoJogador)) {
+      return { ok: false, nome: '' };
+    }
+    const nome = e.def.nome;
+    this.limparCordaEntidade(e);
+    return { ok: true, nome };
+  }
+
+  /** Lista animais de porte médio vivos e soltos dentro de um raio (para armadilha de gaiola). */
+  listarAnimaisMediosProximos(
+    cx: number,
+    cz: number,
+    raio: number,
+  ): Array<{ uid: number; tipo: TipoCriatura; x: number; z: number }> {
+    const out: Array<{ uid: number; tipo: TipoCriatura; x: number; z: number }> = [];
+    const r2 = raio * raio;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (
+        e.vida <= 0 ||
+        e.morrendo ||
+        e.ehAldeia ||
+        e.ehAjudanteEsqueletoJogador ||
+        e.corrompidoCristal ||
+        e.lacoJogador ||
+        e.ancoraCorda ||
+        e.mestreUid !== undefined
+      ) {
+        continue;
+      }
+      if (!ehAnimalMedioCapturavel(e.def.id)) continue;
+      const dx = e.x - cx;
+      const dz = e.z - cz;
+      if (dx * dx + dz * dz <= r2) {
+        out.push({ uid: e.uid, tipo: e.def.id, x: e.x, z: e.z });
+      }
+    }
+    return out;
+  }
+
+  removerCriaturaPorUid(uid: number): boolean {
+    const idx = this.entidades.findIndex((e) => e.uid === uid);
+    if (idx < 0) return false;
+    this.removerEntidade(idx);
+    return true;
+  }
+
+  /** Verifica se o jogador está mirando no NPC de Missão, da outra vila, ajudante, agricultor, vendedor da cidade ou necromante. */
+  buscarNpcMissaoAlvo(
+    orig: THREE.Vector3,
+    dir: THREE.Vector3,
+    maxDist = 4.5,
+  ):
+    | { tipo: 'npc_missao_evento'; vilaId: string; dist: number }
+    | { tipo: 'npc_outra_vila'; vilaId: string; dist: number }
+    | { tipo: 'npc_ajudante'; vilaId: string; ajudanteId: string; dist: number }
+    | { tipo: 'npc_agricultor'; vilaId: string; dist: number }
+    | { tipo: 'vendedor_cidade'; cidadeId: string; cidadeNome: string; dist: number }
+    | { tipo: 'npc_necromante'; casaId: string; dist: number }
+    | null {
+    let melhor:
+      | { tipo: 'npc_missao_evento'; vilaId: string; dist: number }
+      | { tipo: 'npc_outra_vila'; vilaId: string; dist: number }
+      | { tipo: 'npc_ajudante'; vilaId: string; ajudanteId: string; dist: number }
+      | { tipo: 'npc_agricultor'; vilaId: string; dist: number }
+      | { tipo: 'vendedor_cidade'; cidadeId: string; cidadeNome: string; dist: number }
+      | { tipo: 'npc_necromante'; casaId: string; dist: number }
+      | null = null;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      const ehAgric = e.papelVila === 'agricultor';
+      const ehVendCid = Boolean(e.ehVendedorCidade);
+      const ehNecro = Boolean(
+        e.ehNpcNecromante &&
+          !e.necromanteHostil &&
+          e.vida > 0 &&
+          !this.casasNecromanteHostis.has(e.casaNecromanteId ?? 'necromante_0'),
+      );
+      if (!e.ehNpcMissaoEvento && !e.ehNpcOutraVila && !e.ehNpcAjudante && !ehAgric && !ehVendCid && !ehNecro) {
+        continue;
+      }
+      if (e.dormindoNaCasa || !e.inst.root.visible) continue;
+      const tHit = intersecarSegmentoCilindroVertical(
+        orig,
+        {
+          x: orig.x + dir.x * maxDist,
+          y: orig.y + dir.y * maxDist,
+          z: orig.z + dir.z * maxDist,
+        },
+        0.18,
+        {
+          x: e.x,
+          y: e.y,
+          z: e.z,
+          raio: Math.max(0.65, e.raioCorpo + 0.25),
+          altura: Math.max(1.9, e.alturaCorpo * e.def.escala + 0.3),
+        },
+      );
+      const dist = tHit !== null ? tHit * maxDist : null;
+      if (dist !== null && (!melhor || dist < melhor.dist)) {
+        if (ehNecro) {
+          melhor = {
+            tipo: 'npc_necromante',
+            casaId: e.casaNecromanteId ?? 'necromante_0',
+            dist,
+          };
+        } else if (ehVendCid && e.cidadeId) {
+          melhor = {
+            tipo: 'vendedor_cidade',
+            cidadeId: e.cidadeId,
+            cidadeNome: e.cidadeNome ?? 'Cidade Murada',
+            dist,
+          };
+        } else if (e.ehNpcAjudante && e.ajudanteId) {
+          melhor = {
+            tipo: 'npc_ajudante',
+            vilaId: e.vilaId ?? 'principal',
+            ajudanteId: e.ajudanteId,
+            dist,
+          };
+        } else if (e.ehNpcOutraVila) {
+          melhor = {
+            tipo: 'npc_outra_vila',
+            vilaId: e.vilaId ?? 'outra',
+            dist,
+          };
+        } else if (e.ehNpcMissaoEvento) {
+          melhor = {
+            tipo: 'npc_missao_evento',
+            vilaId: e.vilaId ?? 'principal',
+            dist,
+          };
+        } else if (ehAgric) {
+          melhor = {
+            tipo: 'npc_agricultor',
+            vilaId: e.vilaId ?? 'principal',
+            dist,
+          };
+        }
+      }
+    }
+    return melhor;
+  }
+
+  private garantirMarcadorBravo(e: EntidadeAtiva): THREE.Group {
+    if (e.marcadorBravo) return e.marcadorBravo;
+    const grp = this.criarMarcadorBravo3D();
+    e.inst.root.add(grp);
+    e.marcadorBravo = grp;
+    return grp;
+  }
+
+  /**
+   * Ao bater na vaca do fazendeiro (animal da vila), o dono (condutor_animal)
+   * — ou o agricultor mais próximo se o dono não estiver disponível — fica bravo
+   * e vai até o jogador para revidar o golpe.
+   */
+  private reagirAgressaoVacaFazendeiro(vaca: EntidadeAtiva): boolean {
+    if (vaca.def.id !== 'vaca' || (!vaca.ehAldeia && vaca.mestreUid === undefined)) {
+      return false;
+    }
+    const vilaIdVaca = vaca.vilaId ?? 'principal';
+    let fazendeiro =
+      vaca.mestreUid !== undefined
+        ? this.entidades.find((o) => o.uid === vaca.mestreUid && o.vida > 0)
+        : undefined;
+
+    if (!fazendeiro) {
+      let melhorDist = Infinity;
+      for (const o of this.entidades) {
+        if (o.vida <= 0 || !o.ehAldeia) continue;
+        if ((o.vilaId ?? 'principal') !== vilaIdVaca) continue;
+        if (o.papelVila !== 'condutor_animal' && o.papelVila !== 'agricultor') continue;
+        const d = Math.hypot(o.x - vaca.x, o.z - vaca.z);
+        if (d < melhorDist) {
+          melhorDist = d;
+          fazendeiro = o;
+        }
+      }
+    }
+
+    let reagiu = false;
+    if (fazendeiro) {
+      fazendeiro.dormindoNaCasa = false;
+      fazendeiro.inst.root.visible = true;
+      fazendeiro.ataqueUnicoPendente = true;
+      this.garantirMarcadorBravo(fazendeiro).visible = true;
+      reagiu = true;
+    }
+
+    if (vaca.vida <= 0) {
+      for (const o of this.entidades) {
+        if (o === fazendeiro || o.vida <= 0 || !o.ehAldeia) continue;
+        if ((o.vilaId ?? 'principal') !== vilaIdVaca) continue;
+        if (o.papelVila === 'condutor_animal' || o.papelVila === 'agricultor') {
+          o.dormindoNaCasa = false;
+          o.inst.root.visible = true;
+          o.ataqueUnicoPendente = true;
+          this.garantirMarcadorBravo(o).visible = true;
+          reagiu = true;
+        }
+      }
+    }
+
+    return reagiu;
+  }
+
+  /**
+   * Reage ao furto de 1 vegetal na horta da vila:
+   * - Se nenhum aldeão acordado viu (raio 28m): sem punição.
+   * - Até 3 furtos: aldeão mais próximo mostra sinal de bravo e ataca o jogador 1 vez.
+   * - Mais de 3 furtos: os dois agricultores E o guarda entram em modo combate contínuo.
+   */
+  registrarFurtoVegetalVila(
+    vilaId: string,
+    jogadorX: number,
+    jogadorZ: number,
+    furtosAtuais: number,
+  ): { viu: boolean; modoCombate: boolean; nomeAtacante?: string } {
+    let testemunhaMaisProxima: EntidadeAtiva | null = null;
+    let menorDist = Infinity;
+
+    for (const e of this.entidades) {
+      if (!e.ehAldeia || e.dormindoNaCasa || !e.inst.root.visible) continue;
+      if (e.def.comportamento !== 'aldeao' && e.def.comportamento !== 'guarda') continue;
+      const eVila = e.vilaId ?? 'principal';
+      if (eVila !== vilaId) continue;
+      const d = Math.hypot(e.x - jogadorX, e.z - jogadorZ);
+      if (d <= 28 && d < menorDist) {
+        menorDist = d;
+        testemunhaMaisProxima = e;
+      }
+    }
+
+    if (!testemunhaMaisProxima) {
+      return { viu: false, modoCombate: false };
+    }
+
+    if (furtosAtuais > 3) {
+      this.furiaVilaId = vilaId;
+      for (const e of this.entidades) {
+        if (!e.ehAldeia) continue;
+        const eVila = e.vilaId ?? 'principal';
+        if (eVila !== vilaId) continue;
+        if (e.papelVila === 'agricultor' || e.def.comportamento === 'guarda') {
+          e.dormindoNaCasa = false;
+          e.inst.root.visible = true;
+          e.furiaVila = true;
+          e.ataqueUnicoPendente = false;
+          const m = this.garantirMarcadorBravo(e);
+          m.visible = true;
+        }
+      }
+      return { viu: true, modoCombate: true, nomeAtacante: 'Agricultores e Guarda' };
+    }
+
+    testemunhaMaisProxima.ataqueUnicoPendente = true;
+    const m = this.garantirMarcadorBravo(testemunhaMaisProxima);
+    m.visible = true;
+    return {
+      viu: true,
+      modoCombate: false,
+      nomeAtacante: testemunhaMaisProxima.def.nome,
+    };
+  }
+
+  /** Encerra o modo combate da vila e limpa todos os sinais de raiva. */
+  encerrarCombateVila(): void {
+    this.furiaVilaId = null;
+    for (const e of this.entidades) {
+      e.furiaVila = false;
+      e.ataqueUnicoPendente = false;
+      if (e.marcadorBravo) e.marcadorBravo.visible = false;
+    }
+  }
+
+  /** Garante o spawn/respawn silencioso do grupo de inimigos de uma Missão de Evento dentro/próximo à área laranja. */
+  spawnarGrupoMissao(
+    tipo: TipoCriatura,
+    quantidade: number,
+    centroX: number,
+    centroZ: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+    missaoId?: string,
+  ): { criados: number; terrenoCarregado: boolean } {
+    // Conta quantas criaturas vivas de missão desse tipo já estão naquela área
+    let existentes = 0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (!e.ehCriaturaMissao || e.vida <= 0) continue;
+      if (missaoId && e.missaoId && e.missaoId !== missaoId) continue;
+      const mesmoTipo = e.def.id === tipo || (tipo === 'goblin' && e.def.id === 'goblin_neve');
+      if (!mesmoTipo) continue;
+      if (Math.hypot(e.x - centroX, e.z - centroZ) <= 42) existentes++;
+    }
+    const faltam = Math.max(0, quantidade - existentes);
+    const amCentro = amostrarMundo(centroX, centroZ);
+    if (faltam === 0) {
+      return { criados: 0, terrenoCarregado: Boolean(amCentro) };
+    }
+    let criados = 0;
+    let algumTerrenoCarregado = Boolean(amCentro);
+    for (let k = 0; k < faltam; k++) {
+      let sx = centroX;
+      let sz = centroZ;
+      let altura = 0;
+      let achou = false;
+      for (let t = 0; t < 20; t++) {
+        const ang = ((k + t * 0.37) / Math.max(1, faltam)) * Math.PI * 2 + Math.random() * 0.5;
+        const r = 2.5 + (t % 5) * 2.4 + Math.random() * 2.0;
+        const cx = centroX + Math.cos(ang) * r;
+        const cz = centroZ + Math.sin(ang) * r;
+        const am = amostrarMundo(cx, cz);
+        if (am && Number.isFinite(am.altura) && am.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
+          algumTerrenoCarregado = true;
+          if (!am.ehAgua) {
+            sx = cx;
+            sz = cz;
+            altura = am.altura;
+            achou = true;
+            break;
+          }
+        }
+      }
+      if (!achou) {
+        if (
+          amCentro &&
+          Number.isFinite(amCentro.altura) &&
+          amCentro.altura >= LIMITE_QUEDA_ABISMO_CRIATURA
+        ) {
+          altura = amCentro.altura;
+          achou = true;
+        }
+      }
+      if (!achou) continue;
+
+      const ent = this.criarEntidade(tipo, sx, sz, altura, false, usarSombras);
+      ent.ehCriaturaMissao = true;
+      ent.missaoId = missaoId;
+      ent.origemX = centroX;
+      ent.origemZ = centroZ;
+      ent.ultSecoX = sx;
+      ent.ultSecoZ = sz;
+      ent.alvoX = sx;
+      ent.alvoZ = sz;
+      criados++;
+    }
+    return { criados, terrenoCarregado: algumTerrenoCarregado };
+  }
+
+  /** Popula a segunda vila distante (compatibilidade com missão de mensagem). */
+  popularOutraVila(
+    vila: VilaHexagonal,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    this.popularVilaRemota('outra', vila, amostrarMundo, usarSombras);
+  }
+
+  /** Popula qualquer uma das vilas distribuídas pelo mundo com NPC de missão + moradores básicos. */
+  popularVilaRemota(
+    vilaId: string,
+    vila: VilaHexagonal,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    if (!vila.ativa || this.vilasPopuladasSet.has(vilaId)) return;
+    if (vilaId === 'outra' && this.outraVilaPopulada) return;
+    this.vilasPopuladasSet.add(vilaId);
+    if (vilaId === 'outra') this.outraVilaPopulada = true;
+
+    const mortosVila = this.mortosNpcChavesPorVila.get(vilaId);
+    const chaveDestinatario = `${vilaId}:morador:0`;
+    if (!mortosVila?.has(chaveDestinatario)) {
+      const casa0 = vila.casas[0];
+      const rx = casa0 ? casa0.portaX : vila.centroX + 3.5;
+      const rz = casa0 ? casa0.portaZ : vila.centroZ + 3.5;
+      const am0 = amostrarMundo(rx, rz);
+      const y0 = am0 ? am0.altura : vila.alturaBase;
+
+      const destinatario = this.criarEntidade('aldeao', rx, rz, y0, true, usarSombras);
+      destinatario.ehNpcOutraVila = vilaId === 'outra';
+      destinatario.ehNpcMissaoEvento = true;
+      destinatario.npcChave = chaveDestinatario;
+      destinatario.vilaId = vilaId;
+      destinatario.origemX = rx;
+      destinatario.origemZ = rz;
+      const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
+      destinatario.inst.root.add(marcador);
+      destinatario.marcadorExclamacao = marcador;
+      marcador.visible =
+        (vilaId === 'outra' && this.exclamacaoOutraVilaAtiva) ||
+        (this.exclamacaoMissaoPorVila.get(vilaId) ?? true);
+    }
+
+    // Adiciona moradores estáticos nas portas das outras casas para dar vida à vila
+    for (let i = 1; i < Math.min(4, vila.casas.length); i++) {
+      const chaveMorador = `${vilaId}:morador:${i}`;
+      if (mortosVila?.has(chaveMorador)) continue;
+      const c = vila.casas[i];
+      const am = amostrarMundo(c.portaX, c.portaZ);
+      const ent = this.criarEntidade(
+        i % 2 === 0 ? 'aldeao' : 'aldea',
+        c.portaX,
+        c.portaZ,
+        am ? am.altura : vila.alturaBase,
+        true,
+        usarSombras,
+      );
+      ent.ehNpcOutraVila = vilaId === 'outra';
+      ent.npcChave = chaveMorador;
+      ent.vilaId = vilaId;
+      ent.origemX = c.portaX;
+      ent.origemZ = c.portaZ;
+      ent.yaw = c.yaw;
+    }
+  }
+
+  /**
+   * Popula uma cidade murada:
+   *  - Cidades habitadas (3): 2 guardas parados na entrada, 2 guardas parados na estrada da porta do castelo,
+   *    6 guardas patrulhando, 10 aldeões andando (5 mulheres + 5 homens) e 1 vendedor na loja.
+   *    Também registra a cidade como zona segura livre de monstros.
+   *  - 4ª cidade especial desabitada: ZERO guardas/aldeões/vendedor e 18 esqueletos dentro da cidade.
+   */
+  popularCidadeMurada(
+    info: InfoCidadeMapa,
+    plano: PlanoCidadeMurada,
+    offsetCenaX: number,
+    offsetCenaZ: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    if (this.cidadesPopuladasSet.has(info.cidadeId)) return;
+    this.cidadesPopuladasSet.add(info.cidadeId);
+
+    const cxCena = info.mundoX + offsetCenaX;
+    const czCena = info.mundoZ + offsetCenaZ;
+    const paraCena = (mx: number, mz: number) => ({
+      x: mx + offsetCenaX,
+      z: mz + offsetCenaZ,
+    });
+    const alturaEm = (sx: number, sz: number, fallback: number): number => {
+      const am = amostrarMundo(sx, sz);
+      return am && !am.ehAgua && Number.isFinite(am.altura) ? am.altura : fallback;
+    };
+
+    const ehSecoValido = (sx: number, sz: number): boolean => {
+      const am = amostrarMundo(sx, sz);
+      return Boolean(am && !am.ehAgua && Number.isFinite(am.altura));
+    };
+
+    const rotasNpcs = gerarRotasNpcsCidadeMurada(
+      info,
+      plano,
+      (mx, mz) => ehSecoValido(mx + offsetCenaX, mz + offsetCenaZ),
+      6,
+      10,
+    );
+    const pontosPatrulha = rotasNpcs.pontosGerais.map((p) => paraCena(p.x, p.z));
+
+    // 4ª CIDADE ESPECIAL TOTALMENTE DESABITADA: cheia de esqueletos (18 >= 15)
+    if (info.ehDesabitada) {
+      const qtdEsqueletos = 18;
+      let criados = 0;
+      const usados: Array<{ x: number; z: number }> = [];
+
+      const tentarCriarEsqueleto = (sx: number, sz: number, fallbackY: number): boolean => {
+        if (!ehSecoValido(sx, sz)) return false;
+        for (let u = 0; u < usados.length; u++) {
+          if (Math.hypot(sx - usados[u].x, sz - usados[u].z) < 3.0) return false;
+        }
+        const y = alturaEm(sx, sz, fallbackY);
+        const esq = this.criarEntidade('esqueleto', sx, sz, y, false, usarSombras);
+        esq.ehEsqueletoCidade = true;
+        esq.cidadeId = info.cidadeId;
+        esq.cidadeCentroX = cxCena;
+        esq.cidadeCentroZ = czCena;
+        esq.cidadeRaioPatrulha = Math.max(22, info.raioMedio * 0.78);
+        esq.origemX = sx;
+        esq.origemZ = sz;
+        esq.alvoX = sx;
+        esq.alvoZ = sz;
+        esq.yaw = Math.random() * Math.PI * 2;
+        usados.push({ x: sx, z: sz });
+        criados++;
+        return true;
+      };
+
+      // Distribui primeiro nos pontos planejados da cidade (estradas, praça, platôs)
+      for (let i = 0; i < pontosPatrulha.length && criados < qtdEsqueletos; i++) {
+        const pt = pontosPatrulha[i];
+        tentarCriarEsqueleto(
+          pt.x + (Math.random() - 0.5) * 2.2,
+          pt.z + (Math.random() - 0.5) * 2.2,
+          info.alturaBase,
+        );
+      }
+      // Completa até 18 espalhando em anel dentro da muralha
+      for (let tent = 0; tent < 120 && criados < qtdEsqueletos; tent++) {
+        const ang = (tent * 2.399963) + Math.random() * 0.4;
+        const r = 6 + ((tent * 7.3) % Math.max(12, info.raioMedio * 0.72));
+        tentarCriarEsqueleto(cxCena + Math.cos(ang) * r, czCena + Math.sin(ang) * r, info.alturaBase);
+      }
+      // Garantia final: se terreno difícil reduziu contagem, relaxa distância mínima
+      for (let tent = 0; tent < 40 && criados < qtdEsqueletos; tent++) {
+        const pt = pontosPatrulha[tent % pontosPatrulha.length];
+        const sx = pt.x + (Math.random() - 0.5) * 4;
+        const sz = pt.z + (Math.random() - 0.5) * 4;
+        const y = alturaEm(sx, sz, info.alturaBase);
+        const esq = this.criarEntidade('esqueleto', sx, sz, y, false, usarSombras);
+        esq.ehEsqueletoCidade = true;
+        esq.cidadeId = info.cidadeId;
+        esq.cidadeCentroX = cxCena;
+        esq.cidadeCentroZ = czCena;
+        esq.cidadeRaioPatrulha = Math.max(22, info.raioMedio * 0.78);
+        esq.origemX = sx;
+        esq.origemZ = sz;
+        esq.alvoX = sx;
+        esq.alvoZ = sz;
+        criados++;
+      }
+      return;
+    }
+
+    // CIDADE HABITADA: registra zona segura contra todos os monstros
+    this.registrarCidadeSegura(info.cidadeId, cxCena, czCena, info.raioMedio + 14);
+
+    // Direção de saída do portão (do centro para fora)
+    const dirPortaoX = plano.portao.mundoX - info.mundoX;
+    const dirPortaoZ = plano.portao.mundoZ - info.mundoZ;
+    const normPortao = Math.hypot(dirPortaoX, dirPortaoZ) || 1;
+    const outX = dirPortaoX / normPortao;
+    const outZ = dirPortaoZ / normPortao;
+    const latX = -outZ;
+    const latZ = outX;
+    const yawForaPortao = Math.atan2(outX, outZ);
+
+    const criarGuardaCidade = (
+      sx: number,
+      sz: number,
+      fallbackY: number,
+      estatico: boolean,
+      yawFixo?: number,
+      rotaPontos?: Array<{ x: number; z: number }>,
+    ): void => {
+      const y = alturaEm(sx, sz, fallbackY);
+      const ptsRota = rotaPontos && rotaPontos.length > 0 ? rotaPontos : pontosPatrulha;
+      const g = this.criarEntidade('guarda', sx, sz, y, true, usarSombras);
+      g.ehCidadeNpc = true;
+      g.ehGuardaEstaticoCidade = estatico;
+      g.cidadeId = info.cidadeId;
+      g.cidadeNome = info.nome;
+      g.cidadeCentroX = cxCena;
+      g.cidadeCentroZ = czCena;
+      g.cidadeRaioPatrulha = Math.max(24, info.raioMedio * 0.85);
+      g.cidadePontosPatrulha = ptsRota;
+      g.cidadePatrulhaIdx = 0;
+      g.cidadePausaRestante = estatico ? 0 : Math.random() * 1.8;
+      g.tempoDecisao = 14 + Math.random() * 6;
+      g.origemX = sx;
+      g.origemZ = sz;
+      if (!estatico && ptsRota.length > 1) {
+        g.cidadePatrulhaIdx = 1 % ptsRota.length;
+        g.alvoX = ptsRota[g.cidadePatrulhaIdx].x;
+        g.alvoZ = ptsRota[g.cidadePatrulhaIdx].z;
+      } else {
+        g.alvoX = sx;
+        g.alvoZ = sz;
+      }
+      g.yawFixo = yawFixo;
+      if (yawFixo !== undefined) g.yaw = yawFixo;
+    };
+
+    // 1) 2 guardas parados na entrada da cidade (ladeando o portão pelo lado de dentro/limiar)
+    const gateCena = paraCena(plano.portao.mundoX, plano.portao.mundoZ);
+    for (const lado of [-1, 1]) {
+      const gx = gateCena.x - outX * 2.2 + latX * lado * 2.1;
+      const gz = gateCena.z - outZ * 2.2 + latZ * lado * 2.1;
+      criarGuardaCidade(gx, gz, plano.portao.yBase, true, yawForaPortao);
+    }
+
+    // 2) 2 guardas parados na estrada da porta do castelo
+    if (plano.casarao) {
+      const castCena = paraCena(plano.casarao.mundoX, plano.casarao.mundoZ);
+      const fX = Math.sin(plano.casarao.yaw);
+      const fZ = Math.cos(plano.casarao.yaw);
+      const lX = -fZ;
+      const lZ = fX;
+      for (const lado of [-1, 1]) {
+        const gx = castCena.x + fX * 6.8 + lX * lado * 2.4;
+        const gz = castCena.z + fZ * 6.8 + lZ * lado * 2.4;
+        criarGuardaCidade(gx, gz, plano.casarao.altura, true, plano.casarao.yaw);
+      }
+    }
+
+    // 3) 6 guardas patrulhando setores distintos ao longo de toda a cidade e muralhas
+    for (let i = 0; i < 6; i++) {
+      const rota = rotasNpcs.guardas[i];
+      const inicioCena = rota ? paraCena(rota.inicio.x, rota.inicio.z) : pontosPatrulha[i % pontosPatrulha.length];
+      const pontosCena = rota
+        ? rota.pontos.map((p) => paraCena(p.x, p.z))
+        : pontosPatrulha;
+      criarGuardaCidade(
+        inicioCena.x,
+        inicioCena.z,
+        info.alturaBase,
+        false,
+        undefined,
+        pontosCena,
+      );
+    }
+
+    // 4) 10 aldeões espalhados por bairros distintos da cidade: 5 mulheres ('aldea') + 5 homens ('aldeao')
+    for (let i = 0; i < 10; i++) {
+      const modelo: TipoCriatura = i < 5 ? 'aldea' : 'aldeao';
+      const rota = rotasNpcs.aldeoes[i];
+      const inicioCena = rota ? paraCena(rota.inicio.x, rota.inicio.z) : pontosPatrulha[i % pontosPatrulha.length];
+      const pontosCena = rota
+        ? rota.pontos.map((p) => paraCena(p.x, p.z))
+        : pontosPatrulha;
+      const ax = inicioCena.x;
+      const az = inicioCena.z;
+      const y = alturaEm(ax, az, info.alturaBase);
+      const ald = this.criarEntidade(modelo, ax, az, y, true, usarSombras);
+      ald.ehCidadeNpc = true;
+      ald.cidadeId = info.cidadeId;
+      ald.cidadeNome = info.nome;
+      ald.cidadeCentroX = cxCena;
+      ald.cidadeCentroZ = czCena;
+      ald.cidadeRaioPatrulha = Math.max(24, info.raioMedio * 0.85);
+      ald.cidadePontosPatrulha = pontosCena;
+      ald.cidadePatrulhaIdx = 1 % pontosCena.length;
+      ald.cidadePausaRestante = Math.random() * 2.5;
+      ald.tempoDecisao = 14 + Math.random() * 6;
+      ald.origemX = ax;
+      ald.origemZ = az;
+      const proxPt = pontosCena[ald.cidadePatrulhaIdx];
+      ald.alvoX = proxPt.x;
+      ald.alvoZ = proxPt.z;
+    }
+
+    // 5) 1 vendedor na loja (logo na frente da porta da loja para interação imediata)
+    const loja = plano.loja;
+    if (loja) {
+      const lCena = paraCena(loja.mundoX, loja.mundoZ);
+      const fX = Math.sin(loja.yaw);
+      const fZ = Math.cos(loja.yaw);
+      const vx = lCena.x + fX * 4.4;
+      const vz = lCena.z + fZ * 4.4;
+      const vy = alturaEm(vx, vz, loja.altura);
+      const vend = this.criarEntidade('aldeao', vx, vz, vy, true, usarSombras);
+      vend.ehCidadeNpc = true;
+      vend.ehVendedorCidade = true;
+      vend.cidadeId = info.cidadeId;
+      vend.cidadeNome = info.nome;
+      vend.origemX = vx;
+      vend.origemZ = vz;
+      vend.alvoX = vx;
+      vend.alvoZ = vz;
+      vend.yawFixo = loja.yaw;
+      vend.yaw = loja.yaw;
+      // Marcador dourado sutil acima do vendedor da cidade para fácil identificação
+      const marcadorLoja = this.criarMarcadorExclamacao3D(0xfacc15);
+      marcadorLoja.visible = true;
+      vend.inst.root.add(marcadorLoja);
+      vend.marcadorExclamacao = marcadorLoja;
+    }
+  }
+
+  private criarMarcadorExclamacao3D(corHex: number): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(0, 2.55, 0);
+
+    const mat = new THREE.MeshBasicMaterial({
+      color: corHex,
+      transparent: true,
+      opacity: 1,
+    });
+    const matBorda = new THREE.MeshBasicMaterial({
+      color: 0x1a1204,
+      transparent: true,
+      opacity: 0.9,
+    });
+
+    // Barra vertical do '!'
+    const barra = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.56, 0.16), mat);
+    barra.position.y = 0.34;
+    grp.add(barra);
+
+    const barraBorda = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.62, 0.11), matBorda);
+    barraBorda.position.set(0, 0.34, -0.02);
+    grp.add(barraBorda);
+
+    // Ponto inferior do '!'
+    const ponto = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.18), mat);
+    ponto.position.y = -0.08;
+    grp.add(ponto);
+
+    const pontoBorda = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.11), matBorda);
+    pontoBorda.position.set(0, -0.08, -0.02);
+    grp.add(pontoBorda);
+
+    grp.userData.matExclamacao = mat;
+    return grp;
+  }
+
+  private animarMarcadorExclamacao(grp: THREE.Group, tempo: number): void {
+    // Pisca claramente (pulso de opacidade e escala) + flutuação suave
+    const pulso = 0.5 + 0.5 * Math.sin(tempo * 7.0);
+    grp.position.y = 2.52 + Math.sin(tempo * 3.5) * 0.1;
+    grp.rotation.y = tempo * 1.4;
+    const escala = 0.92 + pulso * 0.22;
+    grp.scale.setScalar(escala);
+    const mat = grp.userData.matExclamacao as THREE.MeshBasicMaterial | undefined;
+    if (mat) {
+      mat.opacity = 0.3 + pulso * 0.7;
+    }
+  }
+
+  private criarMarcadorTrianguloVerde3D(): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(0, 2.55, 0);
+
+    const matBorda = new THREE.MeshBasicMaterial({ color: 0x0f3d1e });
+    const matVerde = new THREE.MeshBasicMaterial({ color: 0x22c55e });
+    const matBranco = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    // Triângulo equilátero vertical (CylinderGeometry de 3 lados deitado no eixo X)
+    const borda = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.46, 0.08, 3), matBorda);
+    borda.rotation.x = Math.PI * 0.5;
+    borda.position.y = 0.06;
+    grp.add(borda);
+
+    const tri = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.11, 3), matVerde);
+    tri.rotation.x = Math.PI * 0.5;
+    tri.position.y = 0.06;
+    grp.add(tri);
+
+    // '!' branco visível dos dois lados do triângulo
+    const barra = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.25, 0.15), matBranco);
+    barra.position.y = 0.09;
+    grp.add(barra);
+
+    const ponto = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.15), matBranco);
+    ponto.position.y = -0.1;
+    grp.add(ponto);
+
+    grp.userData.matTriangulo = matVerde;
+    return grp;
+  }
+
+  private animarMarcadorTrianguloVerde(grp: THREE.Group, tempo: number, deslocamentoY = 0): void {
+    const pulso = 0.5 + 0.5 * Math.sin(tempo * 5.2);
+    grp.position.y = 2.58 + deslocamentoY + Math.sin(tempo * 3.2) * 0.08;
+    grp.rotation.y = tempo * 1.1;
+    grp.scale.setScalar(0.95 + pulso * 0.14);
+  }
+
+  private criarMarcadorBravo3D(): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(0, 2.52, 0);
+
+    const matBorda = new THREE.MeshBasicMaterial({ color: 0x450a0a });
+    const matVermelho = new THREE.MeshBasicMaterial({ color: 0xef4444 });
+    const matBranco = new THREE.MeshBasicMaterial({ color: 0xffffff });
+
+    const fundo = new THREE.Mesh(new THREE.BoxGeometry(0.46, 0.46, 0.09), matBorda);
+    fundo.rotation.z = Math.PI * 0.25;
+    grp.add(fundo);
+
+    const frente = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.38, 0.11), matVermelho);
+    frente.rotation.z = Math.PI * 0.25;
+    grp.add(frente);
+
+    // '!' branco visível dos dois lados + sobrancelhas bravas
+    const barra = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.22, 0.14), matBranco);
+    barra.position.y = 0.06;
+    grp.add(barra);
+
+    const ponto = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.14), matBranco);
+    ponto.position.y = -0.12;
+    grp.add(ponto);
+
+    grp.visible = false;
+    return grp;
+  }
+
+  private animarMarcadorBravo(grp: THREE.Group, tempo: number): void {
+    const pulso = 0.5 + 0.5 * Math.sin(tempo * 12);
+    grp.position.y = 2.58 + Math.sin(tempo * 7.5) * 0.08;
+    grp.rotation.y = tempo * 2.2;
+    grp.scale.setScalar(0.96 + pulso * 0.22);
+  }
+
+  private executarAtaqueVila(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+    dano: number,
+    alcance: number,
+    unico: boolean,
+  ): boolean {
+    if (ctx.jogadorMorto) return false;
+    const dJog = this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, Math.max(3.1, e.def.velocidade * 1.45), dt, ctx);
+    e.modoAnim = 'walk';
+    if (dJog <= alcance && e.cooldownAtaque <= 0) {
+      e.cooldownAtaque = 1.05;
+      e.tempoAtaqueAnim = 0.55;
+      const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      e.yaw = yawAlvo;
+      if (this.cooldownGlobalDano <= 0) {
+        this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+        const nomeAtacante =
+          e.papelVila === 'condutor_animal'
+            ? 'Fazendeiro'
+            : e.papelVila === 'agricultor'
+              ? 'Agricultor'
+              : e.def.nome;
+        ctx.onDanoJogador(dano, nomeAtacante);
+        if (unico) {
+          e.ataqueUnicoPendente = false;
+          if (e.marcadorBravo) e.marcadorBravo.visible = false;
+        }
+        return true;
+      }
+      return false;
+    }
+    return false;
+  }
+
+  private obterTexturaIconeRecurso(chave: string): THREE.CanvasTexture {
+    const cached = this.cacheTexturasIconeRecurso.get(chave);
+    if (cached) return cached;
+
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 64, 64);
+      ctx.fillStyle = 'rgba(13, 22, 32, 0.9)';
+      ctx.beginPath();
+      ctx.arc(32, 32, 28, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.lineWidth = 4;
+      ctx.strokeStyle =
+        chave === 'fazenda' || chave === 'coletor_frutas'
+          ? '#4ade80'
+          : chave === 'cacador'
+            ? '#f87171'
+            : chave === 'minerador'
+              ? '#60a5fa'
+              : '#f5c451';
+      ctx.stroke();
+
+      let itemSprite: TipoItemId = 'pedra';
+      if (chave === 'fazenda') itemSprite = 'cenoura';
+      else if (chave === 'cacador') itemSprite = 'carne_crua';
+      else if (chave === 'coletor_frutas') itemSprite = 'amora_roxa';
+      else if (chave === 'minerador') itemSprite = 'minerio_ferro';
+      else if (chave === 'construtor_tijolos') itemSprite = 'tijolo_argila';
+      else itemSprite = chave as TipoItemId;
+
+      ctx.imageSmoothingEnabled = false;
+      desenharSpritePixelArtNoCanvas(ctx, itemSprite, 10, 10, 44);
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.needsUpdate = true;
+    this.cacheTexturasIconeRecurso.set(chave, tex);
+    return tex;
+  }
+
+  private criarSpriteIconeRecurso3D(chave: string): THREE.Sprite {
+    const tex = this.obterTexturaIconeRecurso(chave);
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sp = new THREE.Sprite(mat);
+    sp.scale.set(0.76, 0.76, 1);
+    sp.position.set(0, 2.55, 0);
+    return sp;
+  }
+
+  private buscarPontoBeiraRio(
+    origemX: number,
+    origemZ: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    raioMax = 96,
+  ): { x: number; z: number } | null {
+    for (let r = 8; r <= raioMax; r += 6) {
+      const passos = Math.max(12, Math.min(28, Math.floor(r * 0.45)));
+      for (let i = 0; i < passos; i++) {
+        const ang = (i / passos) * Math.PI * 2;
+        const wx = origemX + Math.cos(ang) * r;
+        const wz = origemZ + Math.sin(ang) * r;
+        const am = amostrarMundo(wx, wz);
+        if (!am?.ehAgua) continue;
+        // Recua 2.0m para a margem seca da água
+        const bx = origemX + Math.cos(ang) * Math.max(3, r - 2.0);
+        const bz = origemZ + Math.sin(ang) * Math.max(3, r - 2.0);
+        const amB = amostrarMundo(bx, bz);
+        if (amB && !amB.ehAgua) {
+          return { x: bx, z: bz };
+        }
+      }
+    }
+    return null;
+  }
+
+  private criarCorda3D(): THREE.Mesh {
+    const geo = new THREE.CylinderGeometry(0.025, 0.025, 1.0, 5);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xc29b61, roughness: 0.95 });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+
+  private readonly _cordaUp = new THREE.Vector3(0, 1, 0);
+  private readonly _cordaDir = new THREE.Vector3();
+
+  private atualizarCordaEntre(corda: THREE.Mesh, ax: number, ay: number, az: number, bx: number, by: number, bz: number): void {
+    const dx = bx - ax;
+    const dy = by - ay;
+    const dz = bz - az;
+    const dist = Math.max(0.05, Math.hypot(dx, dy, dz));
+    corda.position.set((ax + bx) * 0.5, (ay + by) * 0.5, (az + bz) * 0.5);
+    corda.scale.set(1, dist, 1);
+    this._cordaDir.set(dx / dist, dy / dist, dz / dist);
+    corda.quaternion.setFromUnitVectors(this._cordaUp, this._cordaDir);
+  }
+
+  private atualizarPassivo(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (e.mestreUid !== undefined) {
+      const mestre = this.entidades.find((o) => o.uid === e.mestreUid);
+      if (mestre) {
+        if (mestre.dormindoNaCasa) {
+          if (e.cordaMesh) e.cordaMesh.visible = false;
+          e.modoAnim = 'idle';
+          return;
+        }
+        if (e.def.id !== 'galinha') {
+          // Vaca na corda: segue o condutor com zona morta (histerese) e velocidade amortecida,
+          // sem oscilar/tremer; anda com a animação normal de caminhada enquanto se move.
+          const dxM = mestre.x - e.x;
+          const dzM = mestre.z - e.z;
+          const angM = Math.atan2(dxM, dzM);
+          const d = Math.hypot(dxM, dzM);
+          if (!e.seguindoMestre && d > DIST_VACA_COMECAR_SEGUIR) e.seguindoMestre = true;
+          let moveu = 0;
+          if (e.seguindoMestre) {
+            if (d <= DIST_VACA_PARAR_SEGUIR) {
+              e.seguindoMestre = false;
+            } else {
+              // Ponto desejado atrás do condutor, a ~2.1 unidades
+              const alvoX = mestre.x - (dxM / Math.max(d, 1e-4)) * 2.1;
+              const alvoZ = mestre.z - (dzM / Math.max(d, 1e-4)) * 2.1;
+              const velDesejada = Math.min(e.def.velocidade * 1.35, Math.max(0.6, (d - 2.1) * 2.2));
+              moveu = this.moverEmDirecao(e, alvoX, alvoZ, velDesejada, dt, ctx);
+            }
+          }
+          const desloc = Math.hypot(e.x - e.ultXSeguidor, e.z - e.ultZSeguidor);
+          e.ultXSeguidor = e.x;
+          e.ultZSeguidor = e.z;
+          const andando = e.seguindoMestre && desloc > dt * 0.25;
+          e.yaw = aproximarAngulo(e.yaw, angM, dt * (andando ? 4.0 : 2.5));
+          e.modoAnim = andando ? 'walk' : 'idle';
+          void moveu;
+        } else {
+        const d = Math.hypot(mestre.x - e.x, mestre.z - e.z);
+        const distAlvo = 1.35;
+        if (d > distAlvo) {
+          this.moverEmDirecao(e, mestre.x, mestre.z, e.def.velocidade * 1.25, dt, ctx);
+          e.modoAnim = 'walk';
+        } else {
+          const angM = Math.atan2(mestre.x - e.x, mestre.z - e.z);
+          e.yaw = aproximarAngulo(e.yaw, angM, dt * 3.0);
+          e.modoAnim = mestre.modoAnim === 'semear' ? 'idle' : 'idle';
+        }
+        }
+        if (e.cordaMesh) {
+          e.cordaMesh.visible = true;
+          const maoX = mestre.x - Math.cos(mestre.yaw) * 0.25 + Math.sin(mestre.yaw) * 0.2;
+          const maoZ = mestre.z + Math.sin(mestre.yaw) * 0.25 + Math.cos(mestre.yaw) * 0.2;
+          const pescX = e.x + Math.sin(e.yaw) * 0.48;
+          const pescZ = e.z + Math.cos(e.yaw) * 0.48;
+          this.atualizarCordaEntre(e.cordaMesh, maoX, mestre.y + 0.92, maoZ, pescX, e.y + 0.88, pescZ);
+        }
+        return;
+      }
+    }
+    if (e.lacoJogador) {
+      e.tempoFuga = 0;
+      if (ctx.jogadorMorto) {
+        this.limparCordaEntidade(e);
+      } else {
+        const dxJ = ctx.jogadorX - e.x;
+        const dzJ = ctx.jogadorZ - e.z;
+        const angJ = Math.atan2(dxJ, dzJ);
+        const dJ = Math.hypot(dxJ, dzJ);
+        if (dJ > 24) {
+          const tx = ctx.jogadorX - (dxJ / Math.max(dJ, 1e-4)) * 2.4;
+          const tz = ctx.jogadorZ - (dzJ / Math.max(dJ, 1e-4)) * 2.4;
+          const amT = ctx.amostrarMundo(tx, tz);
+          if (amT && !amT.ehAgua) {
+            e.x = tx;
+            e.z = tz;
+            e.y = amT.altura;
+            e.ySoloCache = amT.altura;
+          }
+        }
+        if (!e.seguindoMestre && dJ > 2.65) e.seguindoMestre = true;
+        if (e.seguindoMestre) {
+          if (dJ <= 2.1) {
+            e.seguindoMestre = false;
+          } else {
+            const alvoX = ctx.jogadorX - (dxJ / Math.max(dJ, 1e-4)) * 2.15;
+            const alvoZ = ctx.jogadorZ - (dzJ / Math.max(dJ, 1e-4)) * 2.15;
+            const velSeg = Math.max(e.def.velocidadePerseguicao, Math.min(5.2, (dJ - 2.0) * 2.4));
+            this.moverEmDirecao(e, alvoX, alvoZ, velSeg, dt, ctx, true);
+          }
+        }
+        const desloc = Math.hypot(e.x - e.ultXSeguidor, e.z - e.ultZSeguidor);
+        e.ultXSeguidor = e.x;
+        e.ultZSeguidor = e.z;
+        const andando = e.seguindoMestre && desloc > dt * 0.2;
+        e.yaw = aproximarAngulo(e.yaw, angJ, dt * (andando ? 5.0 : 3.0));
+        e.modoAnim = andando ? 'walk' : 'idle';
+        if (e.cordaMesh) {
+          e.cordaMesh.visible = true;
+          const jy = ctx.jogadorYaw ?? 0;
+          const maoX = ctx.jogadorX + Math.cos(jy) * 0.24 - Math.sin(jy) * 0.18;
+          const maoZ = ctx.jogadorZ - Math.sin(jy) * 0.24 - Math.cos(jy) * 0.18;
+          const pescX = e.x + Math.sin(e.yaw) * 0.36;
+          const pescZ = e.z + Math.cos(e.yaw) * 0.36;
+          this.atualizarCordaEntre(
+            e.cordaMesh,
+            maoX,
+            ctx.jogadorY + 1.15,
+            maoZ,
+            pescX,
+            e.y + Math.min(0.86, Math.max(0.32, e.centroCorpoY)),
+            pescZ,
+          );
+        }
+        return;
+      }
+    }
+    if (e.ancoraCorda) {
+      e.tempoFuga = 0;
+      const anc = e.ancoraCorda;
+      const dAnc = Math.hypot(anc.x - e.x, anc.z - e.z);
+      if (dAnc > 2.95) {
+        this.moverEmDirecao(e, anc.x, anc.z, e.def.velocidade * 1.15, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.tempoDecisao -= dt;
+        const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+        if (e.tempoDecisao <= 0) {
+          if (Math.random() < 0.5) {
+            e.alvoX = e.x;
+            e.alvoZ = e.z;
+            e.tempoDecisao = 2.2 + Math.random() * 3.0;
+          } else {
+            const ang = Math.random() * Math.PI * 2;
+            const r = 0.6 + Math.random() * 1.95;
+            e.alvoX = anc.x + Math.cos(ang) * r;
+            e.alvoZ = anc.z + Math.sin(ang) * r;
+            e.tempoDecisao = 2.8 + Math.random() * 2.5;
+          }
+        }
+        if (dAlvo > 0.35) {
+          this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 0.85, dt, ctx);
+          e.modoAnim = 'walk';
+        } else {
+          e.modoAnim = 'idle';
+        }
+      }
+      if (e.cordaMesh) {
+        e.cordaMesh.visible = true;
+        const pescX = e.x + Math.sin(e.yaw) * 0.34;
+        const pescZ = e.z + Math.cos(e.yaw) * 0.34;
+        this.atualizarCordaEntre(
+          e.cordaMesh,
+          anc.x,
+          anc.y,
+          anc.z,
+          pescX,
+          e.y + Math.min(0.86, Math.max(0.32, e.centroCorpoY)),
+          pescZ,
+        );
+      }
+      return;
+    }
+    const distJ = ctx.jogadorMorto
+      ? Infinity
+      : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
+
+    // Apenas animais ariscos fogem por proximidade; dóceis só fogem quando tomam dano
+    if (e.def.temperamento === 'arisco' && distJ < (e.def.raioDeteccao * 0.85) / Math.sqrt(this.domadorMult)) {
+      const duracao = e.tempoFuga < 3.0 ? 4.5 + Math.random() * 2.5 : 4.5;
+      this.assustarEntidade(e, ctx.jogadorX, ctx.jogadorZ, duracao);
+    }
+
+    // Continua fugindo com memória e desvio de obstáculos/água enquanto tempoFuga > 0
+    if (e.tempoFuga > 0) {
+      const moveu = this.moverEmFuga(
+        e,
+        e.fugaOrigemX,
+        e.fugaOrigemZ,
+        e.def.velocidadePerseguicao,
+        dt,
+        ctx,
+      );
+      e.modoAnim = moveu ? 'walk' : 'idle';
+      return;
+    }
+
+    // Ecossistema: raposa caça coelho e galinha quando não está fugindo do jogador
+    if (e.def.id === 'raposa' && this.tentarCacarPresa(e, RAIO_CACA_RAPOSA, ctx, dt)) {
+      return;
+    }
+
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      if (Math.random() < 0.45) {
+        e.alvoX = e.x;
+        e.alvoZ = e.z;
+        e.tempoDecisao = 2.2 + Math.random() * 3.5;
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 4 + Math.random() * 8;
+        e.alvoX = e.x + Math.cos(ang) * r;
+        e.alvoZ = e.z + Math.sin(ang) * r;
+        e.tempoDecisao = 3.2 + Math.random() * 3.0;
+      }
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private gerenciarSonoNaCasa(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+    emergenciaInvasao = false,
+  ): boolean {
+    const papel = e.papelVila ?? (e.def.comportamento === 'guarda' ? 'guarda' : 'morador');
+    let rotina = avaliarRotinaMorador(papel, ctx.hora, e.turnoGuarda ?? 'noite');
+    if (papel === 'guarda' && emergenciaInvasao) {
+      rotina = 'ativo';
+    }
+    const casa = e.casaVilaIdx !== undefined ? ctx.vila.casas[e.casaVilaIdx] : ctx.vila.casas[0];
+
+    if (rotina === 'dormindo') {
+      if (e.dormindoNaCasa) {
+        e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+        return true;
+      }
+      if (!casa || papel === 'vendedor') {
+        e.dormindoNaCasa = true;
+        e.inst.root.visible = false;
+        return true;
+      }
+      const dPorta = Math.hypot(casa.portaX - e.x, casa.portaZ - e.z);
+      if (dPorta <= 0.85) {
+        e.dormindoNaCasa = true;
+        e.x = casa.interiorX;
+        e.z = casa.interiorZ;
+        e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+      } else {
+        this.moverEmDirecao(e, casa.portaX, casa.portaZ, e.def.velocidade * 1.15, dt, ctx);
+        e.modoAnim = 'walk';
+      }
+      return true;
+    }
+
+    if (e.dormindoNaCasa) {
+      e.dormindoNaCasa = false;
+      e.inst.root.visible = true;
+      if (casa) {
+        if (papel === 'vendedor') {
+          const yPiso = casa.y + ALTURA_TOPO_PISO_LOJA;
+          e.x = casa.interiorX;
+          e.z = casa.interiorZ;
+          e.y = yPiso;
+          e.ySoloCache = yPiso;
+          e.velY = 0;
+          e.yaw = casa.yaw;
+        } else {
+          e.x = casa.portaX;
+          e.z = casa.portaZ;
+          e.yaw = casa.yaw;
+          const am = ctx.amostrarMundo(e.x, e.z);
+          if (am) e.y = am.altura;
+        }
+      }
+    }
+    return false;
+  }
+
+  /**
+   * Capinadores da vila: escolhem um tufo ALCANÇÁVEL (fora do poço, das casas e da horta) e ainda
+   * não reservado pelo outro capinador, caminham até ele desviando de obstáculos, fazem a animação
+   * de capinar e arrancam o tufo. Se ficarem travados contra um obstáculo, colocam o alvo na lista
+   * negra temporária e escolhem outro. Sem mato, patrulham pontos livres ao redor da praça (nunca o poço).
+   */
+  private atualizarCapinador(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const vila = ctx.vila;
+    const agora = ctx.tempo;
+    const ignorados = (e.capinadorIgnorados ??= new Map<number, number>());
+    for (const [id, ate] of ignorados) if (ate <= agora) ignorados.delete(id);
+
+    if (e.tempoTrabalhoVila > 0) {
+      e.tempoTrabalhoVila -= dt;
+      e.modoAnim = 'capinar';
+      if (e.tempoTrabalhoVila <= 0 && e.tufoAlvoId !== undefined) {
+        ctx.arrancarGramaNaVila?.(e.tufoAlvoId);
+        e.tufoAlvoId = undefined;
+        e.tempoDecisao = 0;
+      }
+      return;
+    }
+
+    const listar = (): Array<{ id: number; x: number; z: number }> => {
+      if (ctx.listarGramaNaVila) return ctx.listarGramaNaVila(vila.centroX, vila.centroZ, vila.raio + 1.0);
+      const t = ctx.buscarGramaNaVila?.(vila.centroX, vila.centroZ, vila.raio + 1.0);
+      return t ? [t] : [];
+    };
+
+    // Alvo atual ainda existe? (usa lookup O(1) quando disponível, sem varrer toda a grama a cada frame)
+    let tufos: Array<{ id: number; x: number; z: number }> | null = null;
+    if (e.tufoAlvoId !== undefined) {
+      let alvo: { id: number; x: number; z: number } | null | undefined;
+      if (ctx.obterGramaPorId) {
+        alvo = ctx.obterGramaPorId(e.tufoAlvoId);
+      } else {
+        tufos = listar();
+        alvo = tufos.find((t) => t.id === e.tufoAlvoId);
+      }
+      if (!alvo) {
+        e.tufoAlvoId = undefined;
+        e.tempoDecisao = 0;
+      } else {
+        e.alvoX = alvo.x;
+        e.alvoZ = alvo.z;
+      }
+    }
+
+    if (e.tufoAlvoId === undefined) {
+      e.tempoDecisao -= dt;
+      if (e.tempoDecisao <= 0) {
+        tufos ??= listar();
+        const reservados = new Set<number>();
+        for (const o of this.entidades) {
+          if (o !== e && o.papelVila === 'capinador' && o.tufoAlvoId !== undefined) reservados.add(o.tufoAlvoId);
+        }
+        const tufo = escolherTufoCapinador(vila, tufos, e.x, e.z, reservados, new Set(ignorados.keys()));
+        if (tufo) {
+          e.tufoAlvoId = tufo.id;
+          e.alvoX = tufo.x;
+          e.alvoZ = tufo.z;
+          e.capinadorTempoSemMato = 0;
+        } else {
+          // Sem mato alcançável: patrulha pontos livres ao redor da praça, longe do poço e das casas
+          const pontos = gerarPontosPatrulhaCapinador(vila);
+          if (pontos.length > 0) {
+            const pt = pontos[Math.floor(Math.random() * pontos.length)];
+            e.alvoX = pt.x;
+            e.alvoZ = pt.z;
+          } else {
+            const ang = Math.random() * Math.PI * 2;
+            e.alvoX = vila.centroX + Math.cos(ang) * 3.6;
+            e.alvoZ = vila.centroZ + Math.sin(ang) * 3.6;
+          }
+        }
+        e.tempoDecisao = 2.5 + Math.random() * 2.5;
+        e.capinadorTravadoPor = 0;
+        e.caminho.pontos = [];
+        e.caminho.indice = 0;
+        e.caminho.calculadoEm = -Infinity;
+      }
+    }
+
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    const alcance = e.tufoAlvoId !== undefined ? 0.75 : 0.6;
+    if (dAlvo > alcance) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+      // Mantém distância do poço: se o passo aproximou demais do poço central, desliza pela borda
+      // (componente tangencial) em vez de raspar/empurrar contra ele.
+      const raioSeguroPoco = 2.35;
+      const dpx = e.x - vila.centroX;
+      const dpz = e.z - vila.centroZ;
+      const dp = Math.hypot(dpx, dpz);
+      if (dp < raioSeguroPoco && dp > 1e-3) {
+        const nx = dpx / dp;
+        const nz = dpz / dp;
+        let tx = -nz;
+        let tz = nx;
+        const paraAlvoX = e.alvoX - e.x;
+        const paraAlvoZ = e.alvoZ - e.z;
+        if (tx * paraAlvoX + tz * paraAlvoZ < 0) {
+          tx = -tx;
+          tz = -tz;
+        }
+        const avanco = e.def.velocidade * dt * 0.9;
+        let sx = vila.centroX + nx * raioSeguroPoco + tx * avanco;
+        let sz = vila.centroZ + nz * raioSeguroPoco + tz * avanco;
+        if (ctx.resolverColisao) {
+          [sx, sz] = ctx.resolverColisao(sx, sz, e.ySoloCache, e.alturaCorpo * e.def.escala, e.raioCorpo);
+        }
+        e.x = sx;
+        e.z = sz;
+      }
+      const andou = Math.hypot(e.x - e.capinadorUltX, e.z - e.capinadorUltZ);
+      if (andou < e.def.velocidade * dt * 0.25) e.capinadorTravadoPor += dt;
+      else e.capinadorTravadoPor = Math.max(0, e.capinadorTravadoPor - dt * 0.5);
+      if (e.capinadorTravadoPor > 1.8) {
+        // Travado contra poço/casa/cerca: abandona este alvo por um tempo e escolhe outro
+        if (e.tufoAlvoId !== undefined) ignorados.set(e.tufoAlvoId, agora + 45);
+        e.tufoAlvoId = undefined;
+        e.tempoDecisao = 0;
+        e.capinadorTravadoPor = 0;
+      }
+    } else if (e.tufoAlvoId !== undefined) {
+      e.tempoTrabalhoVila = 0.9;
+      e.modoAnim = 'capinar';
+      e.capinadorTravadoPor = 0;
+      e.yaw = Math.atan2(e.alvoX - e.x, e.alvoZ - e.z);
+    } else {
+      e.modoAnim = 'idle';
+      e.capinadorTravadoPor = 0;
+    }
+    e.capinadorUltX = e.x;
+    e.capinadorUltZ = e.z;
+  }
+
+  private atualizarAldeao(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const vilaAlvo =
+      e.vilaId === 'outra' && ctx.outraVila?.ativa ? ctx.outraVila : ctx.vila;
+
+    if (e.ehNpcAjudante) {
+      const esp = e.especialidadeAjudante ?? 'versatil';
+      const ehEspecialistaAuto = esp !== 'versatil';
+      const temForno = Boolean(e.temFornoVila ?? vilaAlvo.fornosVila.length > 0);
+      const periodo = obterPeriodoDiaAjudante(ctx.hora);
+
+      if (e.paAnexada) {
+        e.paAnexada.visible =
+          !e.dormindoNaCasa &&
+          (e.tarefaAjudante === 'terra_seca' ||
+            (esp === 'construtor_tijolos' && temForno && periodo === 'tarde'));
+      }
+
+      if (periodo === 'noite') {
+        const ctxVila: ContextoAtualizacaoCriaturas =
+          vilaAlvo === ctx.vila ? ctx : { ...ctx, vila: vilaAlvo };
+        this.gerenciarSonoNaCasa(e, ctxVila, dt);
+        if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
+        if (e.marcadorRecursoSprite) e.marcadorRecursoSprite.visible = false;
+        return;
+      }
+
+      if (e.dormindoNaCasa) {
+        e.dormindoNaCasa = false;
+        e.inst.root.visible = true;
+        const casa =
+          e.casaVilaIdx !== undefined ? vilaAlvo.casas[e.casaVilaIdx] : vilaAlvo.casas[0];
+        if (casa) {
+          e.x = casa.portaX;
+          e.z = casa.portaZ;
+          const am = ctx.amostrarMundo(e.x, e.z);
+          if (am) e.y = am.altura;
+        }
+      }
+
+      // Atualiza marcadores acima da cabeça
+      const temTrabalho =
+        esp === 'construtor_tijolos' ? temForno : ehEspecialistaAuto || Boolean(e.tarefaAjudante);
+      const mostrarTri = Boolean(e.mostrarTrianguloAjudante);
+      if (e.marcadorRecursoSprite) {
+        e.marcadorRecursoSprite.visible = temTrabalho;
+        e.marcadorRecursoSprite.position.y = 2.52 + Math.sin(ctx.tempo * 2.6 + e.uid) * 0.06;
+      }
+      if (e.marcadorExclamacao) {
+        e.marcadorExclamacao.visible = mostrarTri;
+        if (mostrarTri) {
+          this.animarMarcadorTrianguloVerde(
+            e.marcadorExclamacao,
+            ctx.tempo,
+            temTrabalho ? 0.82 : 0,
+          );
+        }
+      }
+
+      // Se foi atacado ou ameaçado por monstro fora da vila, corre de volta para a vila
+      if ((e.tempoFugaVila ?? 0) > 0) {
+        const distCentro = Math.hypot(vilaAlvo.centroX - e.x, vilaAlvo.centroZ - e.z);
+        if (distCentro > 6.5) {
+          this.moverEmDirecao(
+            e,
+            vilaAlvo.centroX,
+            vilaAlvo.centroZ,
+            Math.max(2.35, e.def.velocidadePerseguicao * 1.4),
+            dt,
+            ctx,
+          );
+          e.modoAnim = 'run';
+        } else {
+          e.modoAnim = 'idle';
+        }
+        return;
+      }
+
+      // Manhã (ou parado aguardando ordem / forno na vila): Construtor de tijolos anda nos fornos do jogador; demais na praça
+      if (periodo === 'manha' || !temTrabalho) {
+        if (esp === 'construtor_tijolos' && temForno && vilaAlvo.fornosVila.length > 0) {
+          const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          if (dJog < 4.5) {
+            const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+            e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+            e.modoAnim = 'idle';
+            return;
+          }
+          const fornos = vilaAlvo.fornosVila;
+          const fIdx = (e.fornoAlvoIdx ?? 0) % fornos.length;
+          const forno = fornos[fIdx];
+          const tx = forno.x + Math.sin(forno.yaw) * 1.1;
+          const tz = forno.z + Math.cos(forno.yaw) * 1.1;
+          if (e.tempoTrabalhoVila > 0) {
+            e.tempoTrabalhoVila -= dt;
+            e.yaw = aproximarAngulo(e.yaw, Math.atan2(forno.x - e.x, forno.z - e.z), dt * 5.0);
+            e.modoAnim = 'enxada';
+            if (e.tempoTrabalhoVila <= 0) {
+              e.fornoAlvoIdx = (fIdx + 1) % fornos.length;
+            }
+            return;
+          }
+          const dForno = Math.hypot(tx - e.x, tz - e.z);
+          if (dForno > 0.55) {
+            this.moverEmDirecao(e, tx, tz, e.def.velocidade * 0.95, dt, ctx);
+            e.modoAnim = 'walk';
+          } else {
+            e.tempoTrabalhoVila = 2.4 + Math.random() * 1.2;
+            e.modoAnim = 'enxada';
+          }
+          return;
+        }
+
+        const dCasa = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+        if (dCasa > 0.75) {
+          this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 0.95, dt, ctx);
+          e.modoAnim = 'walk';
+        } else {
+          const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          if (dJog < 8.5) {
+            const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+            e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+          }
+          e.modoAnim = 'idle';
+        }
+        return;
+      }
+
+      // Rotina da tarde:
+      // 1. Fazenda (apenas ajudante versátil quando configurado)
+      if (!ehEspecialistaAuto && e.tarefaAjudante === 'fazenda' && vilaAlvo.celulasHorta.length > 0) {
+        const celulas = vilaAlvo.celulasHorta;
+        const cel = celulas[e.hortaCelulaIdx % celulas.length];
+        if (e.tempoTrabalhoVila > 0) {
+          e.tempoTrabalhoVila -= dt;
+          e.modoAnim = 'enxada';
+          if (e.tempoTrabalhoVila <= 0) {
+            e.hortaCelulaIdx = (e.hortaCelulaIdx + 1) % celulas.length;
+          }
+          return;
+        }
+        const dCel = Math.hypot(cel.x - e.x, cel.z - e.z);
+        if (dCel > 0.55) {
+          this.moverEmDirecao(e, cel.x, cel.z, e.def.velocidade * 0.95, dt, ctx);
+          e.modoAnim = 'walk';
+        } else {
+          e.tempoTrabalhoVila = 1.6 + Math.random() * 0.9;
+          e.modoAnim = 'enxada';
+        }
+        return;
+      }
+
+      // 2. Beira de rio com a pá (terra seca ou Construtor de Tijolos pegando argila à tarde)
+      if (e.tarefaAjudante === 'terra_seca' || esp === 'construtor_tijolos') {
+        e.tempoBuscaAgua = (e.tempoBuscaAgua ?? 0) - dt;
+        if (e.alvoAguaX === undefined || e.alvoAguaZ === undefined) {
+          if (e.tempoBuscaAgua <= 0) {
+            e.tempoBuscaAgua = 3.0;
+            const ponto = this.buscarPontoBeiraRio(
+              vilaAlvo.centroX,
+              vilaAlvo.centroZ,
+              ctx.amostrarMundo,
+              96,
+            );
+            if (ponto) {
+              e.alvoAguaX = ponto.x;
+              e.alvoAguaZ = ponto.z;
+            }
+          }
+        }
+        if (e.alvoAguaX !== undefined && e.alvoAguaZ !== undefined) {
+          const dAgua = Math.hypot(e.alvoAguaX - e.x, e.alvoAguaZ - e.z);
+          if (dAgua > 0.85) {
+            this.moverEmDirecao(e, e.alvoAguaX, e.alvoAguaZ, e.def.velocidade * 1.15, dt, ctx);
+            e.modoAnim = 'walk';
+          } else {
+            e.modoAnim = 'enxada';
+          }
+          return;
+        }
+      }
+
+      // 3. Ajudantes que exploram até 100 blocos de distância da vila à tarde:
+      //    versátil (pedra, madeira, fibra), caçador, coletor de frutas e minerador.
+      //    Buscas pesadas de cena só ocorrem perto do jogador (<= 45m).
+      const distJogAj = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      if (distJogAj > 125) {
+        e.modoAnim = 'idle';
+        e.alvoVisualColetaId = undefined;
+        e.alvoVisualColetaTipo = undefined;
+        return;
+      }
+
+      if (e.tempoTrabalhoVila > 0) {
+        e.tempoTrabalhoVila -= dt;
+        e.modoAnim = 'enxada';
+        if (e.tempoTrabalhoVila <= 0 && e.alvoVisualColetaId !== undefined) {
+          if (e.alvoVisualColetaTipo === 'fibra_grama') {
+            ctx.arrancarGramaNaVila?.(e.alvoVisualColetaId);
+          } else {
+            ctx.ocultarRecursoChaoVisual?.(e.alvoVisualColetaId);
+          }
+          e.alvoVisualColetaId = undefined;
+          e.alvoVisualColetaTipo = undefined;
+          e.tempoDecisao = 0;
+        }
+        return;
+      }
+
+      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+      const temAlvoVisual = e.alvoVisualColetaId !== undefined;
+      if (
+        dAlvo > (temAlvoVisual ? 0.85 : 1.0) &&
+        (temAlvoVisual || Math.hypot(e.alvoX - vilaAlvo.centroX, e.alvoZ - vilaAlvo.centroZ) > 14)
+      ) {
+        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 1.35, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        if (dAlvo <= 1.05 && (temAlvoVisual || e.tempoDecisao > 0)) {
+          e.tempoTrabalhoVila = 1.9 + Math.random() * 1.1;
+          e.modoAnim = 'enxada';
+          return;
+        }
+        let achouVisual = false;
+        if (distJogAj <= 45 && !ehEspecialistaAuto) {
+          if (e.tarefaAjudante === 'pedra' || e.tarefaAjudante === 'madeira') {
+            const item = ctx.buscarRecursoChaoProximo?.(
+              e.x,
+              e.z,
+              22,
+              e.tarefaAjudante,
+            );
+            if (item && Math.hypot(item.x - vilaAlvo.centroX, item.z - vilaAlvo.centroZ) <= 98) {
+              e.alvoVisualColetaId = item.id;
+              e.alvoVisualColetaTipo = e.tarefaAjudante;
+              e.alvoX = item.x;
+              e.alvoZ = item.z;
+              achouVisual = true;
+            }
+          } else if (e.tarefaAjudante === 'fibra_grama') {
+            const tufo = ctx.buscarGramaNaVila?.(e.x, e.z, 22);
+            if (tufo && Math.hypot(tufo.x - vilaAlvo.centroX, tufo.z - vilaAlvo.centroZ) <= 98) {
+              e.alvoVisualColetaId = tufo.id;
+              e.alvoVisualColetaTipo = 'fibra_grama';
+              e.alvoX = tufo.x;
+              e.alvoZ = tufo.z;
+              achouVisual = true;
+            }
+          }
+        }
+        if (!achouVisual) {
+          e.alvoVisualColetaId = undefined;
+          e.alvoVisualColetaTipo = undefined;
+          // Caminham entre 22 e 96 blocos de distância da vila
+          const ang = Math.random() * Math.PI * 2;
+          const raio = 22 + Math.random() * 74;
+          const nx = vilaAlvo.centroX + Math.cos(ang) * raio;
+          const nz = vilaAlvo.centroZ + Math.sin(ang) * raio;
+          const am = ctx.amostrarMundo(nx, nz);
+          if (am && !am.ehAgua) {
+            e.alvoX = nx;
+            e.alvoZ = nz;
+          }
+        }
+        e.tempoDecisao = 4 + Math.random() * 3;
+        e.modoAnim = 'idle';
+      }
+      return;
+    }
+
+    if (e.ehNpcOutraVila) {
+      const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      if (dJog < 9.0) {
+        const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+      }
+      e.modoAnim = 'idle';
+      if (e.marcadorExclamacao) {
+        const missaoOutra = this.exclamacaoMissaoPorVila.get('outra') ?? false;
+        const visivel = this.exclamacaoOutraVilaAtiva || (Boolean(e.ehNpcMissaoEvento) && missaoOutra);
+        e.marcadorExclamacao.visible = visivel;
+        if (visivel) {
+          this.animarMarcadorExclamacao(e.marcadorExclamacao, ctx.tempo);
+        }
+      }
+      return;
+    }
+
+    // Reação a furto de vegetais da horta (ataque único ou combate contínuo)
+    if (e.furiaVila || e.ataqueUnicoPendente) {
+      if (e.marcadorBravo) {
+        e.marcadorBravo.visible = true;
+        this.animarMarcadorBravo(e.marcadorBravo, ctx.tempo);
+      }
+      const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      if (ctx.jogadorMorto || dJog > 45) {
+        e.ataqueUnicoPendente = false;
+        if (!e.furiaVila && e.marcadorBravo) e.marcadorBravo.visible = false;
+      } else {
+        this.executarAtaqueVila(e, ctx, dt, 6, 2.05, Boolean(e.ataqueUnicoPendente && !e.furiaVila));
+        return;
+      }
+    } else if (e.marcadorBravo) {
+      e.marcadorBravo.visible = false;
+    }
+
+    if (e.ehCidadeNpc) {
+      if (e.ehVendedorCidade) {
+        e.x = e.origemX;
+        e.z = e.origemZ;
+        const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        const yawAlvo =
+          dJog < 7.5
+            ? Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z)
+            : (e.yawFixo ?? e.yaw);
+        e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+        e.modoAnim = 'idle';
+        if (e.marcadorExclamacao) {
+          e.marcadorExclamacao.visible = true;
+          this.animarMarcadorExclamacao(e.marcadorExclamacao, ctx.tempo);
+        }
+        return;
+      }
+      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+      e.tempoDecisao -= dt;
+      if (dAlvo <= 0.75) {
+        if ((e.cidadePausaRestante ?? 0) > 0) {
+          e.cidadePausaRestante = (e.cidadePausaRestante ?? 0) - dt;
+          e.modoAnim = 'idle';
+          return;
+        }
+        const pts = e.cidadePontosPatrulha;
+        if (pts && pts.length > 0) {
+          const passo = pts.length > 2 && Math.random() < 0.35 ? 2 : 1;
+          const idx = ((e.cidadePatrulhaIdx ?? 0) + passo) % pts.length;
+          e.cidadePatrulhaIdx = idx;
+          e.alvoX = pts[idx].x + (Math.random() - 0.5) * 1.8;
+          e.alvoZ = pts[idx].z + (Math.random() - 0.5) * 1.8;
+        }
+        e.cidadePausaRestante = 1.6 + Math.random() * 2.8;
+        e.tempoDecisao = 14 + Math.random() * 6;
+      } else if (e.tempoDecisao <= 0) {
+        // Fallback apenas se ficou travado tentando alcançar o destino
+        const pts = e.cidadePontosPatrulha;
+        if (pts && pts.length > 0) {
+          const idx = ((e.cidadePatrulhaIdx ?? 0) + 1) % pts.length;
+          e.cidadePatrulhaIdx = idx;
+          e.alvoX = pts[idx].x + (Math.random() - 0.5) * 1.8;
+          e.alvoZ = pts[idx].z + (Math.random() - 0.5) * 1.8;
+        }
+        e.tempoDecisao = 14 + Math.random() * 6;
+      }
+      if (dAlvo > 0.65) {
+        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.modoAnim = 'idle';
+      }
+      return;
+    }
+
+    if (this.gerenciarSonoNaCasa(e, ctx, dt)) {
+      if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
+      return;
+    }
+
+    if (e.ehNpcMissaoEvento) {
+      // Fica parado próximo à casa durante todo o dia com o '!' amarelo piscando
+      const dCasa = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+      if (dCasa > 0.6) {
+        this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 0.9, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        if (dJog < 8.0) {
+          const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+        }
+        e.modoAnim = 'idle';
+      }
+      if (e.marcadorExclamacao) {
+        const eVila = e.vilaId ?? 'principal';
+        const ativa = this.exclamacaoMissaoPorVila.get(eVila) ?? this.exclamacaoMissaoAtiva;
+        e.marcadorExclamacao.visible = ativa;
+        if (ativa) {
+          this.animarMarcadorExclamacao(e.marcadorExclamacao, ctx.tempo);
+        }
+      }
+      return;
+    }
+
+    if (e.papelVila === 'vendedor') {
+      const loja = ctx.vila.casas[0];
+      if (loja) {
+        const yPiso = loja.y + ALTURA_TOPO_PISO_LOJA;
+        e.x = loja.interiorX;
+        e.z = loja.interiorZ;
+        e.y = yPiso;
+        e.ySoloCache = yPiso;
+        e.velY = 0;
+        const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        const yawAlvo = dJog < 7.0 ? Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z) : loja.yaw;
+        e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+      }
+      e.modoAnim = 'idle';
+      return;
+    }
+
+    if (e.papelVila === 'capinador') {
+      this.atualizarCapinador(e, ctx, dt);
+      return;
+    }
+
+    if (e.papelVila === 'agricultor' && ctx.vila.celulasHorta.length > 0) {
+      const celulas = ctx.vila.celulasHorta;
+      const cel = celulas[e.hortaCelulaIdx % celulas.length];
+      if (e.tempoTrabalhoVila > 0) {
+        e.tempoTrabalhoVila -= dt;
+        e.modoAnim = 'enxada';
+        if (e.tempoTrabalhoVila <= 0) {
+          e.hortaCelulaIdx = (e.hortaCelulaIdx + 1) % celulas.length;
+        }
+        return;
+      }
+      const dCel = Math.hypot(cel.x - e.x, cel.z - e.z);
+      if (dCel > 0.48) {
+        this.moverEmDirecao(e, cel.x, cel.z, e.def.velocidade * 0.92, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.tempoTrabalhoVila = 1.6 + Math.random() * 0.9;
+        e.modoAnim = 'enxada';
+      }
+      return;
+    }
+
+    if (e.papelVila === 'condutor_animal') {
+      e.anguloPasseioVila += dt * 0.11;
+      // Passeio com a vaca pelo lado de fora da vila (fora das casas, da cerca e da horta)
+      const raioPasseio = raioPerimetroExternoVila(ctx.vila.raio);
+      const tx = ctx.vila.centroX + Math.cos(e.anguloPasseioVila) * raioPasseio;
+      const tz = ctx.vila.centroZ + Math.sin(e.anguloPasseioVila) * raioPasseio;
+      this.moverEmDirecao(e, tx, tz, e.def.velocidade * 0.85, dt, ctx);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    if (e.papelVila === 'cuidador_galinhas') {
+      if (e.tempoTrabalhoVila > 0) {
+        e.tempoTrabalhoVila -= dt;
+        e.modoAnim = 'semear';
+        return;
+      }
+      e.tempoDecisao -= dt;
+      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+      if (dAlvo > 0.55) {
+        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 0.85, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.tempoTrabalhoVila = 1.25;
+        ctx.emitirParticulasSementes?.(
+          e.x + Math.sin(e.yaw) * 0.7,
+          e.y + 0.85,
+          e.z + Math.cos(e.yaw) * 0.7,
+        );
+        // Volta pelo lado de fora da vila (fora do anel de casas, cerca e horta)
+        e.anguloPasseioVila += 0.55 + Math.random() * 0.25;
+        const raioFora = raioPerimetroExternoVila(ctx.vila.raio);
+        e.alvoX = ctx.vila.centroX + Math.cos(e.anguloPasseioVila) * raioFora;
+        e.alvoZ = ctx.vila.centroZ + Math.sin(e.anguloPasseioVila) * raioFora;
+        e.tempoDecisao = 3.5 + Math.random() * 2.5;
+        e.modoAnim = 'semear';
+      }
+      return;
+    }
+    // Se houver monstro muito perto, corre em direção à praça central da vila
+    let ameaca: EntidadeAtiva | null = null;
+    let menorDSq = 9.0 * 9.0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'hostil' || o.ehAldeia) continue;
+      const dx = o.x - e.x;
+      const dz = o.z - e.z;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < menorDSq) {
+        menorDSq = dSq;
+        ameaca = o;
+      }
+    }
+    if (ameaca) {
+      const fx = e.x + (e.x - ameaca.x) * 2;
+      const fz = e.z + (e.z - ameaca.z) * 2;
+      this.moverEmDirecao(e, fx, fz, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      const pts = ctx.vila.pontosPatrulha;
+      if (pts.length > 0 && Math.random() < 0.72) {
+        const pt = pts[Math.floor(Math.random() * pts.length)];
+        e.alvoX = pt.x + (Math.random() - 0.5) * 3.0;
+        e.alvoZ = pt.z + (Math.random() - 0.5) * 3.0;
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        e.alvoX = ctx.vila.centroX + Math.cos(ang) * (2.5 + Math.random() * 5.0);
+        e.alvoZ = ctx.vila.centroZ + Math.sin(ang) * (2.5 + Math.random() * 5.0);
+      }
+      e.tempoDecisao = 3.0 + Math.random() * 4.0;
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private atualizarGuarda(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (e.ehCidadeNpc) {
+      if (e.marcadorBravo) e.marcadorBravo.visible = false;
+      if (e.ehGuardaEstaticoCidade) {
+        // Guarda fixo (entrada da cidade ou estrada da porta do castelo)
+        const dOrig = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+        if (dOrig > 0.35) {
+          this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade, dt, ctx);
+          e.modoAnim = 'walk';
+        } else {
+          const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          const yawAlvo =
+            dJog < 4.5
+              ? Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z)
+              : (e.yawFixo ?? e.yaw);
+          e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 3.5);
+          e.modoAnim = 'idle';
+        }
+        return;
+      }
+      // 6 guardas patrulhando em rota contínua pelos setores da cidade e muralhas
+      const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+      e.tempoDecisao -= dt;
+      if (dAlvo <= 0.75) {
+        if ((e.cidadePausaRestante ?? 0) > 0) {
+          e.cidadePausaRestante = (e.cidadePausaRestante ?? 0) - dt;
+          e.modoAnim = 'idle';
+          return;
+        }
+        const pts = e.cidadePontosPatrulha;
+        if (pts && pts.length > 0) {
+          const idx = ((e.cidadePatrulhaIdx ?? 0) + 1) % pts.length;
+          e.cidadePatrulhaIdx = idx;
+          e.alvoX = pts[idx].x + (Math.random() - 0.5) * 1.4;
+          e.alvoZ = pts[idx].z + (Math.random() - 0.5) * 1.4;
+        }
+        e.cidadePausaRestante = 1.0 + Math.random() * 1.8;
+        e.tempoDecisao = 14 + Math.random() * 6;
+      } else if (e.tempoDecisao <= 0) {
+        const pts = e.cidadePontosPatrulha;
+        if (pts && pts.length > 0) {
+          const idx = ((e.cidadePatrulhaIdx ?? 0) + 1) % pts.length;
+          e.cidadePatrulhaIdx = idx;
+          e.alvoX = pts[idx].x + (Math.random() - 0.5) * 1.4;
+          e.alvoZ = pts[idx].z + (Math.random() - 0.5) * 1.4;
+        }
+        e.tempoDecisao = 14 + Math.random() * 6;
+      }
+      if (dAlvo > 0.6) {
+        this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 1.05, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.modoAnim = 'idle';
+      }
+      return;
+    }
+
+    // Em modo combate da vila (furto > 3 vegetais), o guarda acorda mesmo de dia e persegue o jogador
+    if (e.furiaVila) {
+      if (e.dormindoNaCasa) {
+        e.dormindoNaCasa = false;
+        e.inst.root.visible = true;
+      }
+      if (e.marcadorBravo) {
+        e.marcadorBravo.visible = true;
+        this.animarMarcadorBravo(e.marcadorBravo, ctx.tempo);
+      }
+      this.executarAtaqueVila(e, ctx, dt, Math.max(8, e.def.dano), Math.max(2.15, e.def.raioAtaque), false);
+      return;
+    }
+    if (e.marcadorBravo) e.marcadorBravo.visible = false;
+
+    let vilaAlvo = ctx.vila;
+    if (e.vilaId === 'outra' && ctx.outraVila?.ativa) {
+      vilaAlvo = ctx.outraVila;
+    } else if (e.vilaId && e.vilaId !== 'principal' && ctx.vilasExtras) {
+      const extra = ctx.vilasExtras.find((ve) => ve.id === e.vilaId && ve.vila.ativa);
+      if (extra) vilaAlvo = extra.vila;
+    }
+    const ctxVila: ContextoAtualizacaoCriaturas =
+      vilaAlvo === ctx.vila ? ctx : { ...ctx, vila: vilaAlvo };
+    const emergenciaInvasao =
+      e.vilaId === 'outra'
+        ? this.vilaInvadidaOutra
+        : e.vilaId && e.vilaId !== 'principal'
+          ? this.vilasInvadidasSet.has(e.vilaId)
+          : this.vilaInvadidaPrincipal;
+
+    // Guarda vigia conforme turno ('dia' ou 'noite'), mas acorda na hora se houver invasão
+    if (this.gerenciarSonoNaCasa(e, ctxVila, dt, emergenciaInvasao)) return;
+
+    // Intercepta qualquer monstro hostil se aproximando do guarda ou da vila
+    let alvoMonstro: EntidadeAtiva | null = null;
+    let menorDistSq = Infinity;
+    const raioDetSq = e.def.raioDeteccao * e.def.raioDeteccao;
+    const raioProtecaoVila = Math.max(
+      26,
+      vilaAlvo.temMuretaNivel8 && vilaAlvo.raioMureta > 0
+        ? vilaAlvo.raioMureta + 6
+        : vilaAlvo.raio + 8,
+    );
+    const raioProtecaoSq = raioProtecaoVila * raioProtecaoVila;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.def.comportamento !== 'hostil' || o.ehAldeia || o.vida <= 0) continue;
+      if (o.def.voa && o.y - vilaAlvo.alturaBase > 4.2) continue;
+      const dgx = o.x - e.x;
+      const dgz = o.z - e.z;
+      const distGuardaSq = dgx * dgx + dgz * dgz;
+      const dvx = o.x - vilaAlvo.centroX;
+      const dvz = o.z - vilaAlvo.centroZ;
+      const distVilaSq = dvx * dvx + dvz * dvz;
+      if (distGuardaSq <= raioDetSq || distVilaSq <= raioProtecaoSq) {
+        if (distGuardaSq < menorDistSq) {
+          menorDistSq = distGuardaSq;
+          alvoMonstro = o;
+        }
+      }
+    }
+
+    if (alvoMonstro) {
+      const d = this.moverEmDirecao(e, alvoMonstro.x, alvoMonstro.z, e.def.velocidadePerseguicao, dt, ctxVila);
+      e.modoAnim = 'walk';
+      if (d <= Math.max(1.85, e.def.raioAtaque) && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.tempoAtaqueAnim = 0.55;
+        alvoMonstro.vida -= e.def.dano;
+        const kx = alvoMonstro.x - e.x;
+        const kz = alvoMonstro.z - e.z;
+        const kn = Math.hypot(kx, kz) || 1;
+        alvoMonstro.knockX = (kx / kn) * 5.5;
+        alvoMonstro.knockZ = (kz / kn) * 5.5;
+        alvoMonstro.danoFlash = 0.25;
+        this.aplicarMaterialFlash(alvoMonstro);
+      }
+      return;
+    }
+
+    // Raio de patrulha acompanha expansão da vila ou lado interno da mureta nível 7
+    const raioPatrulha =
+      vilaAlvo.temMuretaNivel8 && vilaAlvo.raioMureta > 0
+        ? Math.max(12.5, vilaAlvo.raioMureta - 2.3)
+        : Math.max(14.4, vilaAlvo.raio + 1.0);
+
+    const distVilaAtual = Math.hypot(e.x - vilaAlvo.centroX, e.z - vilaAlvo.centroZ);
+    if (distVilaAtual < Math.max(11.5, raioPatrulha - 2.5)) {
+      const dx = e.x - vilaAlvo.centroX;
+      const dz = e.z - vilaAlvo.centroZ;
+      const n = Math.hypot(dx, dz) || 1;
+      e.alvoX = vilaAlvo.centroX + (dx / n) * raioPatrulha;
+      e.alvoZ = vilaAlvo.centroZ + (dz / n) * raioPatrulha;
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctxVila);
+      e.modoAnim = 'walk';
+      return;
+    }
+
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0 || dAlvo < 0.6) {
+      if (!vilaAlvo.temMuretaNivel8 && vilaAlvo.pontosPatrulhaExternos.length > 0 && vilaAlvo.raio <= 15) {
+        const pts = vilaAlvo.pontosPatrulhaExternos;
+        const pt = pts[Math.floor(Math.random() * pts.length)];
+        e.alvoX = pt.x + (Math.random() - 0.5) * 1.4;
+        e.alvoZ = pt.z + (Math.random() - 0.5) * 1.4;
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        e.alvoX = vilaAlvo.centroX + Math.cos(ang) * raioPatrulha;
+        e.alvoZ = vilaAlvo.centroZ + Math.sin(ang) * raioPatrulha;
+      }
+      e.tempoDecisao = 4.5 + Math.random() * 4.0;
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctxVila);
+      e.modoAnim = 'walk';
+    } else {
+      const angFora = Math.atan2(e.x - vilaAlvo.centroX, e.z - vilaAlvo.centroZ);
+      e.yaw = aproximarAngulo(e.yaw, angFora, dt * 2.5);
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private buscarNpcAlvoParaMonstro(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    raioMax: number,
+  ): EntidadeAtiva | null {
+    const candidatos: Array<{ uid: number; x: number; z: number; ehGuarda: boolean; ent: EntidadeAtiva }> = [];
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (!o.ehAldeia || o.vida <= 0 || o.dormindoNaCasa || !o.inst.root.visible) continue;
+      if (o.def.comportamento !== 'guarda' && o.def.comportamento !== 'aldeao') continue;
+      if (o.papelVila === 'vendedor' || o.ehNpcMissaoEvento || o.ehNpcNecromante || o.ehEsqueletoAmigoNecromante || o.ehAjudanteEsqueletoJogador) continue;
+      const vAlvo = o.vilaId === 'outra' && ctx.outraVila?.ativa ? ctx.outraVila : ctx.vila;
+      if (
+        vAlvo.ativa &&
+        vAlvo.temMuretaNivel8 &&
+        vAlvo.raioMureta > 0 &&
+        Math.hypot(o.x - vAlvo.centroX, o.z - vAlvo.centroZ) < vAlvo.raioMureta - 0.5
+      ) {
+        continue;
+      }
+      candidatos.push({
+        uid: o.uid,
+        x: o.x,
+        z: o.z,
+        ehGuarda: o.def.comportamento === 'guarda',
+        ent: o,
+      });
+    }
+    return selecionarNpcAlvoMonstro(e.x, e.z, candidatos, raioMax)?.ent ?? null;
+  }
+
+  private atacarNpcComMonstro(
+    e: EntidadeAtiva,
+    alvoAldeia: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+    ehVoador = false,
+  ): void {
+    if (alvoAldeia.ehNpcAjudante) {
+      alvoAldeia.tempoFugaVila = Math.max(alvoAldeia.tempoFugaVila ?? 0, 10.0);
+    }
+    const distReal = this.moverEmDirecao(
+      e,
+      alvoAldeia.x,
+      alvoAldeia.z,
+      e.def.velocidadePerseguicao,
+      dt,
+      ctx,
+      !ehVoador,
+    );
+    if (ehVoador) {
+      const alvoY = distReal < 4.5 ? alvoAldeia.y + 1.0 : alvoAldeia.y + 3.2;
+      e.y += (alvoY - e.y) * Math.min(1, dt * 2.8);
+      e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : distReal < 5.0 ? 'swoop' : 'fly';
+    } else {
+      e.modoAnim =
+        e.tempoAtaqueAnim > 0
+          ? 'atk'
+          : e.def.id === 'lobisomem_quad' && distReal > 5.0
+            ? 'run'
+            : 'walk';
+    }
+    const alcanceNpc = Math.max(1.55, e.def.raioAtaque);
+    if (distReal <= alcanceNpc && e.cooldownAtaque <= 0) {
+      e.cooldownAtaque = e.def.cooldownAtaque;
+      e.tempoAtaqueAnim = 0.55;
+      e.modoAnim = 'atk';
+      const danoNpc = calcularDanoCorrompido(
+        Math.max(5, Math.round(e.def.dano * 0.85)),
+        Boolean(e.corrompidoCristal),
+      );
+      alvoAldeia.vida -= danoNpc;
+      alvoAldeia.danoFlash = 0.25;
+      this.aplicarMaterialFlash(alvoAldeia);
+      const kx = alvoAldeia.x - e.x;
+      const kz = alvoAldeia.z - e.z;
+      const kn = Math.hypot(kx, kz) || 1;
+      alvoAldeia.knockX = (kx / kn) * 3.8;
+      alvoAldeia.knockZ = (kz / kn) * 3.8;
+      if (alvoAldeia.ehNpcAjudante) {
+        alvoAldeia.tempoFugaVila = 12.0;
+      }
+    }
+  }
+
+  private atualizarHostil(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const distJog = ctx.jogadorMorto
+      ? Infinity
+      : Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+
+    // Prioridade absoluta: se houver qualquer NPC próximo (até 4 tiles), o monstro ataca o NPC
+    // mesmo que esteja perseguindo o jogador ou retornando ao território.
+    const npcProximo4 = this.buscarNpcAlvoParaMonstro(e, ctx, RAIO_PRIORIDADE_NPC_MONSTRO);
+    if (npcProximo4) {
+      e.ataqueEmAndamento = false;
+      this.atacarNpcComMonstro(e, npcProximo4, ctx, dt, false);
+      return;
+    }
+
+    // Retornando ao território inicial — ignora o jogador até chegar perto da origem
+    if (e.estadoHostil === 'retornando' && e.tempoProvocado > 0 && !ctx.jogadorMorto) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+    }
+    if (e.estadoHostil === 'retornando') {
+      const distOrigem = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
+      if (distOrigem < 3.0) {
+        e.estadoHostil = 'patrulha';
+        e.tempoDecisao = 0.5;
+      } else {
+        const prevX = e.x;
+        const prevZ = e.z;
+        this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 1.15, dt, ctx);
+        if (Math.hypot(e.x - prevX, e.z - prevZ) < e.def.velocidade * dt * 0.3) {
+          // Desvia de água/obstáculos rumo ao ponto de origem
+          const espelhoX = e.x - (e.origemX - e.x);
+          const espelhoZ = e.z - (e.origemZ - e.z);
+          this.moverEmFuga(e, espelhoX, espelhoZ, e.def.velocidade * 1.15, dt, ctx);
+        }
+        e.modoAnim = 'walk';
+        return;
+      }
+    }
+
+    const raioDet = ctx.furtividadeJogador ? e.def.raioDeteccao * 0.5 : e.def.raioDeteccao;
+    if (e.estadoHostil === 'patrulha' && !ctx.jogadorMorto && distJog <= raioDet && e.cooldownReagressao <= 0) {
+      e.estadoHostil = 'perseguindo';
+      e.tempoSemAcertarGolpe = 0;
+      ctx.onSomCriatura?.({
+        fase: 'combate',
+        tipo: e.def.id,
+        uid: e.uid,
+        x: e.x,
+        z: e.z,
+        distancia: distJog,
+      });
+    }
+
+    if (e.estadoHostil === 'perseguindo') {
+      e.tempoSemAcertarGolpe += dt;
+      const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
+      if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || (distJog > e.def.raioDeteccao * 2.2 && e.tempoProvocado <= 0)) {
+        e.estadoHostil = 'retornando';
+        e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
+        e.tempoSemAcertarGolpe = 0;
+        e.tempoProvocado = 0;
+        return;
+      }
+
+      // Enquanto executa a animação de golpe, vira-se para o jogador e testa colisão real da arma na janela ativa
+      if (e.ataqueEmAndamento) {
+        e.ataqueProgresso += dt / Math.max(0.2, e.ataqueDuracao);
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 4.0);
+        e.modoAnim = 'atk';
+        if (!e.ataqueJaAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
+          const hit = avaliarColisaoArmaMonstro({
+            monstroX: e.x,
+            monstroY: e.y,
+            monstroZ: e.z,
+            monstroYaw: e.yaw,
+            escala: this.obterEscalaEfetiva(e),
+            alcanceArma: e.def.raioAtaque,
+            progressoAnim: e.ataqueProgresso,
+            jogadorX: ctx.jogadorX,
+            jogadorY: ctx.jogadorY,
+            jogadorZ: ctx.jogadorZ,
+            golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
+          });
+          if (hit.acertou) {
+            e.ataqueJaAcertou = true;
+            e.tempoSemAcertarGolpe = 0;
+            this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+            ctx.onDanoJogador(calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal)), e.def.nome);
+          }
+        }
+        if (e.ataqueProgresso >= 1) {
+          e.ataqueEmAndamento = false;
+        }
+        return;
+      }
+
+      // Aproxima-se até a distância de ataque (mantendo folga mínima para não sobrepor o jogador)
+      if (distJog > Math.max(0.95, e.def.raioAtaque * 0.72)) {
+        this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
+        e.modoAnim = e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
+      } else {
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 6.0);
+        e.modoAnim = 'idle';
+      }
+
+      if (distJog <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = e.def.cooldownAtaque;
+        e.ataqueEmAndamento = true;
+        e.ataqueDuracao = 0.68;
+        e.ataqueProgresso = 0;
+        e.ataqueJaAcertou = false;
+        e.tempoAtaqueAnim = 0.68;
+        e.modoAnim = 'atk';
+        ctx.onSomCriatura?.({
+          fase: 'combate',
+          tipo: e.def.id,
+          uid: e.uid,
+          x: e.x,
+          z: e.z,
+          distancia: distJog,
+        });
+      }
+      return;
+    }
+
+    // Patrulha: ataca guardas ou aldeões/ajudantes expostos ao ar livre dentro do raio de detecção
+    const raioPatrulhaNpc = Math.max(11.0, e.def.raioDeteccao * 0.85);
+    const alvoAldeia = this.buscarNpcAlvoParaMonstro(e, ctx, raioPatrulhaNpc);
+    if (alvoAldeia) {
+      this.atacarNpcComMonstro(e, alvoAldeia, ctx, dt, false);
+      return;
+    }
+
+    // Ecossistema: lobo caça coelho e galinha quando não está perseguindo o jogador
+    if (e.def.id === 'lobo' && this.tentarCacarPresa(e, RAIO_CACA_LOBO, ctx, dt)) {
+      return;
+    }
+
+    // Patrulha ao redor do território inicial (raio ~10–14 blocos)
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      if (
+        e.ehEsqueletoCidade &&
+        e.cidadeCentroX !== undefined &&
+        e.cidadeCentroZ !== undefined &&
+        e.cidadeRaioPatrulha !== undefined
+      ) {
+        const dCentro = Math.hypot(e.x - e.cidadeCentroX, e.z - e.cidadeCentroZ);
+        if (dCentro > e.cidadeRaioPatrulha) {
+          e.alvoX = e.origemX + (Math.random() - 0.5) * 4;
+          e.alvoZ = e.origemZ + (Math.random() - 0.5) * 4;
+        } else {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 3 + Math.random() * 8;
+          e.alvoX = e.origemX + Math.cos(ang) * r;
+          e.alvoZ = e.origemZ + Math.sin(ang) * r;
+        }
+      } else {
+        const ang = Math.random() * Math.PI * 2;
+        const r = 4 + Math.random() * 10;
+        e.alvoX = e.origemX + Math.cos(ang) * r;
+        e.alvoZ = e.origemZ + Math.sin(ang) * r;
+      }
+      e.tempoDecisao = 3.0 + Math.random() * 4.0;
+    }
+
+    if (dAlvo > 0.5) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  /** IA hiperagressiva para qualquer monstro ou animal corrompido por um Cristal Sombrio. */
+  private atualizarCorrompido(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    const raioAgro = Math.max(18, e.def.raioDeteccao * 1.65);
+    const raioAgroSq = raioAgro * raioAgro;
+
+    // Procura o alvo vivo mais próximo: jogador ou qualquer outra criatura/animal/NPC próximo
+    let distJog = Infinity;
+    if (!ctx.jogadorMorto) {
+      const djx = ctx.jogadorX - e.x;
+      const djz = ctx.jogadorZ - e.z;
+      const djSq = djx * djx + djz * djz;
+      if (djSq <= raioAgroSq) {
+        distJog = Math.sqrt(djSq);
+      }
+    }
+
+    let alvoEnt: EntidadeAtiva | null = null;
+    let melhorDist = distJog;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.uid === e.uid || o.vida <= 0 || o.dormindoNaCasa) continue;
+      const ox = o.x - e.x;
+      const oz = o.z - e.z;
+      const dSq = ox * ox + oz * oz;
+      if (dSq > raioAgroSq) continue;
+      const d = Math.sqrt(dSq);
+      if (d < melhorDist) {
+        melhorDist = d;
+        alvoEnt = o;
+      }
+    }
+
+    const velPerseg = Math.max(3.6, e.def.velocidadePerseguicao * 1.18);
+    const alcanceAtk = Math.max(2.05, e.def.raioAtaque * 1.35 + e.raioCorpo * 0.35);
+    const danoCorrompido = calcularDanoCorrompido(e.def.dano, true);
+
+    if (alvoEnt) {
+      e.estadoHostil = 'perseguindo';
+      const distReal = this.moverEmDirecao(e, alvoEnt.x, alvoEnt.z, velPerseg, dt, ctx, !e.def.voa);
+      if (e.def.voa) {
+        const alvoY = distReal < 4.5 ? alvoEnt.y + 1.0 : alvoEnt.y + 2.8;
+        e.y += (alvoY - e.y) * Math.min(1, dt * 2.8);
+        e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : distReal < 5.0 ? 'swoop' : 'fly';
+      } else {
+        e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : 'walk';
+      }
+      if (distReal <= alcanceAtk && e.cooldownAtaque <= 0) {
+        e.cooldownAtaque = Math.max(0.65, e.def.cooldownAtaque * 0.85);
+        e.tempoAtaqueAnim = 0.55;
+        e.modoAnim = 'atk';
+        alvoEnt.vida -= danoCorrompido;
+        alvoEnt.danoFlash = 0.25;
+        this.aplicarMaterialFlash(alvoEnt);
+        const kx = alvoEnt.x - e.x;
+        const kz = alvoEnt.z - e.z;
+        const kn = Math.hypot(kx, kz) || 1;
+        alvoEnt.knockX = (kx / kn) * 4.8;
+        alvoEnt.knockZ = (kz / kn) * 4.8;
+        if (alvoEnt.ehNpcAjudante) {
+          alvoEnt.tempoFugaVila = 12.0;
+        }
+      }
+      return;
+    }
+
+    if (distJog < Infinity) {
+      e.estadoHostil = 'perseguindo';
+      if (distJog > Math.max(1.25, alcanceAtk * 0.7)) {
+        this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, velPerseg, dt, ctx, !e.def.voa);
+        e.modoAnim = e.def.voa ? 'swoop' : 'walk';
+      } else {
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 6.0);
+        e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : 'idle';
+      }
+      if (e.def.voa) {
+        const alvoY = distJog < 4.5 ? ctx.jogadorY + 1.0 : ctx.jogadorY + 2.8;
+        e.y += (alvoY - e.y) * Math.min(1, dt * 2.8);
+      }
+      if (distJog <= alcanceAtk && e.cooldownAtaque <= 0 && this.cooldownGlobalDano <= 0) {
+        e.cooldownAtaque = Math.max(0.65, e.def.cooldownAtaque * 0.85);
+        e.tempoAtaqueAnim = 0.55;
+        e.modoAnim = 'atk';
+        this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+        ctx.onDanoJogador(danoCorrompido, `${e.def.nome} corrompido`);
+      }
+      return;
+    }
+
+    // Sem alvo próximo: patrulha agressivamente
+    e.estadoHostil = 'patrulha';
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 5 + Math.random() * 9;
+      e.alvoX = e.x + Math.cos(ang) * r;
+      e.alvoZ = e.z + Math.sin(ang) * r;
+      e.tempoDecisao = 2.0 + Math.random() * 2.0;
+    }
+    if (dAlvo > 0.5) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, Math.max(2.4, e.def.velocidade * 1.15), dt, ctx, !e.def.voa);
+      e.modoAnim = e.def.voa ? 'fly' : 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  /**
+   * Popula a Casa do Necromante com o homem meio corcunda segurando cajado
+   * e 1 esqueleto pacífico próximo que nunca ataca o jogador.
+   */
+  popularCasaNecromante(
+    casa: CasaNecromantePlanejada,
+    offsetCenaX: number,
+    offsetCenaZ: number,
+    amostrarMundo: (x: number, z: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    if (this.casasNecromantePopuladas.has(casa.casaId)) return;
+    this.casasNecromantePopuladas.add(casa.casaId);
+
+    const cx = casa.mundoX + offsetCenaX;
+    const cz = casa.mundoZ + offsetCenaZ;
+    const dirFrenteX = Math.sin(casa.yaw);
+    const dirFrenteZ = Math.cos(casa.yaw);
+    const dirLatX = Math.cos(casa.yaw);
+    const dirLatZ = -Math.sin(casa.yaw);
+
+    const nx = cx + dirFrenteX * 4.2 + dirLatX * 0.9;
+    const nz = cz + dirFrenteZ * 4.2 + dirLatZ * 0.9;
+    const amNecro = amostrarMundo(nx, nz);
+    const ny = amNecro && Number.isFinite(amNecro.altura) ? amNecro.altura : casa.alturaBase;
+
+    const nec = this.criarEntidade('necromante', nx, nz, ny, true, usarSombras);
+    nec.ehNpcNecromante = true;
+    nec.casaNecromanteId = casa.casaId;
+    nec.origemX = nx;
+    nec.origemZ = nz;
+    nec.alvoX = nx;
+    nec.alvoZ = nz;
+    nec.yaw = casa.yaw;
+    nec.vida = 85;
+    nec.necromanteHostil = false;
+    nec.cooldownMagiaNecromante = 1.2;
+
+    // Esqueleto pacífico próximo ao necromante (fica hostil se ele ou o necromante forem atacados)
+    const ex = cx + dirFrenteX * 3.8 - dirLatX * 1.65;
+    const ez = cz + dirFrenteZ * 3.8 - dirLatZ * 1.65;
+    const amEsq = amostrarMundo(ex, ez);
+    const ey = amEsq && Number.isFinite(amEsq.altura) ? amEsq.altura : casa.alturaBase;
+
+    const esq = this.criarEntidade('esqueleto', ex, ez, ey, true, usarSombras);
+    esq.ehEsqueletoAmigoNecromante = true;
+    esq.casaNecromanteId = casa.casaId;
+    esq.origemX = ex;
+    esq.origemZ = ez;
+    esq.alvoX = ex;
+    esq.alvoZ = ez;
+    esq.yaw = casa.yaw;
+    esq.vida = 9999;
+  }
+
+  /**
+   * Popula o Acampamento de Bandidos com 6 bandidos hostis ao redor do acampamento
+   * (permanecem ativos tanto de dia quanto de noite).
+   */
+  popularAcampamentoBandidos(
+    acampamento: AcampamentoBandidosPlanejado,
+    offsetCenaX: number,
+    offsetCenaZ: number,
+    amostrarMundo: (x: number, z: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): number {
+    if (this.acampamentosBandidosPopulados.has(acampamento.acampamentoId)) return 0;
+    this.acampamentosBandidosPopulados.add(acampamento.acampamentoId);
+
+    const cx = acampamento.mundoX + offsetCenaX;
+    const cz = acampamento.mundoZ + offsetCenaZ;
+    const cosY = Math.cos(acampamento.yaw);
+    const sinY = Math.sin(acampamento.yaw);
+
+    let criados = 0;
+    for (const spawn of acampamento.bandidos) {
+      const bx = cx + (spawn.localX * cosY + spawn.localZ * sinY);
+      const bz = cz + (-spawn.localX * sinY + spawn.localZ * cosY);
+      const am = amostrarMundo(bx, bz);
+      const by = am && Number.isFinite(am.altura) ? am.altura : acampamento.alturaBase;
+
+      const bandido = this.criarEntidade('ladra', bx, bz, by, true, usarSombras);
+      bandido.ehBandidoAcampamento = true;
+      bandido.acampamentoBandidosId = acampamento.acampamentoId;
+      bandido.origemX = bx;
+      bandido.origemZ = bz;
+      bandido.alvoX = bx;
+      bandido.alvoZ = bz;
+      bandido.yaw = acampamento.yaw + spawn.yaw;
+      criados++;
+    }
+    return criados;
+  }
+
+  /**
+   * Popula um Vilarejo em Ruínas com os monstros guardiões variados definidos pelo plano
+   * (permanecem ativos dia e noite para proteger o baú escondido da ruína).
+   */
+  popularVilarejoRuinas(
+    ruina: {
+      ruinasId: string;
+      mundoX: number;
+      mundoZ: number;
+      alturaBase: number;
+      yaw: number;
+      guardas: ReadonlyArray<{
+        tipo: TipoCriatura;
+        localX: number;
+        localZ: number;
+        yaw: number;
+      }>;
+    },
+    offsetCenaX: number,
+    offsetCenaZ: number,
+    amostrarMundo: (x: number, z: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): number {
+    if (this.vilarejosRuinasPopulados.has(ruina.ruinasId)) return 0;
+    this.vilarejosRuinasPopulados.add(ruina.ruinasId);
+
+    const cx = ruina.mundoX + offsetCenaX;
+    const cz = ruina.mundoZ + offsetCenaZ;
+    const cosY = Math.cos(ruina.yaw);
+    const sinY = Math.sin(ruina.yaw);
+
+    let criados = 0;
+    for (const spawn of ruina.guardas) {
+      const gx = cx + (spawn.localX * cosY + spawn.localZ * sinY);
+      const gz = cz + (-spawn.localX * sinY + spawn.localZ * cosY);
+      const am = amostrarMundo(gx, gz);
+      const gy = am && Number.isFinite(am.altura) ? am.altura : ruina.alturaBase;
+
+      const guarda = this.criarEntidade(spawn.tipo, gx, gz, gy, true, usarSombras);
+      guarda.ehBandidoAcampamento = true;
+      guarda.origemX = gx;
+      guarda.origemZ = gz;
+      guarda.alvoX = gx;
+      guarda.alvoZ = gz;
+      guarda.yaw = ruina.yaw + spawn.yaw;
+      criados++;
+    }
+    return criados;
+  }
+
+  /** Indica se o necromante da casa já foi provocado e perdeu a opção de criar esqueletos. */
+  ehCasaNecromanteHostil(casaId: string): boolean {
+    return this.casasNecromanteHostis.has(casaId);
+  }
+
+  /**
+   * Ao ser atingido (ele mesmo ou seu esqueleto), o necromante fica hostil,
+   * torna seu esqueleto hostil, agenda a invocação de +9 esqueletos e bloqueia o diálogo.
+   */
+  private provocarCasaNecromante(casaId: string, jogadorX: number, jogadorZ: number): void {
+    if (this.casasNecromanteHostis.has(casaId)) return;
+    this.casasNecromanteHostis.add(casaId);
+
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (o.casaNecromanteId !== casaId) continue;
+      if (o.ehNpcNecromante) {
+        o.necromanteHostil = true;
+        o.cooldownMagiaNecromante = 0.9;
+        o.estadoHostil = 'perseguindo';
+        o.tempoProvocado = 99999;
+        o.alvoX = jogadorX;
+        o.alvoZ = jogadorZ;
+      } else if (o.ehEsqueletoAmigoNecromante) {
+        o.ehEsqueletoAmigoNecromante = false;
+        if (o.vida > o.def.vida) o.vida = o.def.vida;
+        if (o.vida > 0) {
+          o.estadoHostil = 'perseguindo';
+          o.tempoProvocado = 99999;
+          o.alvoX = jogadorX;
+          o.alvoZ = jogadorZ;
+        }
+      }
+    }
+
+    this.invocacoesPendentesNecromante.push({ casaId, jogadorX, jogadorZ });
+  }
+
+  /** Invoca +9 esqueletos hostis ao redor do necromante provocado e avisa a UI para fechar o diálogo. */
+  private processarInvocacoesPendentesNecromante(ctx: ContextoAtualizacaoCriaturas): void {
+    while (this.invocacoesPendentesNecromante.length > 0) {
+      const pend = this.invocacoesPendentesNecromante.shift()!;
+      const nec = this.entidades.find(
+        (o) => o.ehNpcNecromante && o.casaNecromanteId === pend.casaId,
+      );
+      const baseX = nec ? nec.x : pend.jogadorX;
+      const baseZ = nec ? nec.z : pend.jogadorZ;
+      const baseY = nec ? nec.y : ctx.jogadorY - 1.5;
+
+      const totalInvocados = 9;
+      for (let k = 0; k < totalInvocados; k++) {
+        const ang = (k / totalInvocados) * Math.PI * 2 + (Math.random() - 0.5) * 0.25;
+        const raio = 2.6 + (k % 3) * 0.95;
+        let sx = baseX + Math.cos(ang) * raio;
+        let sz = baseZ + Math.sin(ang) * raio;
+        let am = ctx.amostrarMundo(sx, sz);
+        if (!am || am.ehAgua) {
+          sx = baseX + Math.cos(ang) * 2.2;
+          sz = baseZ + Math.sin(ang) * 2.2;
+          am = ctx.amostrarMundo(sx, sz);
+        }
+        const sy = am && Number.isFinite(am.altura) ? am.altura : baseY;
+        const esq = this.criarEntidade('esqueleto', sx, sz, sy, true, ctx.usarSombras);
+        esq.casaNecromanteId = pend.casaId;
+        esq.estadoHostil = 'perseguindo';
+        esq.tempoProvocado = 99999;
+        esq.origemX = baseX;
+        esq.origemZ = baseZ;
+        esq.alvoX = pend.jogadorX;
+        esq.alvoZ = pend.jogadorZ;
+        esq.yaw = Math.atan2(pend.jogadorX - sx, pend.jogadorZ - sz);
+        ctx.onInvocacaoNecromante?.(sx, sy + 0.85, sz);
+      }
+
+      ctx.onNecromanteHostil?.(pend.casaId);
+    }
+  }
+
+  /**
+   * Sincroniza o Pet equipado no slot de Pet (`esqueleto_ajudante`, `pet_lobo`, `pet_javali`, `pet_crocodilo`).
+   */
+  sincronizarPetEquipado(
+    petItemId: TipoItemId | null,
+    jogX: number,
+    jogY: number,
+    jogZ: number,
+    amostrarMundo: (x: number, z: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    const tipoCriatura = petItemId ? MAPA_PET_PARA_CRIATURA[petItemId] ?? null : null;
+    const idxExistente =
+      this.ajudanteEsqueletoUid !== null
+        ? this.entidades.findIndex((e) => e.uid === this.ajudanteEsqueletoUid)
+        : -1;
+
+    if (!petItemId || !tipoCriatura) {
+      if (idxExistente >= 0) {
+        this.removerEntidade(idxExistente);
+      }
+      this.ajudanteEsqueletoUid = null;
+      this.petEquipadoItemId = null;
+      return;
+    }
+
+    if (idxExistente >= 0 && this.petEquipadoItemId === petItemId) {
+      const atual = this.entidades[idxExistente];
+      atual.vida = 9999;
+      atual.morrendo = false;
+      return;
+    }
+
+    if (idxExistente >= 0) {
+      this.removerEntidade(idxExistente);
+      this.ajudanteEsqueletoUid = null;
+    }
+
+    const sx = jogX + 1.8;
+    const sz = jogZ + 1.8;
+    const am = amostrarMundo(sx, sz);
+    const sy = am && Number.isFinite(am.altura) ? am.altura : jogY;
+
+    const pet = this.criarEntidade(tipoCriatura, sx, sz, sy, true, usarSombras);
+    pet.ehAjudanteEsqueletoJogador = true;
+    pet.petItemId = petItemId;
+    pet.danoPet =
+      petItemId === 'pet_crocodilo'
+        ? 10
+        : petItemId === 'esqueleto_ajudante'
+          ? 9
+          : petItemId === 'pet_javali'
+            ? 8
+            : 7;
+    pet.vida = 9999;
+    pet.cooldownAjudanteAtaque = 0;
+    pet.origemX = sx;
+    pet.origemZ = sz;
+    pet.alvoX = sx;
+    pet.alvoZ = sz;
+    if (petItemId === 'esqueleto_ajudante') {
+      const matAura = this.obterMaterialAuraCristal();
+      if (matAura) {
+        const sprite = new THREE.Sprite(matAura);
+        sprite.position.set(0, Math.max(0.55, pet.centroCorpoY), 0);
+        sprite.scale.set(1.25, 1.25, 1);
+        pet.inst.root.add(sprite);
+        pet.auraCristalSprite = sprite;
+      }
+    }
+    this.ajudanteEsqueletoUid = pet.uid;
+    this.petEquipadoItemId = petItemId;
+  }
+
+  /** Compatibilidade legada: invoca o Esqueleto Ajudante quando ativo = true. */
+  sincronizarAjudanteEsqueleto(
+    ativo: boolean,
+    jogX: number,
+    jogY: number,
+    jogZ: number,
+    amostrarMundo: (x: number, z: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    this.sincronizarPetEquipado(
+      ativo ? 'esqueleto_ajudante' : null,
+      jogX,
+      jogY,
+      jogZ,
+      amostrarMundo,
+      usarSombras,
+    );
+  }
+
+  private atualizarNpcNecromante(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): void {
+    const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+    if (e.necromanteHostil) {
+      if (ctx.jogadorMorto) {
+        e.modoAnim = 'idle';
+        return;
+      }
+      const yawJog = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      e.yaw = aproximarAngulo(e.yaw, yawJog, dt * 6.0);
+
+      e.cooldownMagiaNecromante = (e.cooldownMagiaNecromante ?? 1.4) - dt;
+      if (e.cooldownMagiaNecromante <= 0 && dJog <= 26) {
+        e.cooldownMagiaNecromante = 2.1;
+        e.tempoAtaqueAnim = 0.45;
+        ctx.onDisparoMagiaNecromante?.({
+          origemX: e.x,
+          origemY: e.y + 1.35,
+          origemZ: e.z,
+          alvoX: ctx.jogadorX,
+          alvoY: ctx.jogadorY - 0.35,
+          alvoZ: ctx.jogadorZ,
+          dano: 14,
+        });
+      }
+
+      if (e.tempoAtaqueAnim > 0) {
+        e.modoAnim = 'atk';
+      } else if (dJog > 13) {
+        this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
+        e.modoAnim = 'walk';
+      } else if (dJog < 5.0 && dJog > 0.1) {
+        const recX = e.x - ((ctx.jogadorX - e.x) / dJog) * 3.0;
+        const recZ = e.z - ((ctx.jogadorZ - e.z) / dJog) * 3.0;
+        this.moverEmDirecao(e, recX, recZ, e.def.velocidade * 0.9, dt, ctx);
+        e.modoAnim = 'walk';
+      } else {
+        e.modoAnim = 'idle';
+      }
+      return;
+    }
+
+    if (dJog < 4.5 && !ctx.jogadorMorto) {
+      const yawJog = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      e.yaw = aproximarAngulo(e.yaw, yawJog, dt * 4.2);
+      e.modoAnim = 'idle';
+      return;
+    }
+
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      const ang = Math.random() * Math.PI * 2;
+      const raio = 1.5 + Math.random() * 3.8;
+      const nx = e.origemX + Math.cos(ang) * raio;
+      const nz = e.origemZ + Math.sin(ang) * raio;
+      const am = ctx.amostrarMundo(nx, nz);
+      if (am && !am.ehAgua) {
+        e.alvoX = nx;
+        e.alvoZ = nz;
+      }
+      e.tempoDecisao = 3.5 + Math.random() * 3.0;
+    }
+
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 0.85, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private atualizarEsqueletoAmigoNecromante(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): void {
+    if (this.casasNecromanteHostis.has(e.casaNecromanteId ?? 'necromante_0')) {
+      e.ehEsqueletoAmigoNecromante = false;
+      if (e.vida > e.def.vida) e.vida = e.def.vida;
+      return;
+    }
+    e.vida = 9999;
+    e.tempoDecisao -= dt;
+    const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
+    if (e.tempoDecisao <= 0) {
+      const ang = Math.random() * Math.PI * 2;
+      const r = 1.0 + Math.random() * 2.8;
+      const nx = e.origemX + Math.cos(ang) * r;
+      const nz = e.origemZ + Math.sin(ang) * r;
+      const am = ctx.amostrarMundo(nx, nz);
+      if (am && !am.ehAgua) {
+        e.alvoX = nx;
+        e.alvoZ = nz;
+      }
+      e.tempoDecisao = 4.0 + Math.random() * 3.0;
+    }
+    if (dAlvo > 0.45) {
+      this.moverEmDirecao(e, e.alvoX, e.alvoZ, 0.78, dt, ctx);
+      e.modoAnim = 'walk';
+    } else {
+      const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      if (dJog < 6.0 && !ctx.jogadorMorto) {
+        e.yaw = aproximarAngulo(e.yaw, Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z), dt * 3.5);
+      }
+      e.modoAnim = 'idle';
+    }
+  }
+
+  private atualizarAjudanteEsqueletoJogador(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): void {
+    e.vida = 9999;
+    if ((e.cooldownAjudanteAtaque ?? 0) > 0) {
+      e.cooldownAjudanteAtaque = Math.max(0, (e.cooldownAjudanteAtaque ?? 0) - dt);
+    }
+
+    const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+    // Se ficou muito longe atrás de obstáculos ou teleporte, acompanha o jogador imediatamente
+    if (dJog > 26 && !ctx.jogadorMorto) {
+      const ang = Math.random() * Math.PI * 2;
+      const tx = ctx.jogadorX + Math.cos(ang) * 2.2;
+      const tz = ctx.jogadorZ + Math.sin(ang) * 2.2;
+      const am = ctx.amostrarMundo(tx, tz);
+      if (am && Number.isFinite(am.altura)) {
+        e.x = tx;
+        e.z = tz;
+        e.y = am.altura;
+        e.ySoloCache = am.altura;
+      } else {
+        e.x = ctx.jogadorX;
+        e.z = ctx.jogadorZ;
+        e.y = ctx.jogadorY;
+      }
+      e.modoAnim = 'idle';
+      return;
+    }
+
+    // Procura o monstro hostil mais próximo num raio de 18m do jogador
+    let alvoHostil: EntidadeAtiva | null = null;
+    let melhorDistSq = 18 * 18;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const o = this.entidades[i];
+      if (
+        o.vida <= 0 ||
+        o.morrendo ||
+        o.ehAldeia ||
+        o.ehEsqueletoAmigoNecromante ||
+        o.ehAjudanteEsqueletoJogador
+      ) {
+        continue;
+      }
+      if (o.def.comportamento !== 'hostil' && !o.corrompidoCristal) continue;
+      if (o.def.voa && o.y - ctx.jogadorY > 3.5) continue;
+
+      const dJogMonSq =
+        (o.x - ctx.jogadorX) * (o.x - ctx.jogadorX) +
+        (o.z - ctx.jogadorZ) * (o.z - ctx.jogadorZ);
+      const dSelfSq = (o.x - e.x) * (o.x - e.x) + (o.z - e.z) * (o.z - e.z);
+      const chaveDist = Math.min(dJogMonSq, dSelfSq);
+      if (chaveDist < melhorDistSq) {
+        melhorDistSq = chaveDist;
+        alvoHostil = o;
+      }
+    }
+
+    if (alvoHostil) {
+      const velCombate = Math.max(3.85, e.def.velocidadePerseguicao);
+      const distAlvo = this.moverEmDirecao(e, alvoHostil.x, alvoHostil.z, velCombate, dt, ctx, true);
+      e.yaw = aproximarAngulo(e.yaw, Math.atan2(alvoHostil.x - e.x, alvoHostil.z - e.z), dt * 8.0);
+      const alcanceAtk = Math.max(2.15, alvoHostil.raioCorpo + 1.45);
+      if (distAlvo <= alcanceAtk) {
+        if ((e.cooldownAjudanteAtaque ?? 0) <= 0) {
+          e.cooldownAjudanteAtaque = 0.92;
+          e.tempoAtaqueAnim = 0.55;
+          alvoHostil.vida -= e.danoPet ?? 9;
+          if (alvoHostil.vida <= 0) {
+            alvoHostil.mortoPeloJogador = true;
+          }
+          alvoHostil.danoFlash = 0.24;
+          this.aplicarMaterialFlash(alvoHostil);
+          const kx = alvoHostil.x - e.x;
+          const kz = alvoHostil.z - e.z;
+          const kn = Math.hypot(kx, kz) || 1;
+          alvoHostil.knockX = (kx / kn) * 5.2;
+          alvoHostil.knockZ = (kz / kn) * 5.2;
+        }
+        e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : 'idle';
+      } else {
+        e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : 'run';
+      }
+      return;
+    }
+
+    // Sem inimigos por perto: segue o jogador suavemente mantendo ~2.4m
+    if (dJog > 2.55) {
+      const velSeguir = dJog > 6.5 ? 5.1 : 3.25;
+      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, velSeguir, dt, ctx, true);
+      e.modoAnim = dJog > 6.5 ? 'run' : 'walk';
+    } else {
+      e.yaw = aproximarAngulo(e.yaw, Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z), dt * 4.0);
+      e.modoAnim = 'idle';
+    }
+  }
+
+  dispose(): void {
+    this.limpar();
+    for (const tex of this.cacheTexturasIconeRecurso.values()) {
+      tex.dispose();
+    }
+    this.cacheTexturasIconeRecurso.clear();
+    for (const mat of this.cacheMateriaisCorrompidos.values()) {
+      mat.dispose();
+    }
+    this.cacheMateriaisCorrompidos.clear();
+    this.matAuraCristal?.dispose();
+    this.matAuraCristal = null;
+    this.texAuraCristal?.dispose();
+    this.texAuraCristal = null;
+    this.matFlashDano.dispose();
+    for (const c of this.cachesPorEspecie.values()) {
+      c.dispor();
+    }
+    this.cachesPorEspecie.clear();
+  }
+}
+
+export function resolverIdBiomaPorIndice(indice: number): string {
+  return LISTA_BIOMAS[indice]?.id ?? 'planicie';
+}

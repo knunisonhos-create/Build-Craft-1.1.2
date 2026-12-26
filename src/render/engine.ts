@@ -1,0 +1,8162 @@
+/**
+ * Motor principal de renderização WebGL com Three.js.
+ *
+ * Coordena:
+ *   - WebGLRenderer (guarda software WebGL + afterDraw via fenceSync, ACESFilmic, RoomEnvironment)
+ *   - Chunks 32×32 de terreno com atlas procedural e shader de troca instantânea dos modos 1–8
+ *   - Chunks de água + plano infinito de oceano
+ *   - Props compostos em InstancedMesh com vento e LOD
+ *   - Partículas por bioma e névoa baixa no pântano
+ *   - Iluminação 3-pontos e ciclo de dia/noite
+ *   - Pós-processamento (EffectComposer com bloom, vinheta, correção por bioma e FXAA)
+ *   - Câmera ortográfica isométrica e destaque visual do tile sob o mouse/selecionado
+ */
+
+import { anexarAtributosTransicao } from './atributosTransicao';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { BIOMAS, LISTA_BIOMAS } from '../dados/biomas';
+import { LISTA_TILES, TILE_RGB } from '../dados/tiles';
+import { preencherMapaCoresModo } from '../gen/paletasDebug';
+import {
+  avaliarAlturaSuperficieMapa,
+  criarGeometriaTopTileVazia,
+  obterGeometriaTopTileMapa,
+} from '../gen/relevoSuperficie';
+import {
+  AGUA_FOZ,
+  AGUA_LAGOA,
+  AGUA_LAVA,
+  AGUA_MAR,
+  AGUA_OASIS,
+  AGUA_RIO,
+} from '../gen/rios';
+import { clamp } from '../gen/ruido';
+import {
+  ALTURA_AGUA_MAR,
+  ALTURA_LAJE,
+  MARGEM_BLOQUEIO_BORDA,
+  MUNDO_MAX_X,
+  MUNDO_MAX_Z,
+  MUNDO_MIN_X,
+  MUNDO_MIN_Z,
+  ModoVisualizacao,
+  TAMANHO_CHUNK,
+  type InfoTileInspecionado,
+  type LotePropInstancias,
+  type QualidadeGrafica,
+  type ResultadoGeracaoWorker,
+  type TipoProp,
+  type ZonaCidadeNivelada,
+} from '../tipos';
+import {
+  filtrarLotesPropsForaChunks,
+  sincronizarChunksNoMapaInicial,
+} from '../gen/mundo/sincronizarMapaAplanamento';
+import { obterOuCriarContextoMundo } from '../gen/geracao';
+import { obterCandidatosCidadeCosteiraMundo } from '../gen/mundo/cidadeCosteiraSpawn';
+import {
+  escolherLocalAcampamento,
+  escolherLocalVila,
+} from '../jogo/escolhaLocalEstrutura';
+import {
+  planejarVilasDistribuidasNoMundo,
+  RAIO_CONSTRUCAO_VILA_REMOTA,
+  TOTAL_VILAS_MUNDO,
+  type InfoVilaMapa,
+} from '../jogo/distribuicaoVilasMundo';
+import {
+  RAIO_CONSTRUCAO_CIDADE,
+  TOTAL_CIDADES_MUNDO,
+  avancarRelogioParaMeiaNoite,
+  estaDentroPoligonoCidade,
+  planejarCidadesNoMundo,
+  type InfoCidadeMapa,
+} from '../jogo/distribuicaoCidadesMundo';
+import {
+  CidadeMurada,
+  obterPontoForaPortao,
+  planejarEstruturasCidadeMurada,
+  type PlanoCidadeMurada,
+} from './cidadeMurada';
+import { CasaNecromante3D } from './casaNecromante';
+import {
+  planejarCasasNecromanteNoMundo,
+  RAIO_CONSTRUCAO_CASA_NECROMANTE,
+  RAIO_PLANO_CASA_NECROMANTE,
+  type CasaNecromantePlanejada,
+} from '../jogo/casaNecromanteLogica';
+import { AcampamentoBandidos3D } from './acampamentoBandidos';
+import {
+  planejarAcampamentosBandidosNoMundo,
+  RAIO_CONSTRUCAO_ACAMPAMENTO_BANDIDOS,
+  RAIO_PLANO_ACAMPAMENTO_BANDIDOS,
+  type AcampamentoBandidosPlanejado,
+  type InfoAcampamentoBandidosMapa,
+} from '../jogo/acampamentoBandidosLogica';
+import { VilarejoRuinas3D } from './vilarejoRuinas';
+import {
+  planejarVilarejosRuinasNoMundo,
+  PREFIXO_BAU_RUINA,
+  RAIO_CONSTRUCAO_VILAREJO_RUINAS,
+  RAIO_PLANO_VILAREJO_RUINAS,
+  type InfoVilarejoRuinasMapa,
+  type TierRuina,
+  type VilarejoRuinasPlanejado,
+} from '../jogo/vilarejoRuinasLogica';
+import { corHexTelhadoVilaBioma, gerarNomeVilaPorBioma } from './vilaPaletasBioma';
+import { AcampamentoInicial } from './acampamento';
+import { ArmaPrimeiraPessoa } from './armaPrimeiraPessoa';
+import {
+  ALCANCE_LUZ_TOCHA_MUNDO,
+  DECAIMENTO_LUZ_TOCHA_MUNDO,
+  INTENSIDADE_LUZ_TOCHA_MUNDO,
+  TochaPrimeiraPessoa,
+} from './tochaPrimeiraPessoa';
+import { EscudoPrimeiraPessoa, type TipoEscudoPrimeiraPessoa } from './escudoPrimeiraPessoa';
+import { MaoColetandoPrimeiraPessoa } from './maoColetando';
+import type { EstadoAjudanteVila } from '../jogo/vilaProgressoLogica';
+import {
+  escolherVegetalSelvagemPorBioma,
+  type EstadoPlantacaoVila,
+} from '../jogo/plantacaoVilaLogica';
+import {
+  AR_MAX_SUBMERSO_SEG,
+  atualizarEstadoMergulho,
+  criarEstadoMergulhoInicial,
+  estaCameraSubmersa,
+  type EstadoMergulho,
+} from '../jogo/mergulhoLogica';
+import {
+  construirMalhaCulturaHex,
+  descartarGeometriasCultura,
+} from './plantacoes3D';
+import { criarMaterialAgua, criarOceanoInfinito, type UniformsAgua } from './agua';
+import { criarAtlasTexturas } from './atlas';
+import {
+  SistemaConstrucao,
+  type EstadoConstrucaoSalva,
+  type ModoConstrucao,
+} from './construcao';
+import { GerenciadorFornos } from './forno';
+import { GerenciadorForjas } from './forjas';
+import { GerenciadorNodosColeta } from './nodosColeta';
+import {
+  tocarSomBatidaMadeira,
+  tocarSomBatidaRocha,
+  tocarSomFisgadaPeixe,
+} from '../audio/sistemaSfxUi';
+import {
+  DURACAO_FOGUEIRA_HORAS,
+  RAIO_AQUECIMENTO_FOGUEIRA,
+  avancarFogueira,
+  avaliarPassagemArbustoEspinhos,
+  classificarTrabalhoNodo,
+  criarEstadoFogueiraInicial,
+  custoEnergiaComBuffSopaRoxa,
+  estaPertoDeFogueiraAcesa,
+  type EstadoFogueira,
+} from '../jogo/culinariaLogica';
+import {
+  avaliarColetaNodo,
+  calcularDropsColetaNodo,
+  ehFoice,
+  obterExtrasVisuaisArvore,
+  obterInfoNodoColeta,
+  type DropColeta,
+  type TipoForja,
+} from '../jogo/recursosForjasLogica';
+import {
+  CATALOGO_ITENS,
+  ehTileDeTerra,
+  ehEstacaoPosicionavel,
+  type TipoBlocoConstrucao,
+  type TipoEstacaoPosicionavel,
+  type TipoItemConstrucao,
+  type TipoItemId,
+} from '../jogo/inventarioLogica';
+import {
+  EFEITOS_ADORNO_NEUTRO,
+  RAIO_RADAR_MONSTROS_BRINCOS,
+  calcularDanoComAdorno,
+  obterEfeitosAdorno,
+  type EfeitosAdorno,
+} from '../jogo/adornosLogica';
+import {
+  calcularMultVelocidadeColeta,
+  type BonusHabilidades,
+} from '../jogo/habilidadesLogica';
+import { MATERIAL_BLOCO_PADRAO } from './texturasBlocos';
+import { ControladorCameraIsometrica, FRUSTUM_BASE } from './camera';
+import {
+  CHANCE_CAPTURA_OFFSCREEN,
+  RAIO_ATIVACAO_GAIOLA_TILES,
+  podeCapturarOffscreen,
+  pontoNaCruzGaiola,
+  sortearAnimalMedioBioma,
+  type EstadoGaiolaDados,
+} from '../jogo/gaiolaLogica';
+import {
+  ControladorPrimeiraPessoa,
+  type InfoTerrenoFP,
+} from './cameraPrimeiraPessoa';
+import { calcularRaioRenderEfetivo } from './vooLogica';
+import { MAX_ZONAS_CHUVA, type ZonaChuva } from '../jogo/mundoAtivo';
+import { ControladorCeuELuz } from './ceu';
+import { HORA_INICIAL_JOGO, avancarHoraCiclo } from './ceuLogica';
+import { SistemaChuva } from './chuva';
+import { CoberturaGrama, alturaCoberturaGramaTile } from './coberturaGrama';
+import { ColisaoProps3D } from './colisaoProps';
+import {
+  atualizarPuxadaArco,
+  cancelarPuxadaArco,
+  decidirAcaoCliquePrincipal,
+  estaEmCombateComInimigoProximo,
+  criarEstadoTensaoArco,
+  estaPontoProjetadoVisivelNaTela,
+  iniciarPuxadaArco,
+  jogadorEstaTocandoAgua,
+  obterDropsCriatura,
+  obterParametrosAtaqueArma,
+  soltarPuxadaArco,
+  type EstadoTensaoArco,
+} from './combateLogica';
+import {
+  GerenciadorCriaturas,
+  type InfoAmostraMundoCriatura,
+  type ResultadoAtaque,
+} from './gerenciadorCriaturas';
+import { NeblinaPantano } from './neblinaPantano';
+import { SistemaParticulas } from './particulas';
+import { GerenciadorPeixes, RAIO_ALERTA_ATAQUE_AGUA } from './peixes';
+import { BoiaPesca3D } from './boiaPesca';
+import {
+  ALCANCE_VARA_PESCA_TILES,
+  INTERVALO_TENTATIVA_PESCA_SEG,
+  avancarChancePesca,
+  chanceInicialPesca,
+} from '../jogo/pescaLogica';
+import { PipelinePosProcessamento } from './posProcessamento';
+import { SistemaProjeteisEImpactos } from './projeteis';
+import { GerenciadorProps } from './props';
+import { RecursosChao, type SubtipoRecursoChao } from './recursosChao';
+import { StreamingMundo, type TelemetriaStreaming } from './streamingMundo';
+import { centroGlobalChunkJanela } from './exclusaoJanelaLogica';
+import {
+  adicionarOuSubstituirZonas,
+  criarZonaCaixaRotacionada,
+  criarZonaCirculo,
+  criarZonaEstacaoConstrucao,
+  pontoEmZonasConstrucao,
+  removerZonaPorId,
+  type ZonaExclusaoConstrucao,
+} from '../jogo/zonasExclusaoConstrucao';
+import { VilaHexagonal } from './vila';
+import type { TipoCriatura } from './criaturas/catalogo';
+import {
+  INTERVALO_RESPAWN_MISSAO_COMBATE_SEG,
+  type AreaMapaMissao,
+  type DadosOutraVila,
+  type MissaoEvento,
+  type StatusMissaoEvento,
+} from '../jogo/missoesEventoLogica';
+import { RAIO_PLANO_VILA, RAIO_PLANO_ACAMPAMENTO, alturaNaLaje } from '../jogo/iaVilaLogica';
+import {
+  ErroInicializacaoWebGL,
+  OPCOES_CONTEXTO_WEBGL2,
+  classificarFalhaWebGL,
+  deveInterromperFallbackWebGL,
+  montarDiagnosticoFalhaWebGL,
+} from './webglStatus';
+
+export interface CallbacksPrimeiraPessoaEngine {
+  onTentarCruzarTile: (novoX: number, novoZ: number, antigoX: number, antigoZ: number) => boolean;
+  onObterInfoTerreno: (gx: number, gz: number) => InfoTerrenoFP;
+  onPointerLockChange: (ativo: boolean) => void;
+  onEnergiaChange?: (energia: number) => void;
+}
+
+export interface ViewportMinimap {
+  mundoX: number;
+  mundoZ: number;
+  cantosMundo: Array<[number, number]>;
+  versaoChunks: number;
+  seedKey: string;
+  acampamento?: { mundoX: number; mundoZ: number } | null;
+  areaMissao?: AreaMapaMissao | null;
+  outraVila?: { mundoX: number; mundoZ: number; nome: string } | null;
+  vilas?: InfoVilaMapa[];
+  cidades?: InfoCidadeMapa[];
+  acampamentosBandidos?: InfoAcampamentoBandidosMapa[];
+  vilarejoRuinas?: InfoVilarejoRuinasMapa | null;
+  monstros?: Array<{ mundoX: number; mundoZ: number }>;
+}
+
+export type AlvoMiraFP =
+  | { tipo: 'nenhum' }
+  | { tipo: 'terra'; gx: number; gz: number }
+  | { tipo: 'grama'; id: number }
+  | { tipo: 'recurso_chao'; id: number; subtipo: SubtipoRecursoChao }
+  | { tipo: 'drop'; id: number; itemId: TipoItemId; quantidade: number }
+  | { tipo: 'forno'; fornoId: string }
+  | { tipo: 'forja'; forjaId: string; forjaTipo: TipoForja }
+  | { tipo: 'nodo_coleta'; nome: string; dica: string; vida: number; vidaMax: number }
+  | { tipo: 'bau'; bauId: string }
+  | { tipo: 'saco_dormir'; sacoId: string }
+  | { tipo: 'casa_dormir'; casaId: string }
+  | { tipo: 'tenda_dormir'; tendaId: string }
+  | { tipo: 'gaiola_grande'; gaiolaId: string; estado: EstadoGaiolaDados }
+  | { tipo: 'animal_laco'; uid: number; nome: string; lacado: boolean }
+  | { tipo: 'prender_corda'; animalNome: string; destino: 'arvore' | 'cerca' }
+  | { tipo: 'animal_amarrado'; uid: number; nome: string }
+  | { tipo: 'fogueira'; fogueiraId: string; acesa: boolean; horasRestantes: number }
+  | { tipo: 'ovelha_la'; uid: number; comTesoura: boolean }
+  | { tipo: 'ovelha_tosquiada'; uid: number }
+  | { tipo: 'loja_vila' }
+  | { tipo: 'vendedor_cidade'; cidadeId: string; cidadeNome: string }
+  | { tipo: 'npc_missao_evento'; vilaId?: string }
+  | { tipo: 'npc_outra_vila'; vilaId?: string }
+  | { tipo: 'npc_ajudante'; vilaId: string; ajudanteId: string }
+  | { tipo: 'npc_agricultor'; vilaId: string }
+  | { tipo: 'npc_necromante'; casaId: string }
+  | { tipo: 'cultura_vila'; vilaId: string; plantacaoId: string; celulaIdx: number; cultura: TipoItemId }
+  | { tipo: 'cultura_selvagem'; key: string; cultura: TipoItemId }
+  | { tipo: 'item_perdido_missao'; nome: string }
+  | { tipo: 'peixe_morto'; id: number; quantidadePeixe: number }
+  | { tipo: 'monstro_hp'; nome: string; vidaAprox: number; vidaMax: number }
+  | {
+      tipo: 'agua_pesca';
+      gx: number;
+      gz: number;
+      temPeixe: boolean;
+      pescando: boolean;
+      chance?: number;
+    };
+
+export interface EstadoAcampamentoSave {
+  centroX: number;
+  centroZ: number;
+  alturaBase?: number;
+  yaw: number;
+  sacoInicialVisivel: boolean;
+  bauInicialVisivel?: boolean;
+  fogueiraAcesa: boolean;
+  fogueiraHorasRestantes: number;
+  sacosColocados: Array<{ id: string; mundoX: number; mundoZ: number; y: number; yaw: number }>;
+  fogueirasColocadas?: Array<{
+    id: string;
+    mundoX: number;
+    mundoZ: number;
+    y: number;
+    yaw: number;
+    acesa: boolean;
+    horasRestantes: number;
+  }>;
+  bausColocados?: Array<{ id: string; mundoX: number; mundoZ: number; y: number; yaw: number }>;
+  casasColocadas?: Array<{ id: string; mundoX: number; mundoZ: number; y: number; yaw: number }>;
+  tendasColocadas?: Array<{ id: string; mundoX: number; mundoZ: number; y: number; yaw: number }>;
+  gaiolasColocadas?: Array<EstadoGaiolaDados & { mundoX: number; mundoZ: number }>;
+}
+
+export interface EstadoVilaPrincipalSave {
+  mundoX: number;
+  mundoZ: number;
+  alturaBase: number;
+}
+
+export interface CallbacksEngine {
+  onHoverTile: (info: InfoTileInspecionado | null) => void;
+  onCliqueTile: (info: InfoTileInspecionado | null) => void;
+  onTelemetria: (fps: number, camX: number, camY: number, zoom: number) => void;
+  onCantosMinimap: (cantos: Array<[number, number]>) => void;
+  onViewportMinimap?: (vp: ViewportMinimap) => void;
+  onContextoPerdido: (perdido: boolean) => void;
+  onHoraAuto?: (hora: number) => void;
+  onDanoJogador?: (dano: number, fonte: string) => void;
+  onQuedaComDano?: (alturaTiles: number, dano: number, zeraEnergia: boolean) => void;
+  onEsquivaEstadoChange?: (restanteSeg: number) => void;
+  onMergulhoChange?: (submerso: boolean, arSeg: number) => void;
+  onGanchoConcluido?: () => void;
+  onInteragirSacoDormir?: (sacoId: string) => void;
+  onInteragirCasaDormir?: (casaId: string) => void;
+  onInteragirTendaDormir?: (tendaId: string) => void;
+  onInteragirGaiola?: (estado: EstadoGaiolaDados) => void;
+  onGaiolaCapturou?: (estado: EstadoGaiolaDados, viaOffscreen: boolean) => void;
+  onConsumirCordaEquipada?: () => boolean;
+  onDevolverCordaDesamarrada?: () => boolean;
+  onInteragirFogueira?: (fogueiraId: string, estado: EstadoFogueira) => void;
+  onEstadoFogueiraChange?: (fogueiraId: string, estado: EstadoFogueira) => void;
+  onTosquiarOvelha?: (qtdLa: number) => boolean;
+  onInteragirBau?: (bauId: string) => void;
+  onInteragirForno?: (fornoId: string) => void;
+  onInteragirForja?: (forjaId: string) => void;
+  onInteragirLojaVila?: () => void;
+  onInteragirLojaCidade?: (cidadeId: string, cidadeNome: string) => void;
+  onInteragirNpcMissaoEvento?: (vilaId: string) => void;
+  onInteragirNpcOutraVila?: () => void;
+  onInteragirNpcAjudante?: (vilaId: string, ajudanteId: string) => void;
+  onInteragirNpcAgricultor?: (vilaId: string) => void;
+  onInteragirNpcNecromante?: (casaId: string) => void;
+  onNecromanteHostil?: (casaId: string) => void;
+  onColherCulturaVila?: (
+    vilaId: string,
+    plantacaoId: string,
+    celulaIdx: number,
+    cultura: TipoItemId,
+  ) => boolean;
+  onColherCulturaSelvagem?: (cultura: TipoItemId) => boolean;
+  onFimCombateVila?: () => void;
+  onAldeaoMortoVila?: (evento: { vilaId: string; npcChave: string; nomeNpc: string }) => void;
+  onColetarItemPerdidoMissao?: () => void;
+  onVerificarEspacoNodo?: (drops: DropColeta[]) => boolean;
+  onColetarDropsNodo?: (drops: DropColeta[], nomeNodo: string) => void;
+  onAvisoColeta?: (mensagem: string) => void;
+  onColetarTerra?: (gx: number, gz: number) => void;
+  onColetarGrama?: () => boolean;
+  onColetarRecursoChao?: (subtipo: SubtipoRecursoChao) => boolean;
+  onColetarDrop?: (itemId: TipoItemId, quantidade: number) => boolean;
+  onColetarPeixeMorto?: (quantidade: number) => boolean;
+  onPeixePescado?: (quantidade: number) => boolean;
+  onEstadoPescaChange?: (estado: { ativo: boolean; chance: number; comMinhoca: boolean } | null) => void;
+  onAcertoCriatura?: (resultados: ResultadoAtaque[]) => void;
+  onAlvoMiraChange?: (alvo: AlvoMiraFP) => void;
+  onConfirmarConstrucao?: (tipo: TipoBlocoConstrucao, qtdBlocos: number) => boolean;
+  /** Clique no modo construção com uma estação/bancada selecionada: posiciona no ponto mirado. */
+  onColocarEstacaoConstrucao?: (
+    tipo: TipoEstacaoPosicionavel,
+    pos: { x: number; y: number; z: number; yaw: number },
+  ) => boolean;
+  onVerificarDisponivelConstrucao?: (tipo: TipoBlocoConstrucao, qtdBlocos: number) => boolean;
+  onAtaqueArma?: () => void;
+  onVerificarFlecha?: () => boolean;
+  onConsumirFlecha?: () => boolean;
+  onTensaoArcoChange?: (tensao: number) => void;
+  onBotaoDireito?: () => void;
+  onEstadoConstrucao?: (info: {
+    ativo: boolean;
+    modo: ModoConstrucao;
+    ancorado: boolean;
+    altura: number;
+    comprimento: number;
+    custo: number;
+  }) => void;
+  onAmbienteAudio?: (info: {
+    biomaId: string;
+    tileId?: string;
+    ehAgua: boolean;
+    intensidadeChuva: number;
+    intensidadeChuvaVisual?: number;
+  }) => void;
+  onDisparoFlecha?: () => void;
+  onSomCriatura?: (evento: {
+    fase: 'proximidade' | 'combate' | 'morte';
+    tipo: TipoCriatura;
+    uid: number;
+    x: number;
+    z: number;
+    distancia: number;
+  }) => void;
+  onAmeacaAudio?: (info: {
+    distMonstroMaisProximo: number;
+    temMonstroPerseguindo: boolean;
+    combateRecenteAtivo: boolean;
+    pausado: boolean;
+    camX: number;
+    camZ: number;
+    rightX: number;
+    rightZ: number;
+  }) => void;
+  onAtingirLimiteMundo?: () => void;
+}
+
+function detectarSoftwareWebGLPorContexto(gl: WebGLRenderingContext | WebGL2RenderingContext): boolean {
+  if (gl.isContextLost()) return true;
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param) ?? '');
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+function liberarContextoWebGL(gl: WebGLRenderingContext | WebGL2RenderingContext | null | undefined): void {
+  if (!gl) return;
+  try {
+    if (!gl.isContextLost()) {
+      gl.getExtension('WEBGL_lose_context')?.loseContext();
+    }
+  } catch {
+    // ignora falha ao liberar contexto WebGL
+  }
+}
+
+/**
+ * Cria um contexto WebGL2 diretamente antes de instanciar THREE.WebGLRenderer,
+ * tentando alternativas mais leves caso MSAA ou alpha: false sejam rejeitados,
+ * mas interrompendo imediatamente quando a GPU/WebGL está desativada ou bloqueada.
+ */
+function criarWebGLRendererSeguro(): THREE.WebGLRenderer {
+  const possuiWebGL2Global = typeof WebGL2RenderingContext !== 'undefined';
+  let ultimoDetalhe = '';
+
+  if (!possuiWebGL2Global) {
+    throw new ErroInicializacaoWebGL(montarDiagnosticoFalhaWebGL('sem_suporte', ''));
+  }
+
+  for (const opcao of OPCOES_CONTEXTO_WEBGL2) {
+    const canvas = document.createElement('canvas');
+    let detalheTentativa = '';
+    const onCreationError = (ev: Event) => {
+      const msg = (ev as WebGLContextEvent).statusMessage;
+      if (msg) {
+        detalheTentativa = msg;
+        ultimoDetalhe = msg;
+      }
+    };
+
+    canvas.addEventListener('webglcontextcreationerror', onCreationError, false);
+    let gl: WebGL2RenderingContext | null = null;
+    try {
+      gl = (
+        opcao.atributos
+          ? canvas.getContext('webgl2', opcao.atributos)
+          : canvas.getContext('webgl2')
+      ) as WebGL2RenderingContext | null;
+    } catch (err) {
+      detalheTentativa = err instanceof Error ? err.message : String(err);
+      ultimoDetalhe = detalheTentativa;
+    } finally {
+      canvas.removeEventListener('webglcontextcreationerror', onCreationError, false);
+    }
+
+    if (gl && !gl.isContextLost()) {
+      try {
+        return new THREE.WebGLRenderer({
+          canvas,
+          context: gl,
+          antialias: opcao.antialias,
+          alpha: opcao.alpha,
+          powerPreference: opcao.atributos?.powerPreference ?? 'default',
+        });
+      } catch (err) {
+        detalheTentativa = err instanceof Error ? err.message : String(err);
+        ultimoDetalhe = detalheTentativa;
+        liberarContextoWebGL(gl);
+        continue;
+      }
+    }
+
+    if (deveInterromperFallbackWebGL(detalheTentativa)) {
+      break;
+    }
+  }
+
+  const motivo = classificarFalhaWebGL(ultimoDetalhe, possuiWebGL2Global);
+  throw new ErroInicializacaoWebGL(montarDiagnosticoFalhaWebGL(motivo, ultimoDetalhe));
+}
+
+interface UniformsTerreno {
+  uMapaDebug: { value: THREE.DataTexture };
+  uUsarDebug: { value: number };
+  uTamanhoMapa: { value: number };
+  uLodDistante: { value: number };
+  uNumZonasChuva: { value: number };
+  uZonasChuva: { value: THREE.Vector4[] };
+}
+
+function criarMaterialTerreno(
+  atlas: THREE.CanvasTexture,
+  bumpMap: THREE.CanvasTexture,
+  mapaDebug: THREE.DataTexture,
+  tamanhoMapa: number,
+): { material: THREE.MeshStandardMaterial; uniforms: UniformsTerreno } {
+  const uniforms: UniformsTerreno = {
+    uMapaDebug: { value: mapaDebug },
+    uUsarDebug: { value: 0 },
+    uTamanhoMapa: { value: tamanhoMapa },
+    uLodDistante: { value: 0 },
+    uNumZonasChuva: { value: 0 },
+    uZonasChuva: {
+      value: Array.from({ length: MAX_ZONAS_CHUVA }, () => new THREE.Vector4(0, 0, 0, 0)),
+    },
+  };
+
+  const material = new THREE.MeshStandardMaterial({
+    map: atlas,
+    vertexColors: true,
+    roughness: 1.0,
+    metalness: 0.0,
+    envMapIntensity: 0.65,
+  });
+  void bumpMap;
+
+  material.onBeforeCompile = (shader) => {
+    shader.uniforms.uMapaDebug = uniforms.uMapaDebug;
+    shader.uniforms.uUsarDebug = uniforms.uUsarDebug;
+    shader.uniforms.uTamanhoMapa = uniforms.uTamanhoMapa;
+    shader.uniforms.uLodDistante = uniforms.uLodDistante;
+    shader.uniforms.uNumZonasChuva = uniforms.uNumZonasChuva;
+    shader.uniforms.uZonasChuva = uniforms.uZonasChuva;
+
+    shader.vertexShader = shader.vertexShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        varying vec2 vWorldXZ;
+        varying float vNormalY;
+        attribute vec2 aTransLocal;
+        attribute float aTransTopo;
+        attribute float aTransLados;
+        attribute vec4 aTransViz0;
+        attribute vec4 aTransViz1;
+        attribute vec4 aTransViz2;
+        attribute vec4 aTransViz3;
+        varying vec2 vTransLocal;
+        varying float vTransTopo;
+        varying float vTransLados;
+        varying vec4 vTransViz[4];
+        `,
+      )
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        vec4 wpTerreno = modelMatrix * vec4(transformed, 1.0);
+        vWorldXZ = wpTerreno.xz;
+        vNormalY = normal.y;
+        vTransLocal = aTransLocal;
+        vTransTopo = aTransTopo;
+        vTransLados = aTransLados;
+        vTransViz[0] = aTransViz0;
+        vTransViz[1] = aTransViz1;
+        vTransViz[2] = aTransViz2;
+        vTransViz[3] = aTransViz3;
+        `,
+      );
+
+    shader.fragmentShader = shader.fragmentShader
+      .replace(
+        '#include <common>',
+        /* glsl */ `
+        #include <common>
+        uniform sampler2D uMapaDebug;
+        uniform float uUsarDebug;
+        uniform float uTamanhoMapa;
+        uniform float uLodDistante;
+        uniform float uNumZonasChuva;
+        uniform vec4 uZonasChuva[${MAX_ZONAS_CHUVA}];
+        varying vec2 vWorldXZ;
+        varying float vNormalY;
+        varying vec2 vTransLocal;
+        varying float vTransTopo;
+        varying float vTransLados;
+        varying vec4 vTransViz[4];
+
+        `,
+      )
+      .replace(
+        '#include <map_pars_fragment>',
+        `#include <map_pars_fragment>
+        float hashTransicao(vec2 p) {
+          return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
+        }
+
+        // Amostra a textura do vizinho na mesma posição local do tile (mantém o padrão pixel-art alinhado)
+        vec3 amostrarVizinhoTransicao(vec4 rect, vec2 loc) {
+          vec2 uvN = vec2(mix(rect.x, rect.z, loc.x), mix(rect.w, rect.y, loc.y));
+          return texture2D(map, uvN).rgb;
+        }
+        `,
+      )
+      .replace(
+        '#include <map_fragment>',
+        /* glsl */ `
+        #ifdef USE_MAP
+          vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+          // Em zoom muito distante, suaviza levemente para a cor média do mapa
+          if (uLodDistante > 0.01 && vNormalY > 0.2 && uUsarDebug < 0.5) {
+            vec2 uvLod = clamp((vWorldXZ + uTamanhoMapa * 0.5) / uTamanhoMapa, 0.0, 1.0);
+            vec3 corLod = pow(texture2D(uMapaDebug, uvLod).rgb, vec3(2.2));
+            sampledDiffuseColor.rgb = mix(sampledDiffuseColor.rgb, corLod, uLodDistante * 0.55);
+          }
+          diffuseColor *= sampledDiffuseColor;
+        #endif
+        // Transição suave (faixa de 2 tiles) entre terrenos/biomas vizinhos diferentes:
+        // manchas pixel-art da textura do vizinho invadem o tile, mais densas junto à borda.
+        #ifdef USE_MAP
+        if (vTransTopo > 0.5 && vTransLados > 0.5 && uUsarDebug < 0.5) {
+          vec2 loc = clamp(vTransLocal, 0.0, 1.0);
+          vec2 pix = floor(loc * 16.0);
+          float ruidoPix = hashTransicao(pix + floor(vWorldXZ - loc) * 16.0);
+          float melhorPeso = -1.0;
+          int melhorLado = -1;
+          for (int k = 0; k < 4; k++) {
+            float bit = pow(2.0, float(k));
+            if (mod(floor(vTransLados / bit), 2.0) < 0.5) continue;
+            float d = k == 0 ? loc.y : (k == 1 ? 1.0 - loc.x : (k == 2 ? 1.0 - loc.y : loc.x));
+            float peso = 0.66 - 0.46 * d;
+            // leve irregularidade orgânica na fronteira das manchas
+            peso += (hashTransicao(pix * 1.7 + float(k) * 5.3 + floor(vWorldXZ - loc) * 3.1) - 0.5) * 0.16;
+            if (peso > melhorPeso) {
+              melhorPeso = peso;
+              melhorLado = k;
+            }
+          }
+          if (melhorLado >= 0 && ruidoPix < melhorPeso) {
+            vec4 rect = vTransViz[0];
+            if (melhorLado == 1) rect = vTransViz[1];
+            else if (melhorLado == 2) rect = vTransViz[2];
+            else if (melhorLado == 3) rect = vTransViz[3];
+            diffuseColor.rgb = amostrarVizinhoTransicao(rect, loc);
+          }
+        }
+        #endif
+        if (uUsarDebug < 0.5 && uNumZonasChuva > 0.5) {
+          float maskChuva = 0.0;
+          for (int k = 0; k < ${MAX_ZONAS_CHUVA}; k++) {
+            if (float(k) < uNumZonasChuva && uZonasChuva[k].z > 0.5) {
+              float d = distance(vWorldXZ, uZonasChuva[k].xy);
+              float m = smoothstep(uZonasChuva[k].z, uZonasChuva[k].z * 0.78, d) * uZonasChuva[k].w;
+              maskChuva = max(maskChuva, m);
+            }
+          }
+          if (maskChuva > 0.005) {
+            diffuseColor.rgb *= mix(vec3(1.0), vec3(0.68, 0.75, 0.85), maskChuva * 0.65);
+          }
+        }
+        if (uUsarDebug > 0.5) {
+          vec2 uvDbg = clamp((vWorldXZ + uTamanhoMapa * 0.5) / uTamanhoMapa, 0.0, 1.0);
+          vec3 dbgLin = pow(texture2D(uMapaDebug, uvDbg).rgb, vec3(2.2));
+          if (vNormalY < 0.2) dbgLin *= 0.76;
+          diffuseColor.rgb = mix(diffuseColor.rgb, dbgLin, uUsarDebug);
+        }
+        // Apenas tiles de neve/gelo (face superior clara e levemente fria) recebem brilho de luz
+        float lumTerreno = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float ehNeveGelo = smoothstep(0.42, 0.56, lumTerreno)
+          * smoothstep(-0.01, 0.04, diffuseColor.b - diffuseColor.r)
+          * smoothstep(0.25, 0.65, vNormalY)
+          * (1.0 - uUsarDebug);
+        `,
+      )
+      .replace(
+        '#include <color_fragment>',
+        /* glsl */ `
+        #if defined( USE_COLOR_ALPHA )
+          diffuseColor *= vColor;
+        #elif defined( USE_COLOR )
+          float aoProxy = clamp(dot(vColor.rgb, vec3(0.3333)) * 0.48 + 0.56, 0.55, 1.05);
+          diffuseColor.rgb *= mix(vColor.rgb, vec3(aoProxy), uUsarDebug);
+        #endif
+        `,
+      )
+      .replace(
+        '#include <roughnessmap_fragment>',
+        /* glsl */ `
+        #include <roughnessmap_fragment>
+        roughnessFactor = mix(1.0, 0.28, ehNeveGelo);
+        `,
+      )
+      .replace(
+        '#include <lights_fragment_maps>',
+        THREE.ShaderChunk.lights_fragment_maps
+          .replace(
+            'irradiance += getIBLIrradiance( geometryNormal );',
+            'irradiance += getIBLIrradiance( geometryNormal ) * ehNeveGelo;',
+          )
+          .replace(
+            'radiance += iblRadiance;',
+            'radiance += iblRadiance * ehNeveGelo;',
+          ),
+      );
+  };
+  material.customProgramCacheKey = () => 'terreno-atlas-debug-transicao-v5';
+  return { material, uniforms };
+}
+
+function criarDestaqueTile(): THREE.LineSegments {
+  const r = 0.51;
+  // 8 segmentos de borda acompanhando os 4 cantos + 4 pontos médios do tile
+  const verts = new Float32Array([
+    -r, 0, -r,  0, 0, -r,
+     0, 0, -r,  r, 0, -r,
+     r, 0, -r,  r, 0,  0,
+     r, 0,  0,  r, 0,  r,
+     r, 0,  r,  0, 0,  r,
+     0, 0,  r, -r, 0,  r,
+    -r, 0,  r, -r, 0,  0,
+    -r, 0,  0, -r, 0, -r,
+  ]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
+  const mat = new THREE.LineBasicMaterial({
+    color: '#f7cf78',
+    transparent: true,
+    opacity: 0.95,
+    depthTest: true,
+  });
+  const seg = new THREE.LineSegments(geo, mat);
+  seg.visible = false;
+  seg.frustumCulled = false;
+  seg.renderOrder = 6;
+  return seg;
+}
+
+export class EngineIlha {
+  readonly isSoftwareGl: boolean;
+  readonly cameraCtrl: ControladorCameraIsometrica;
+  readonly cameraFP: ControladorPrimeiraPessoa;
+
+  private readonly container: HTMLElement;
+  private readonly callbacks: CallbacksEngine;
+  private callbacksFP: CallbacksPrimeiraPessoaEngine | null = null;
+  private readonly frenteFPTemp = new THREE.Vector3();
+  private readonly renderer: THREE.WebGLRenderer;
+  private readonly scene: THREE.Scene;
+  private envRT: THREE.WebGLRenderTarget | null = null;
+  private readonly ceu: ControladorCeuELuz;
+  private readonly atlas: THREE.CanvasTexture;
+  private readonly atlasBump: THREE.CanvasTexture;
+  private readonly grupoTerreno = new THREE.Group();
+  private readonly grupoAgua = new THREE.Group();
+  private readonly props: GerenciadorProps;
+  private readonly colisaoProps = new ColisaoProps3D();
+  private readonly coberturaGrama: CoberturaGrama;
+  private readonly recursosChao: RecursosChao;
+  private readonly vila = new VilaHexagonal();
+  private readonly outraVila = new VilaHexagonal();
+  private outraVilaConstruida = false;
+  private outraVilaInfo: { mundoX: number; mundoZ: number; nome: string } | null = null;
+  private infoVilaPrincipal: InfoVilaMapa | null = null;
+  private readonly vilasRemotas = new Map<
+    string,
+    { info: InfoVilaMapa; vila: VilaHexagonal; construida: boolean }
+  >();
+  private ultimoCheckVilasRemotasMs = 0;
+  private readonly cidadesMuradas = new Map<
+    string,
+    { info: InfoCidadeMapa; cidade: CidadeMurada; construida: boolean }
+  >();
+  private ultimoCheckCidadesMuradasMs = 0;
+  private readonly casasNecromante = new Map<
+    string,
+    { info: CasaNecromantePlanejada; casa: CasaNecromante3D | null; construida: boolean }
+  >();
+  private ultimoCheckCasasNecromanteMs = 0;
+  private readonly acampamentosBandidos = new Map<
+    string,
+    { info: AcampamentoBandidosPlanejado; estrutura: AcampamentoBandidos3D | null; construida: boolean }
+  >();
+  private ultimoCheckAcampamentosBandidosMs = 0;
+  private readonly vilarejosRuinas = new Map<
+    string,
+    { info: VilarejoRuinasPlanejado; estrutura: VilarejoRuinas3D | null; construida: boolean }
+  >();
+  private readonly bauRuinaParaRuinaId = new Map<string, string>();
+  private ultimoCheckVilarejosRuinasMs = 0;
+  private esqueletoAjudanteAtivo = false;
+  private petEquipadoAtual: TipoItemId | null = null;
+  private readonly gaiolasEstado = new Map<string, EstadoGaiolaDados>();
+  private readonly gaiolasCooldownOffscreenMs = new Map<string, number>();
+  private readonly gaiolasEstavamDentroRaio = new Set<string>();
+  private ultimoCheckGaiolasMs = 0;
+  private dentroCidadeAmaldicoada = false;
+  private horaAntesCidadeAmaldicoada: number | null = null;
+  private ultimoSyncHoraAmaldicoadaMs = 0;
+  private areaMissaoAtiva: AreaMapaMissao | null = null;
+  private readonly grupoItemPerdido = new THREE.Group();
+  private itemPerdidoAtivo: { sx: number; y: number; sz: number; nome: string } | null = null;
+  private spawnMissaoPendente: {
+    missaoId: string;
+    tipo: TipoCriatura;
+    quantidade: number;
+    mundoX: number;
+    mundoZ: number;
+    spawnado: boolean;
+    timerRespawnSeg: number;
+  } | null = null;
+  private readonly acampamento = new AcampamentoInicial();
+  private readonly construcao = new SistemaConstrucao();
+  private readonly fornos = new GerenciadorFornos();
+  private readonly forjas = new GerenciadorForjas();
+  private readonly nodosColeta = new GerenciadorNodosColeta();
+  private golpesPendentes: Array<{
+    nodoId: string;
+    tipo: TipoProp;
+    arma: TipoItemId | null;
+    danoAoNodo: number;
+    x: number;
+    y: number;
+    z: number;
+    decorrido: number;
+    tempoImpacto: number;
+    tempoFaisca: number;
+    tempoFim: number;
+    impactoFeito: boolean;
+    faiscaFeita: boolean;
+    esgotou: boolean;
+    corPart: number;
+    ehMetal: boolean;
+  }> = [];
+  private ataquesCorpoACorpoPendentes: Array<{
+    arma: TipoItemId | null;
+    ehLanca: boolean;
+    alcance: number;
+    raioGolpe: number;
+    dano: number;
+    forcaEmpurrao: number;
+    decorrido: number;
+    tempoImpacto: number;
+  }> = [];
+  private readonly armaFP: ArmaPrimeiraPessoa;
+  /** Tocha Improvisada na mão esquerda (independente da arma da mão direita). */
+  private tochaFP: TochaPrimeiraPessoa | null = null;
+  private tochaMaoEsquerdaAtiva = false;
+  /** Escudo na mão esquerda (slot próprio, independente dos slots A e B). */
+  private escudoFP: EscudoPrimeiraPessoa | null = null;
+  private escudoMaoEsquerdaAtivo = false;
+  /** Mão direita articulada para coleta de itens no chão e colheita de vegetais. */
+  private maoColetandoFP: MaoColetandoPrimeiraPessoa | null = null;
+  private readonly grupoCulturasSelvagens = new THREE.Group();
+  private readonly culturasSelvagens = new Map<
+    string,
+    { grupo: THREE.Group; hit: THREE.Mesh; cultura: TipoItemId; x: number; z: number }
+  >();
+  private readonly culturasSelvagensColhidas = new Set<string>();
+  private readonly geoHitCulturaSelvagem = new THREE.CylinderGeometry(0.46, 0.46, 0.9, 6);
+  private readonly matHitCulturaSelvagem = new THREE.MeshBasicMaterial({ visible: false });
+  private ultimaCelulaSelvagem = '';
+  private readonly zonasConstrucao: ZonaExclusaoConstrucao[] = [];
+  private readonly luzTochaMundo = new THREE.PointLight(
+    0xffa248,
+    0,
+    ALCANCE_LUZ_TOCHA_MUNDO,
+    DECAIMENTO_LUZ_TOCHA_MUNDO,
+  );
+  private armaEquipadaAtual: TipoItemId | null = null;
+  private adornoEquipadoId: TipoItemId | null = null;
+  private adornoEfeitos: EfeitosAdorno = { ...EFEITOS_ADORNO_NEUTRO };
+  private buffGeleiaAtivo = false;
+  /** Buff da Sopa de Cogumelo Roxa ativo (metade da energia em trabalhos de madeira/pedra). */
+  private buffSopaRoxaAtivo = false;
+  private encantoArmaAtiva: TipoItemId | null = null;
+  private multVelocidadeExtra = 1;
+  private invisivelJogador = false;
+  private luzGuiaAtiva = false;
+  private bonusDanoForca = 0;
+  private multDanoCulinaria = 1;
+  private descontoAtaqueCulinaria = false;
+  private bonusHabilidades: BonusHabilidades | null = null;
+  private habVelForaCombateMult = 1;
+  private estavaEmCombatePassoLeve = false;
+  private furiaAteMs = 0;
+  private furiaBonusPct = 0;
+  private sangueFrioAteMs = 0;
+  private sangueFrioBonusPct = 0;
+  private habSentidoPerigo = false;
+  private habSentidoPerigoMult = 1;
+  private habOlhoCacador = false;
+  private habOlhoCacadorAlcanceBonus = 0;
+  /** true apenas enquanto o jogador está efetivamente voando no ar (entre tecla H e o pouso com G). */
+  private otimizacaoVooAtiva = false;
+  private ultimoDanoEspinhosMs = -1e9;
+  private ultimoAlvoMiraChave = 'nenhum';
+  private ultimoCheckMiraMs = 0;
+  private ultimaPosFPArmaX = NaN;
+  private ultimaPosFPTochaX = NaN;
+  private ultimaPosFPTochaZ = NaN;
+  private ultimaPosFPArmaZ = NaN;
+  private readonly criaturas = new GerenciadorCriaturas();
+  private readonly peixes = new GerenciadorPeixes();
+  private readonly boiaPesca = new BoiaPesca3D();
+  private buffMinhocaAtivo = false;
+  private pescaAtiva: {
+    gx: number;
+    gz: number;
+    cx: number;
+    cz: number;
+    nivelAgua: number;
+    origemX: number;
+    origemZ: number;
+    timerSeg: number;
+    chance: number;
+    comMinhoca: boolean;
+  } | null = null;
+  private readonly tmpPontaVara = new THREE.Vector3();
+  private readonly projeteis = new SistemaProjeteisEImpactos();
+  private estadoFogueira: EstadoFogueira = criarEstadoFogueiraInicial();
+  private fogueirasColocadasEstado = new Map<string, EstadoFogueira>();
+  private ultimoEmitFogueiraMs = 0;
+  private acampamentoSavePendente: EstadoAcampamentoSave | null = null;
+  private vilaPrincipalSavePendente: EstadoVilaPrincipalSave | null = null;
+  private fallbackSpawnAcampamento: { gx: number; gz: number } | null = null;
+  private readonly tmpOrigCombate = new THREE.Vector3();
+  private readonly tmpDirCombate = new THREE.Vector3();
+  private readonly tmpVisCamPos = new THREE.Vector3();
+  private readonly tmpVisPonto = new THREE.Vector3();
+  private readonly tmpVisDir = new THREE.Vector3();
+  private readonly tmpVisProj = new THREE.Vector3();
+  private readonly grupoCordaGancho = new THREE.Group();
+  private meshCordaGancho: THREE.Mesh | null = null;
+  private readonly grupoGanchoPonta = new THREE.Group();
+  private matCordaGancho: THREE.MeshStandardMaterial | null = null;
+  private matPontaGancho: THREE.MeshStandardMaterial | null = null;
+  private readonly geosGanchoDisposables: THREE.BufferGeometry[] = [];
+  private readonly tmpGanchoOrig = new THREE.Vector3();
+  private readonly tmpGanchoAncora = new THREE.Vector3();
+  private readonly tmpGanchoDir = new THREE.Vector3();
+  private readonly tmpGanchoMeio = new THREE.Vector3();
+  private readonly tmpGanchoQuat = new THREE.Quaternion();
+  private readonly tmpGanchoUp = new THREE.Vector3(0, 1, 0);
+  private readonly raycasterInteracao = new THREE.Raycaster();
+  private readonly ndcInteracao = new THREE.Vector2();
+  private ultimoCompConstrucao = -1;
+  private ultimaAncoraConstrucao = false;
+  private ultimoModoConstrucao: ModoConstrucao = 'parede';
+  private ultimoCustoConstrucao = -1;
+  private jogadorMorto = false;
+  private estadoMergulho: EstadoMergulho = criarEstadoMergulhoInicial();
+  private ultimoEmitSubmerso = false;
+  private ultimoEmitArDecimos = Math.round(AR_MAX_SUBMERSO_SEG * 10);
+  private fogSubmersoAtivo = false;
+  private fogNearAntesSubmerso = 96;
+  private fogFarAntesSubmerso = 420;
+  private readonly corNeblinaSubmerso = new THREE.Color('#0b4f82');
+  private inputBloqueadoUI = false;
+  private ultimoSpawnTile: [number, number] | null = null;
+  private readonly particulas: SistemaParticulas;
+  private readonly chuva: SistemaChuva;
+  private readonly neblinaPantano: NeblinaPantano;
+  private posProc: PipelinePosProcessamento | null = null;
+  private readonly destaqueHover: THREE.LineSegments;
+  private readonly destaqueFixo: THREE.LineSegments;
+  private readonly auxGeoDestaque = criarGeometriaTopTileVazia();
+  private modoJogo = true;
+
+  private mapaDebugTex: THREE.DataTexture;
+  private mapaDebugBuf: Uint8Array;
+  private mapaMetaTex: THREE.DataTexture;
+  private readonly matTerreno: THREE.MeshStandardMaterial;
+  private readonly uniformsTerreno: UniformsTerreno;
+  private readonly matAgua: THREE.ShaderMaterial;
+  private readonly uniformsAgua: UniformsAgua;
+  private oceanoInfinito: THREE.Mesh;
+  private readonly streaming: StreamingMundo;
+  private origemJanelaX = 0;
+  private origemJanelaZ = 0;
+  private offsetCenaX = 0;
+  private offsetCenaZ = 0;
+  private raioRenderAtual = 10;
+  private readonly fwdTempStreaming = new THREE.Vector3();
+
+  private mapaAtual: ResultadoGeracaoWorker | null = null;
+  private mapaVersao = 0;
+  private readonly cantosMundoTemp: Array<[number, number]> = [
+    [0, 0],
+    [0, 0],
+    [0, 0],
+    [0, 0],
+  ];
+  private modo: ModoVisualizacao = ModoVisualizacao.TilesFinais;
+  private qualidade: QualidadeGrafica = 'media';
+  private hora = HORA_INICIAL_JOGO;
+  private horaTotalJogo = HORA_INICIAL_JOGO;
+  /** Horas de jogo decorridas desde o início do mundo (ciclo automático + sono + saltos de tempo). */
+  private horasDecorridasMundo = 0;
+  private cicloAutomatico = false;
+  private reduzMovimento = false;
+  private ventoX = Math.cos((38 * Math.PI) / 180);
+  private ventoZ = Math.sin((38 * Math.PI) / 180);
+  private tileFixo: [number, number] | null = null;
+  private ultimoHoverKey = -1;
+
+  private destruido = false;
+  private contextoPerdido = false;
+  private frameId = 0;
+  private tempoAnteriorMs = 0;
+  private tempoAcumulado = 0;
+  private framesJanela = 0;
+  private inicioJanelaFps = 0;
+  private ultimoSyncHoraMs = 0;
+  private ultimoSyncAudioMs = 0;
+  private ultimoSyncAmeacaMs = 0;
+  private proxAtaquePermitidoMs = 0;
+  private combatePorAcertoAteMs = 0;
+  private estadoArco: EstadoTensaoArco = criarEstadoTensaoArco();
+  private ultimaTensaoArcoEmitida = 0;
+  private ultimoVisChunkX = Number.NaN;
+  private ultimoVisChunkZ = Number.NaN;
+  private ultimoVisChunkEmFP = false;
+  private ultimoMinimapMs = 0;
+  private ultimoMinimapX = Number.NaN;
+  private ultimoMinimapZ = Number.NaN;
+  private ultimoMinimapVersao = -1;
+  private ultimoMinimapYaw = Number.NaN;
+  private readonly resizeObserver: ResizeObserver;
+
+  constructor(container: HTMLElement, callbacks: CallbacksEngine) {
+    this.container = container;
+    this.callbacks = callbacks;
+    this.reduzMovimento =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches === true;
+
+    const largura = Math.max(1, container.clientWidth || window.innerWidth);
+    const altura = Math.max(1, container.clientHeight || window.innerHeight);
+
+    this.renderer = criarWebGLRendererSeguro();
+    try {
+      this.isSoftwareGl = detectarSoftwareWebGLPorContexto(this.renderer.getContext());
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+      this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      this.renderer.toneMappingExposure = 1.02;
+      this.renderer.setPixelRatio(this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+      this.renderer.setSize(largura, altura);
+      this.renderer.shadowMap.enabled = !this.isSoftwareGl;
+      this.renderer.shadowMap.type = THREE.PCFShadowMap;
+      this.renderer.domElement.style.display = 'block';
+      this.renderer.domElement.style.width = '100%';
+      this.renderer.domElement.style.height = '100%';
+      container.appendChild(this.renderer.domElement);
+    } catch (err) {
+      const gl = this.renderer.getContext();
+      this.renderer.dispose();
+      liberarContextoWebGL(gl);
+      throw err;
+    }
+
+    this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
+    this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
+
+    this.scene = new THREE.Scene();
+
+    // Ambiente PBR procedural (RoomEnvironment) em todos os dispositivos
+    this.gerarAmbientePBR();
+
+    this.ceu = new ControladorCeuELuz(this.scene);
+
+    // Texturas placeholder 1×1 até o primeiro mapa chegar do Web Worker
+    this.mapaDebugBuf = new Uint8Array([20, 56, 92, 255]);
+    this.mapaDebugTex = new THREE.DataTexture(this.mapaDebugBuf, 1, 1, THREE.RGBAFormat);
+    this.mapaDebugTex.needsUpdate = true;
+
+    this.mapaMetaTex = new THREE.DataTexture(new Uint8Array([0, 255, 0, 0]), 1, 1, THREE.RGBAFormat);
+    this.mapaMetaTex.magFilter = THREE.NearestFilter;
+    this.mapaMetaTex.minFilter = THREE.NearestFilter;
+    this.mapaMetaTex.needsUpdate = true;
+
+    const atlasRes = criarAtlasTexturas(this.renderer.capabilities.getMaxAnisotropy());
+    this.atlas = atlasRes.map;
+    this.atlasBump = atlasRes.bumpMap;
+    const terreno = criarMaterialTerreno(this.atlas, this.atlasBump, this.mapaDebugTex, 256);
+    this.matTerreno = terreno.material;
+    this.uniformsTerreno = terreno.uniforms;
+
+    const agua = criarMaterialAgua(this.mapaDebugTex, 256);
+    this.matAgua = agua.material;
+    this.uniformsAgua = agua.uniforms;
+
+    this.oceanoInfinito = criarOceanoInfinito(256, this.matAgua);
+    this.scene.add(this.oceanoInfinito);
+    this.scene.add(this.grupoTerreno);
+    this.scene.add(this.grupoAgua);
+
+    this.props = new GerenciadorProps();
+    this.scene.add(this.props.grupo);
+    this.grupoCordaGancho.visible = false;
+    this.scene.add(this.grupoCordaGancho);
+
+    this.streaming = new StreamingMundo(
+      this.matTerreno,
+      this.matAgua,
+      (lotes, sombras, modoVoo) => this.props.criarGrupoPropsChunk(lotes, sombras, modoVoo),
+      {
+        criarGramaChunk: (chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies, lotesProps) =>
+          this.coberturaGrama.criarMeshChunkStreaming(chave, dados, seedNum, ox, oz, nivelMar, tamanhoPlanicies, lotesProps),
+        criarRecursosChunk: (chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies) =>
+          this.recursosChao.criarGrupoRecursosChunk(chave, dados, lotesProps, ox, oz, seedNum, nivelMar, tamanhoPlanicies),
+        aoCarregarPropsChunk: (chave, lotes, ox, oz, grupoProps) => {
+          this.colisaoProps.registrarChunk(chave, lotes, ox, oz, this.otimizacaoVooAtiva);
+          if (grupoProps) {
+            this.nodosColeta.registrarChunk(chave, lotes, grupoProps, this.horaTotalJogo, ox, oz);
+            if (this.zonasConstrucao.length > 0) {
+              this.props.ocultarInstanciasEmZonas(this.zonasConstrucao, grupoProps, ox, oz);
+            }
+          }
+          if (this.zonasConstrucao.length > 0) {
+            this.colisaoProps.removerCilindrosPropEmZonas(this.zonasConstrucao, chave);
+          }
+        },
+        aoRemoverChunk: (chave) => {
+          this.colisaoProps.removerGrupo(chave);
+          this.nodosColeta.removerChunk(chave);
+          this.coberturaGrama.removerChunk(chave);
+          this.recursosChao.removerChunk(chave);
+        },
+        aoRemoverGramaChunk: (chave) => this.coberturaGrama.removerChunk(chave),
+        aoRemoverRecursosChunk: (chave) => this.recursosChao.removerChunk(chave),
+        limparPropsPequenosGrupo: (grupo, disposables) =>
+          GerenciadorProps.removerPequenosEExtrasDeGrupo(grupo, disposables),
+      },
+    );
+    this.scene.add(this.streaming.grupo);
+
+    this.coberturaGrama = new CoberturaGrama();
+    this.scene.add(this.coberturaGrama.grupo);
+
+    this.recursosChao = new RecursosChao();
+    this.scene.add(this.recursosChao.grupo);
+
+    this.scene.add(this.vila.grupo);
+    this.scene.add(this.outraVila.grupo);
+    this.grupoItemPerdido.visible = false;
+    this.scene.add(this.grupoItemPerdido);
+    this.scene.add(this.acampamento.grupo);
+    this.scene.add(this.construcao.grupo);
+    this.scene.add(this.fornos.grupo);
+    this.scene.add(this.forjas.grupo);
+    this.scene.add(this.nodosColeta.grupoRachaduras);
+    this.scene.add(this.criaturas.grupo);
+    this.scene.add(this.peixes.grupo);
+    this.scene.add(this.boiaPesca.grupo);
+    this.scene.add(this.projeteis.grupo);
+    this.armaFP = new ArmaPrimeiraPessoa(largura, altura);
+    this.tochaFP = new TochaPrimeiraPessoa(this.armaFP.cena);
+    this.escudoFP = new EscudoPrimeiraPessoa(this.armaFP.cena);
+    this.maoColetandoFP = new MaoColetandoPrimeiraPessoa(this.armaFP.cena);
+    this.scene.add(this.grupoCulturasSelvagens);
+    this.luzTochaMundo.visible = false;
+    this.scene.add(this.luzTochaMundo);
+
+    this.neblinaPantano = new NeblinaPantano(256, this.mapaMetaTex);
+    this.scene.add(this.neblinaPantano.mesh);
+
+    this.particulas = new SistemaParticulas(256, this.mapaMetaTex, 380);
+    this.scene.add(this.particulas.pontos);
+
+    this.chuva = new SistemaChuva(256, this.mapaMetaTex, 1800);
+    this.scene.add(this.chuva.pontos);
+    this.scene.add(this.chuva.linhas);
+    this.scene.add(this.chuva.nuvens);
+
+    this.destaqueHover = criarDestaqueTile();
+    this.destaqueFixo = criarDestaqueTile();
+    (this.destaqueFixo.material as THREE.LineBasicMaterial).color.set('#ffffff');
+    this.scene.add(this.destaqueHover);
+    this.scene.add(this.destaqueFixo);
+
+    this.cameraCtrl = new ControladorCameraIsometrica(
+      this.renderer.domElement,
+      largura,
+      altura,
+      {
+        onHoverTile: (gx, gz) => this.tratarHover(gx, gz),
+        onCliqueTile: (gx, gz) => this.tratarClique(gx, gz),
+        onAvaliarAlturaGlobal: (wx, wz) =>
+          this.streaming.obterElevacaoInterpoladaGlobal(wx - this.offsetCenaX, wz - this.offsetCenaZ),
+      },
+    );
+
+    this.cameraFP = new ControladorPrimeiraPessoa(
+      this.renderer.domElement,
+      largura,
+      altura,
+      {
+        onHoverTile: (gx, gz) => this.tratarHover(gx, gz),
+        onCliqueTile: (gx, gz) => this.tratarClique(gx, gz),
+        onTentarCruzarTile: (nx, nz, ox, oz) =>
+          this.callbacksFP?.onTentarCruzarTile(nx, nz, ox, oz) ?? true,
+        onObterInfoTerreno: (gx, gz) =>
+          this.callbacksFP?.onObterInfoTerreno(gx, gz) ?? {
+            naAgua: false,
+            naPonte: false,
+            naJangada: false,
+            lentoFloresta: false,
+            lentoSubida: false,
+          },
+        onAvaliarAguaTerreno: (x, z, footY) => {
+          const am = this.amostrarMundoCriatura(x, z);
+          if (!am?.ehAgua) return false;
+          const nivelAgua = am.alturaAgua ?? ALTURA_AGUA_MAR;
+          const topoObj = this.colisaoProps.obterTopoSobPonto(x, z, footY, 0.35);
+          if (topoObj !== null && topoObj > nivelAgua + 0.05) return false;
+          return footY <= nivelAgua + 0.25;
+        },
+        onAvaliarGeloTerreno: (x, z) => {
+          const am = this.amostrarMundoCriatura(x, z);
+          if (!am || am.tileId !== 'rio_congelado') return null;
+          return am.alturaAgua ?? am.altura;
+        },
+        onPointerLockChange: (ativo) => this.callbacksFP?.onPointerLockChange(ativo),
+        onQuedaComDano: (alturaTiles, dano, zeraEnergia) => this.callbacks.onQuedaComDano?.(alturaTiles, dano, zeraEnergia),
+        onEsquivaEstadoChange: (restanteSeg) => this.callbacks.onEsquivaEstadoChange?.(restanteSeg),
+        onGanchoConcluido: () => {
+          this.grupoCordaGancho.visible = false;
+          this.callbacks.onGanchoConcluido?.();
+        },
+        onObterAlvoCombate: () =>
+          this.modoJogo && !this.jogadorMorto
+            ? this.criaturas.obterInimigoEmCombate(
+                this.cameraFP.posicao.x,
+                this.cameraFP.posicao.z,
+                10,
+                18,
+                (x, yBase, z, alt, raio) => this.estaInimigoVisivelNaTela(x, yBase, z, alt, raio),
+              )
+            : null,
+        onObterAlvoPorUid: (uid) =>
+          this.modoJogo && !this.jogadorMorto
+            ? this.criaturas.obterPosicaoInimigoPorUid(uid)
+            : null,
+        onAvaliarAlturaGlobal: (wx, wz) =>
+          this.streaming.obterElevacaoInterpoladaGlobal(wx - this.offsetCenaX, wz - this.offsetCenaZ),
+        onAvaliarElevacaoRapidaGlobal: (wx, wz) =>
+          this.streaming.obterElevacaoRapidaGlobal(wx - this.offsetCenaX, wz - this.offsetCenaZ),
+        onAmostraBordaGlobal: (gx, gz) =>
+          this.streaming.obterAmostraBordaGlobal(gx + this.origemJanelaX, gz + this.origemJanelaZ),
+        onResolverColisao3D: (x, z, footY, alturaJogador, raioJogador) =>
+          this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alturaJogador, raioJogador),
+        onObterTopoObjeto3D: (x, z, footY, raioJogador) =>
+          this.colisaoProps.obterTopoSobPonto(x, z, footY, raioJogador),
+        onConsultarEscadaParede: (x, footY, z, dirFrenteX, dirFrenteZ) =>
+          this.construcao.consultarEscadaParaSubida(x, footY, z, dirFrenteX, dirFrenteZ),
+        onEnergiaChange: (energia) => this.callbacksFP?.onEnergiaChange?.(energia),
+        onBotaoDireito: () => {
+          this.cancelarArcoAtivo();
+          this.callbacks.onBotaoDireito?.();
+        },
+        onCliqueEsquerdoEspecial: (clientX, clientY, usarCentro) =>
+          this.tratarCliqueEsquerdoEspecial(clientX, clientY, usarCentro),
+        onBotaoEsquerdoSolto: () => this.tratarSolturaArco(),
+        onPermitirPosicaoMundo: (x, z) =>
+          this.streaming.estaDentroLimiteOceanoCosta(x - this.offsetCenaX, z - this.offsetCenaZ),
+        onAtingirLimiteMundo: () => this.callbacks.onAtingirLimiteMundo?.(),
+      },
+    );
+
+    this.cameraCtrl.modoJogo = true;
+    this.cameraCtrl.ativo = false;
+    this.cameraFP.definirAtivo(true);
+    this.definirQualidade('media');
+
+    this.resizeObserver = new ResizeObserver(() => this.redimensionar());
+    this.resizeObserver.observe(container);
+
+    this.tempoAnteriorMs = performance.now();
+    this.inicioJanelaFps = this.tempoAnteriorMs;
+    this.iniciarLoop();
+  }
+
+  private gerarAmbientePBR(): void {
+    if (this.renderer.getContext().isContextLost()) return;
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    const room = new RoomEnvironment();
+    const novoEnvRT = pmrem.fromScene(room, 0.04);
+    room.dispose();
+    pmrem.dispose();
+    if (this.envRT) {
+      this.envRT.dispose();
+    }
+    this.envRT = novoEnvRT;
+    this.scene.environment = novoEnvRT.texture;
+  }
+
+  private garantirPosProc(camera: THREE.Camera): PipelinePosProcessamento {
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    if (!this.posProc) {
+      this.posProc = new PipelinePosProcessamento(this.renderer, this.scene, camera, w, h);
+      this.posProc.configurarQualidade(this.qualidade);
+    } else {
+      this.posProc.definirCamera(camera);
+    }
+    return this.posProc;
+  }
+
+  private readonly onContextLost = (e: Event) => {
+    e.preventDefault();
+    this.contextoPerdido = true;
+    this.callbacks.onContextoPerdido(true);
+  };
+
+  private readonly onContextRestored = () => {
+    if (this.destruido) return;
+    this.contextoPerdido = false;
+    this.atlas.needsUpdate = true;
+    this.atlasBump.needsUpdate = true;
+    this.mapaDebugTex.needsUpdate = true;
+    this.mapaMetaTex.needsUpdate = true;
+    this.gerarAmbientePBR();
+    this.callbacks.onContextoPerdido(false);
+    this.agendarProximoFrame();
+  };
+
+  private montarInfoTile(gx: number, gz: number): InfoTileInspecionado | null {
+    const m = this.mapaAtual;
+    if (!m || gx < 0 || gz < 0 || gx >= m.tamanho || gz >= m.tamanho) {
+      if (m) {
+        return this.streaming.obterInfoTileGlobal(gx + this.origemJanelaX, gz + this.origemJanelaZ);
+      }
+      return null;
+    }
+    const i = gz * m.tamanho + gx;
+    const tDef = LISTA_TILES[m.tile[i]];
+    const bDef = LISTA_BIOMAS[m.bioma[i]];
+    return {
+      x: gx,
+      y: gz,
+      tileId: tDef.id,
+      tileNome: tDef.nome,
+      tileCor: tDef.cor,
+      andavel: tDef.andavel,
+      ehAgua: Boolean(tDef.ehAgua || m.tipoAgua[i] !== 0),
+      biomaId: bDef.id,
+      biomaNome: m.tipoAgua[i] === 1 ? 'Oceano' : bDef.nome,
+      biomaCor: m.tipoAgua[i] === 1 ? tDef.cor : bDef.corMapa,
+      altitude: m.altitude[i],
+      lajes: m.lajes[i],
+      elevacao: m.elevacao[i],
+      inclinacao: m.inclinacao[i],
+      temperatura: m.temperatura[i],
+      umidade: m.umidade[i],
+      vegetacao: m.vegetacao[i],
+      fertilidade: m.fertilidade[i],
+      pedregosidade: m.pedregosidade[i],
+      fluxo: m.fluxo[i],
+    };
+  }
+
+  private posicionarDestaque(mesh: THREE.LineSegments, gx: number, gz: number): void {
+    const m = this.mapaAtual;
+    if (!m || gx < 0 || gz < 0 || gx >= m.tamanho || gz >= m.tamanho) {
+      mesh.visible = false;
+      return;
+    }
+    const metade = m.tamanho * 0.5;
+    const cob =
+      this.modo === ModoVisualizacao.TilesFinais && (this.modoJogo || this.cameraCtrl.zoomAtual >= 0.56)
+        ? alturaCoberturaGramaTile(m, gx, gz)
+        : 0;
+    const offset = cob > 0 ? cob + 0.04 : 0.05;
+    const g = obterGeometriaTopTileMapa(m, gx, gz, this.auxGeoDestaque);
+    const yNW = Math.max(ALTURA_AGUA_MAR, g.yNW) + offset;
+    const ySW = Math.max(ALTURA_AGUA_MAR, g.ySW) + offset;
+    const ySE = Math.max(ALTURA_AGUA_MAR, g.ySE) + offset;
+    const yNE = Math.max(ALTURA_AGUA_MAR, g.yNE) + offset;
+    const midN = Math.max(ALTURA_AGUA_MAR, g.midN) + offset;
+    const midW = Math.max(ALTURA_AGUA_MAR, g.midW) + offset;
+    const midS = Math.max(ALTURA_AGUA_MAR, g.midS) + offset;
+    const midE = Math.max(ALTURA_AGUA_MAR, g.midE) + offset;
+
+    const posAttr = mesh.geometry.getAttribute('position') as THREE.BufferAttribute;
+    posAttr.setY(0, yNW); posAttr.setY(1, midN);
+    posAttr.setY(2, midN); posAttr.setY(3, yNE);
+    posAttr.setY(4, yNE); posAttr.setY(5, midE);
+    posAttr.setY(6, midE); posAttr.setY(7, ySE);
+    posAttr.setY(8, ySE); posAttr.setY(9, midS);
+    posAttr.setY(10, midS); posAttr.setY(11, ySW);
+    posAttr.setY(12, ySW); posAttr.setY(13, midW);
+    posAttr.setY(14, midW); posAttr.setY(15, yNW);
+    posAttr.needsUpdate = true;
+
+    mesh.position.set(gx - metade + 0.5, 0, gz - metade + 0.5);
+    mesh.visible = true;
+  }
+
+  private tratarHover(gx: number, gz: number): void {
+    const key = gx < 0 ? -1 : gz * 2048 + gx;
+    if (key === this.ultimoHoverKey) return;
+    this.ultimoHoverKey = key;
+    this.posicionarDestaque(this.destaqueHover, gx, gz);
+    this.callbacks.onHoverTile(this.montarInfoTile(gx, gz));
+  }
+
+  private tratarClique(gx: number, gz: number): void {
+    if (gx < 0) {
+      this.limparSelecao();
+      return;
+    }
+    if (!this.modoJogo) {
+      this.tileFixo = [gx, gz];
+      this.posicionarDestaque(this.destaqueFixo, gx, gz);
+    }
+    this.callbacks.onCliqueTile(this.montarInfoTile(gx, gz));
+  }
+
+  limparSelecao(): void {
+    this.tileFixo = null;
+    this.destaqueFixo.visible = false;
+    this.callbacks.onCliqueTile(null);
+  }
+
+  private limparGrupo(grupo: THREE.Group): void {
+    while (grupo.children.length > 0) {
+      const obj = grupo.children[grupo.children.length - 1];
+      grupo.remove(obj);
+      if (obj instanceof THREE.Mesh) {
+        obj.geometry.dispose();
+      }
+    }
+  }
+
+  /** Carrega na GPU os chunks 32×32, água, props e texturas retornados pelo Web Worker. */
+  carregarMapa(resultado: ResultadoGeracaoWorker, centralizarCamera = true): void {
+    this.mapaAtual = resultado;
+    this.mapaVersao++;
+    this.ultimoSpawnTile = null;
+    this.tileFixo = null;
+    this.destaqueFixo.visible = false;
+    this.destaqueHover.visible = false;
+    this.ultimoHoverKey = -1;
+
+    const tam = resultado.tamanho;
+    const metade = tam * 0.5;
+    const origX = resultado.origemX ?? 0;
+    const origZ = resultado.origemZ ?? 0;
+    this.origemJanelaX = origX;
+    this.origemJanelaZ = origZ;
+    const offsetCenaX = -origX - metade;
+    const offsetCenaZ = -origZ - metade;
+    this.offsetCenaX = offsetCenaX;
+    this.offsetCenaZ = offsetCenaZ;
+    const rad = (resultado.parametros.direcaoVento * Math.PI) / 180;
+    this.ventoX = Math.cos(rad);
+    this.ventoZ = Math.sin(rad);
+
+    // Recria textura de metadados para partículas e névoa do pântano
+    this.mapaMetaTex.dispose();
+    this.mapaMetaTex = new THREE.DataTexture(resultado.metaShaderRgba, tam, tam, THREE.RGBAFormat);
+    this.mapaMetaTex.magFilter = THREE.NearestFilter;
+    this.mapaMetaTex.minFilter = THREE.NearestFilter;
+    this.mapaMetaTex.needsUpdate = true;
+
+    // Recria textura de cores de depuração / LOD
+    this.mapaDebugTex.dispose();
+    this.mapaDebugBuf = new Uint8Array(tam * tam * 4);
+    this.mapaDebugTex = new THREE.DataTexture(this.mapaDebugBuf, tam, tam, THREE.RGBAFormat);
+    this.mapaDebugTex.magFilter = THREE.NearestFilter;
+    this.mapaDebugTex.minFilter = THREE.LinearFilter;
+    this.uniformsTerreno.uMapaDebug.value = this.mapaDebugTex;
+    this.uniformsTerreno.uTamanhoMapa.value = tam;
+    this.uniformsAgua.uMapaDebug.value = this.mapaDebugTex;
+    this.uniformsAgua.uTamanhoMapa.value = tam;
+    this.atualizarTexturaDebug();
+
+    // Reconstrói oceano infinito amplo e centralizado sob a câmera ao longo da exploração
+    this.scene.remove(this.oceanoInfinito);
+    this.oceanoInfinito.geometry.dispose();
+    this.oceanoInfinito = criarOceanoInfinito(Math.max(tam, 1600), this.matAgua);
+    this.scene.add(this.oceanoInfinito);
+
+    // Alinha grupos da janela central ao espaço de cena (chunks usam coordenadas globais de mundo)
+    this.grupoTerreno.position.set(offsetCenaX, 0, offsetCenaZ);
+    this.grupoAgua.position.set(offsetCenaX, 0, offsetCenaZ);
+
+    // Monta malhas dos chunks 16×16 de terreno com bounding box em coordenadas globais
+    this.limparGrupo(this.grupoTerreno);
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    for (const c of resultado.chunksTerreno) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(c.positions, 3));
+      geo.setAttribute('normal', new THREE.BufferAttribute(c.normals, 3));
+      geo.setAttribute('uv', new THREE.BufferAttribute(c.uvs, 2));
+      geo.setAttribute('color', new THREE.BufferAttribute(c.colors, 3));
+      anexarAtributosTransicao(geo, c);
+      geo.setIndex(new THREE.BufferAttribute(c.indices, 1));
+
+      const x0 = c.cx * TAMANHO_CHUNK;
+      const z0 = c.cz * TAMANHO_CHUNK;
+      geo.boundingBox = new THREE.Box3(
+        new THREE.Vector3(x0, c.minY, z0),
+        new THREE.Vector3(x0 + TAMANHO_CHUNK, c.maxY, z0 + TAMANHO_CHUNK),
+      );
+      geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+
+      const mesh = new THREE.Mesh(geo, this.matTerreno);
+      mesh.castShadow = usarSombras;
+      mesh.receiveShadow = true;
+      mesh.frustumCulled = true;
+      mesh.userData.cx = x0 + TAMANHO_CHUNK * 0.5 + offsetCenaX;
+      mesh.userData.cz = z0 + TAMANHO_CHUNK * 0.5 + offsetCenaZ;
+      this.grupoTerreno.add(mesh);
+    }
+
+    // Monta malhas dos chunks 16×16 de água em coordenadas globais
+    this.limparGrupo(this.grupoAgua);
+    for (const w of resultado.chunksAgua) {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute('position', new THREE.BufferAttribute(w.positions, 3));
+      geo.setAttribute('aTipo', new THREE.BufferAttribute(w.tipos, 1));
+      geo.setAttribute('aProfundidade', new THREE.BufferAttribute(w.profundidades, 1));
+      geo.setAttribute('aFluxo', new THREE.BufferAttribute(w.fluxos, 2));
+      geo.setAttribute('aEspuma', new THREE.BufferAttribute(w.espumas, 1));
+      geo.setIndex(new THREE.BufferAttribute(w.indices, 1));
+
+      const x0 = w.cx * TAMANHO_CHUNK;
+      const z0 = w.cz * TAMANHO_CHUNK;
+      geo.boundingBox = new THREE.Box3(
+        new THREE.Vector3(x0, w.minY - 0.2, z0),
+        new THREE.Vector3(x0 + TAMANHO_CHUNK, w.maxY + 0.2, z0 + TAMANHO_CHUNK),
+      );
+      geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
+
+      const mesh = new THREE.Mesh(geo, this.matAgua);
+      mesh.renderOrder = 1;
+      mesh.frustumCulled = true;
+      mesh.userData.cx = x0 + TAMANHO_CHUNK * 0.5 + offsetCenaX;
+      mesh.userData.cz = z0 + TAMANHO_CHUNK * 0.5 + offsetCenaZ;
+      this.grupoAgua.add(mesh);
+    }
+
+    // Ajusta lotes de props da janela central para o espaço de cena
+    const lotesCena = resultado.lotesProps.map((lp) => {
+      const copia = new Float32Array(lp.dados.length);
+      for (let i = 0; i < lp.dados.length; i += 9) {
+        copia[i] = lp.dados[i] + offsetCenaX;
+        copia[i + 1] = lp.dados[i + 1];
+        copia[i + 2] = lp.dados[i + 2] + offsetCenaZ;
+        copia[i + 3] = lp.dados[i + 3];
+        copia[i + 4] = lp.dados[i + 4];
+        copia[i + 5] = lp.dados[i + 5];
+        copia[i + 6] = lp.dados[i + 6];
+        copia[i + 7] = lp.dados[i + 7];
+        copia[i + 8] = lp.dados[i + 8];
+      }
+      return { tipo: lp.tipo, quantidade: lp.quantidade, dados: copia };
+    });
+
+
+
+
+    const cxMinJanela = Math.round(origX / TAMANHO_CHUNK);
+    const czMinJanela = Math.round(origZ / TAMANHO_CHUNK);
+    const ladoJanela = Math.round(tam / TAMANHO_CHUNK);
+    this.streaming.configurarMundo(
+      resultado.parametros,
+      offsetCenaX,
+      offsetCenaZ,
+      usarSombras,
+      ladoJanela > 0
+        ? {
+            cxMin: cxMinJanela,
+            cxMax: cxMinJanela + ladoJanela - 1,
+            czMin: czMinJanela,
+            czMax: czMinJanela + ladoJanela - 1,
+          }
+        : null,
+    );
+
+    this.chunksTerrenoJanelaRemovidos.clear();
+    this.chunksAguaJanelaRemovidos.clear();
+    this.lotesCenaJanela = lotesCena;
+
+    this.otimizacaoVooAtiva = false;
+    this.coberturaGrama.grupo.visible = true;
+    this.streaming.definirModoVoo(false);
+    this.colisaoProps.limparTudo();
+    this.colisaoProps.definirJanelaInicial(lotesCena, this.otimizacaoVooAtiva);
+    this.props.carregarLotes(lotesCena, usarSombras, this.otimizacaoVooAtiva);
+    this.zonasConstrucao.length = 0;
+    this.coberturaGrama.resetarAreasSemGrama();
+    this.recursosChao.resetarAreasSemRecursos();
+    this.nodosColeta.resetarAreasBloqueadas();
+    this.nodosColeta.limpar();
+    this.golpesPendentes = [];
+    this.ataquesCorpoACorpoPendentes = [];
+    this.nodosColeta.registrarChunk('inicial', lotesCena, this.props.grupo, this.horaTotalJogo);
+    if (this.otimizacaoVooAtiva) {
+      this.coberturaGrama.limpar(false);
+      this.recursosChao.limpar(false);
+    } else {
+      this.coberturaGrama.carregarMapa(resultado);
+      this.recursosChao.carregarMapa(resultado, lotesCena);
+    }
+    this.vila.limpar();
+    this.limparVilasRemotas();
+    this.limparCidadesMuradas();
+    this.limparCasasNecromante();
+    this.limparAcampamentosBandidos();
+    this.limparVilarejoRuinas();
+    this.outraVila.limpar();
+    this.outraVilaConstruida = false;
+    this.outraVilaInfo = null;
+    this.infoVilaPrincipal = null;
+    this.areaMissaoAtiva = null;
+    this.itemPerdidoAtivo = null;
+    this.spawnMissaoPendente = null;
+    this.grupoItemPerdido.visible = false;
+    this.acampamento.limpar();
+    this.estadoFogueira = criarEstadoFogueiraInicial();
+    this.fogueirasColocadasEstado.clear();
+    this.gaiolasEstado.clear();
+    this.gaiolasCooldownOffscreenMs.clear();
+    this.gaiolasEstavamDentroRaio.clear();
+    this.ultimoCheckGaiolasMs = 0;
+    this.construcao.limpar();
+    this.fornos.limpar();
+    this.forjas.limpar();
+    this.criaturas.limpar();
+    this.peixes.limpar();
+    this.cancelarPesca();
+    this.projeteis.limpar();
+
+    // Atualiza névoa do pântano, chuva e partículas
+    this.neblinaPantano.atualizarTamanho(tam, this.mapaMetaTex);
+    this.particulas.atualizarMapa(tam, this.mapaMetaTex);
+    this.chuva.atualizarMapa(tam, this.mapaMetaTex);
+
+    // Configura câmeras (em modo jogo não aquece nem posiciona a câmera isométrica antiga)
+    if (!this.modoJogo) {
+      this.cameraCtrl.configurarMapa(tam, resultado.centroIlha, resultado.elevacao, centralizarCamera, resultado);
+    }
+    this.cameraFP.configurarMapa(tam, resultado);
+    this.cameraFP.definirFarVoo(false);
+    this.cameraFP.definirLimitesMundo(
+      MUNDO_MIN_X + MARGEM_BLOQUEIO_BORDA + this.offsetCenaX,
+      MUNDO_MAX_X - MARGEM_BLOQUEIO_BORDA + this.offsetCenaX,
+      MUNDO_MIN_Z + MARGEM_BLOQUEIO_BORDA + this.offsetCenaZ,
+      MUNDO_MAX_Z - MARGEM_BLOQUEIO_BORDA + this.offsetCenaZ,
+    );
+    this.ceu.definirModoPrimeiraPessoa(this.modoJogo, tam);
+    if (this.modoJogo) {
+      // Neblina sincronizada ao raio de carregamento LOD dos chunks 16×16
+      this.uniformsAgua.uFogNear.value = 84.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, this.raioRenderAtual + 2);
+    } else {
+      this.uniformsAgua.uFogNear.value = 1900.0;
+      this.uniformsAgua.uFogFar.value = 4200.0;
+    }
+
+    // Pré-aquecimento de shaders em GPU real (ignorado em software WebGL ou contexto perdido)
+    if (!this.isSoftwareGl && !this.contextoPerdido && !this.renderer.getContext().isContextLost()) {
+      this.renderer.compile(this.scene, this.modoJogo ? this.cameraFP.camera : this.cameraCtrl.camera);
+    }
+  }
+
+  /**
+   * Preenche um buffer RGBA 16×16 para um chunk global `(cx, cz)` no minimapa dinâmico.
+   * Usa `mapaAtual` na janela inicial, depois os chunks carregados/LRU do `StreamingMundo`
+   * e, se ainda não gerado, uma prévia macro (marcada como `provisorio: true`).
+   */
+  preencherChunkMinimapRgba(
+    cx: number,
+    cz: number,
+    outRgba: Uint8ClampedArray,
+  ): { ok: boolean; provisorio: boolean } {
+    const m = this.mapaAtual;
+    if (m) {
+      const tam = m.tamanho;
+      const baseX = cx * TAMANHO_CHUNK - this.origemJanelaX;
+      const baseZ = cz * TAMANHO_CHUNK - this.origemJanelaZ;
+      if (baseX >= 0 && baseZ >= 0 && baseX + TAMANHO_CHUNK <= tam && baseZ + TAMANHO_CHUNK <= tam) {
+        const tiles = m.tile;
+        for (let lz = 0; lz < TAMANHO_CHUNK; lz++) {
+          const srcRow = (baseZ + lz) * tam + baseX;
+          const dstRow = lz * TAMANHO_CHUNK;
+          for (let lx = 0; lx < TAMANHO_CHUNK; lx++) {
+            const tIdx = tiles[srcRow + lx] * 3;
+            const o4 = (dstRow + lx) * 4;
+            outRgba[o4] = TILE_RGB[tIdx];
+            outRgba[o4 + 1] = TILE_RGB[tIdx + 1];
+            outRgba[o4 + 2] = TILE_RGB[tIdx + 2];
+            outRgba[o4 + 3] = 255;
+          }
+        }
+        return { ok: true, provisorio: false };
+      }
+    }
+
+    const tilesChunk = this.streaming.obterTilesChunkGlobal(cx, cz);
+    if (tilesChunk) {
+      const total = TAMANHO_CHUNK * TAMANHO_CHUNK;
+      for (let i = 0; i < total; i++) {
+        const tIdx = tilesChunk[i] * 3;
+        const o4 = i * 4;
+        outRgba[o4] = TILE_RGB[tIdx];
+        outRgba[o4 + 1] = TILE_RGB[tIdx + 1];
+        outRgba[o4 + 2] = TILE_RGB[tIdx + 2];
+        outRgba[o4 + 3] = 255;
+      }
+      return { ok: true, provisorio: false };
+    }
+
+    const okMacro = this.streaming.preencherRgbaMacroChunk(cx, cz, outRgba);
+    return { ok: okMacro, provisorio: true };
+  }
+
+  /** Refina sob demanda os tiles 16×16 reais de um chunk explorado fora da janela inicial. */
+  refinarChunkMinimapSobDemanda(cx: number, cz: number): boolean {
+    const m = this.mapaAtual;
+    if (m) {
+      const tam = m.tamanho;
+      const baseX = cx * TAMANHO_CHUNK - this.origemJanelaX;
+      const baseZ = cz * TAMANHO_CHUNK - this.origemJanelaZ;
+      if (baseX >= 0 && baseZ >= 0 && baseX + TAMANHO_CHUNK <= tam && baseZ + TAMANHO_CHUNK <= tam) {
+        return false;
+      }
+    }
+    return this.streaming.refinarTilesChunkMinimapSobDemanda(cx, cz);
+  }
+
+  /** Retorna (gerando 1× por seed) a visão geral RGBA 256×256 de todo o mundo com os biomas reais. */
+  obterOverviewMundoMapa() {
+    return this.streaming.obterOverviewMundoRgba();
+  }
+
+  private atualizarTexturaDebug(): void {
+    const m = this.mapaAtual;
+    if (!m) return;
+    // No modo 1 (Tiles finais), preenche com cores médias de tile para o LOD de zoom distante
+    preencherMapaCoresModo(m, this.modo, this.mapaDebugBuf);
+    this.mapaDebugTex.needsUpdate = true;
+    const usarDbg = this.modo === ModoVisualizacao.TilesFinais ? 0 : 1;
+    this.uniformsTerreno.uUsarDebug.value = usarDbg;
+    this.uniformsAgua.uUsarDebug.value = usarDbg;
+  }
+
+  definirModo(modo: ModoVisualizacao): void {
+    if (this.modo === modo) return;
+    this.modo = modo;
+    this.atualizarTexturaDebug();
+  }
+
+  definirQualidade(qualidade: QualidadeGrafica): void {
+    this.qualidade = qualidade;
+    const prMax = qualidade === 'alta' ? 1.5 : 1;
+    const pr = this.isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, prMax);
+    this.renderer.setPixelRatio(pr);
+
+    const sombras = !this.isSoftwareGl && qualidade !== 'baixa';
+    this.renderer.shadowMap.enabled = sombras;
+    this.ceu.sol.castShadow = sombras;
+    for (const c of this.grupoTerreno.children) {
+      if (c instanceof THREE.Mesh) c.castShadow = sombras;
+    }
+    this.props.definirSombras(sombras);
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    if (!this.isSoftwareGl && qualidade === 'alta') {
+      const cameraAtiva = this.modoJogo ? this.cameraFP.camera : this.cameraCtrl.camera;
+      const posProc = this.garantirPosProc(cameraAtiva);
+      posProc.configurarQualidade(qualidade);
+      posProc.redimensionar(w, h, pr);
+    } else if (this.posProc) {
+      this.posProc.dispose();
+      this.posProc = null;
+    }
+  }
+
+  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number): void {
+    this.raioRenderAtual = Math.max(4, Math.min(14, Math.round(raioRenderChunks)));
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    this.streaming.definirParametrosStreaming(this.raioRenderAtual, uploadsPorFrame, usarSombras);
+    if (this.modoJogo) {
+      const raioEfetivo = calcularRaioRenderEfetivo(this.raioRenderAtual, this.otimizacaoVooAtiva);
+      this.uniformsAgua.uFogNear.value = this.otimizacaoVooAtiva ? 220.0 : 84.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, raioEfetivo + (this.otimizacaoVooAtiva ? 6 : 2));
+    }
+  }
+
+  obterTelemetriaStreaming(): TelemetriaStreaming {
+    return this.streaming.obterTelemetria();
+  }
+
+  definirMargemEsquerda(px: number): void {
+    this.cameraCtrl.margemEsquerdaPx = px;
+  }
+
+  definirHora(hora: number): void {
+    this.hora = ((hora % 24) + 24) % 24;
+    this.criaturas.definirBonusCombateHabilidades({
+      ehNoite: this.hora < 6 || this.hora >= 18,
+    });
+  }
+
+  /** Soma horas de jogo decorridas no mundo (ex.: tempo dormido). */
+  adicionarHorasDecorridasMundo(horas: number): void {
+    if (Number.isFinite(horas) && horas > 0) {
+      this.horasDecorridasMundo += horas;
+      const antesAcesa = this.estadoFogueira.acesa;
+      this.estadoFogueira = avancarFogueira(this.estadoFogueira, horas);
+      this.acampamento.definirFogueiraAcesa(this.estadoFogueira.acesa);
+      if (antesAcesa !== this.estadoFogueira.acesa || horas >= 0.05) {
+        this.callbacks.onEstadoFogueiraChange?.('inicial', this.estadoFogueira);
+      }
+      for (const [id, est] of this.fogueirasColocadasEstado.entries()) {
+        if (!est.acesa) continue;
+        const antes = est.acesa;
+        const prox = avancarFogueira(est, horas);
+        this.fogueirasColocadasEstado.set(id, prox);
+        this.acampamento.definirFogueiraColocadaAcesa(id, prox.acesa);
+        if (antes !== prox.acesa || horas >= 0.05) {
+          this.callbacks.onEstadoFogueiraChange?.(id, prox);
+        }
+      }
+    }
+  }
+
+  obterEstadoFogueira(fogueiraId = 'inicial'): EstadoFogueira {
+    if (fogueiraId === 'inicial') return { ...this.estadoFogueira };
+    const est = this.fogueirasColocadasEstado.get(fogueiraId);
+    return est ? { ...est } : { acesa: false, horasRestantes: 0 };
+  }
+
+  alternarFogueira(acesa: boolean, fogueiraId = 'inicial'): EstadoFogueira {
+    const novo: EstadoFogueira = acesa
+      ? { acesa: true, horasRestantes: DURACAO_FOGUEIRA_HORAS }
+      : { acesa: false, horasRestantes: 0 };
+    if (fogueiraId === 'inicial') {
+      this.estadoFogueira = novo;
+      this.acampamento.definirFogueiraAcesa(novo.acesa);
+    } else {
+      this.fogueirasColocadasEstado.set(fogueiraId, novo);
+      this.acampamento.definirFogueiraColocadaAcesa(fogueiraId, novo.acesa);
+    }
+    this.callbacks.onEstadoFogueiraChange?.(fogueiraId, { ...novo });
+    return { ...novo };
+  }
+
+  temFogueiraAcesaParaSono(sacoId: string, raio = RAIO_AQUECIMENTO_FOGUEIRA): boolean {
+    const sacoPos = this.acampamento.obterPosicaoSacoPorId(sacoId);
+    const refX = sacoPos ? sacoPos.x : this.cameraFP.posicao.x;
+    const refZ = sacoPos ? sacoPos.z : this.cameraFP.posicao.z;
+    const fogs: Array<{ x: number; z: number; acesa: boolean }> = [];
+    if (this.acampamento.ativo) {
+      const f0 = this.acampamento.obterPosicaoFogueira();
+      fogs.push({ x: f0.x, z: f0.z, acesa: this.estadoFogueira.acesa });
+    }
+    for (const fc of this.acampamento.listarFogueirasColocadas()) {
+      const est = this.fogueirasColocadasEstado.get(fc.id);
+      fogs.push({ x: fc.x, z: fc.z, acesa: Boolean(est?.acesa) });
+    }
+    return estaPertoDeFogueiraAcesa(refX, refZ, fogs, raio);
+  }
+
+  recolherSacoDormir(sacoId: string): boolean {
+    if (sacoId === 'inicial') {
+      if (!this.acampamento.estaSacoInicialVisivel()) return false;
+      this.acampamento.definirSacoInicialVisivel(false);
+      this.removerZonaConstrucao('camp_saco_inicial');
+      return true;
+    }
+    const ok = this.acampamento.removerSacoColocado(sacoId);
+    if (ok) {
+      this.removerZonaConstrucao(`estacao:saco_dormir:${sacoId}`);
+    }
+    return ok;
+  }
+
+  recolherBauColocado(bauId: string): boolean {
+    if (bauId === 'inicial') {
+      if (!this.acampamento.estaBauInicialVisivel()) return false;
+      this.acampamento.definirBauInicialVisivel(false);
+      this.colisaoProps.removerGrupo('acampamento_bau');
+      this.removerZonaConstrucao('camp_bau');
+      return true;
+    }
+    const ok = this.acampamento.removerBauColocado(bauId);
+    if (ok) {
+      this.colisaoProps.removerGrupo(`bau_${bauId}`);
+      this.removerZonaConstrucao(`estacao:bau_madeira:${bauId}`);
+    }
+    return ok;
+  }
+
+  estaPertoDeTenda(
+    x = this.cameraFP.posicao.x,
+    z = this.cameraFP.posicao.z,
+    raio = 5.5,
+  ): boolean {
+    return this.acampamento.temTendaProxima(x, z, raio);
+  }
+
+  recolherTendaGrande(tendaId: string): boolean {
+    const ok = this.acampamento.removerTendaColocada(tendaId);
+    if (ok) {
+      this.removerZonaConstrucao(`estacao:tenda_grande:${tendaId}`);
+    }
+    return ok;
+  }
+
+  obterEstadoGaiola(gaiolaId: string): EstadoGaiolaDados | null {
+    const g = this.gaiolasEstado.get(gaiolaId);
+    return g ? { ...g } : null;
+  }
+
+  atualizarEstadoGaiola(estado: EstadoGaiolaDados): boolean {
+    const atual = this.gaiolasEstado.get(estado.id);
+    if (!atual) return false;
+    const prox: EstadoGaiolaDados = {
+      ...atual,
+      ...estado,
+      x: atual.x,
+      y: atual.y,
+      z: atual.z,
+      yaw: atual.yaw,
+    };
+    this.gaiolasEstado.set(estado.id, prox);
+    this.acampamento.atualizarEstadoGaiola(prox.id, prox.estado === 'aberta', prox.animalTipo);
+    this.ultimoCheckMiraMs = 0;
+    return true;
+  }
+
+  recolherGaiolaGrande(gaiolaId: string): boolean {
+    const ok = this.acampamento.removerGaiolaColocada(gaiolaId);
+    this.gaiolasEstado.delete(gaiolaId);
+    this.gaiolasCooldownOffscreenMs.delete(gaiolaId);
+    this.gaiolasEstavamDentroRaio.delete(gaiolaId);
+    if (ok) {
+      this.removerZonaConstrucao(`estacao:gaiola_grande:${gaiolaId}`);
+    }
+    return ok;
+  }
+
+  prepararAcampamentoDoSave(
+    estado: EstadoAcampamentoSave | null | undefined,
+    fallbackSpawn: { gx: number; gz: number },
+  ): void {
+    this.acampamentoSavePendente = estado
+      ? {
+          ...estado,
+          sacosColocados: estado.sacosColocados?.map((s) => ({ ...s })) ?? [],
+          fogueirasColocadas: estado.fogueirasColocadas?.map((f) => ({ ...f })) ?? [],
+          bausColocados: estado.bausColocados?.map((b) => ({ ...b })) ?? [],
+          casasColocadas: estado.casasColocadas?.map((c) => ({ ...c })) ?? [],
+          tendasColocadas: estado.tendasColocadas?.map((t) => ({ ...t })) ?? [],
+          gaiolasColocadas: estado.gaiolasColocadas?.map((g) => ({ ...g })) ?? [],
+        }
+      : null;
+    this.fallbackSpawnAcampamento = { gx: fallbackSpawn.gx, gz: fallbackSpawn.gz };
+  }
+
+  prepararVilaPrincipalDoSave(estado: EstadoVilaPrincipalSave | null | undefined): void {
+    this.vilaPrincipalSavePendente =
+      estado &&
+      typeof estado.mundoX === 'number' &&
+      Number.isFinite(estado.mundoX) &&
+      typeof estado.mundoZ === 'number' &&
+      Number.isFinite(estado.mundoZ) &&
+      typeof estado.alturaBase === 'number' &&
+      Number.isFinite(estado.alturaBase)
+        ? { mundoX: estado.mundoX, mundoZ: estado.mundoZ, alturaBase: estado.alturaBase }
+        : null;
+  }
+
+  exportarVilaPrincipal(): EstadoVilaPrincipalSave | null {
+    if (!this.vila.ativa) return null;
+    return {
+      mundoX: this.vila.centroX - this.offsetCenaX,
+      mundoZ: this.vila.centroZ - this.offsetCenaZ,
+      alturaBase: this.vila.alturaBase,
+    };
+  }
+
+  exportarEstadoAcampamento(): EstadoAcampamentoSave | null {
+    if (!this.acampamento.ativo && !this.acampamento.temObjetosColocados()) return null;
+    return {
+      centroX: this.acampamento.centroX - this.offsetCenaX,
+      centroZ: this.acampamento.centroZ - this.offsetCenaZ,
+      alturaBase: this.acampamento.obterAlturaBase(),
+      yaw: this.acampamento.yawOrientacao,
+      sacoInicialVisivel: this.acampamento.estaSacoInicialVisivel(),
+      bauInicialVisivel: this.acampamento.estaBauInicialVisivel(),
+      fogueiraAcesa: this.estadoFogueira.acesa,
+      fogueiraHorasRestantes: this.estadoFogueira.horasRestantes,
+      sacosColocados: this.acampamento.listarSacosColocados().map((s) => ({
+        id: s.id,
+        mundoX: s.x - this.offsetCenaX,
+        mundoZ: s.z - this.offsetCenaZ,
+        y: s.y,
+        yaw: s.yaw,
+      })),
+      fogueirasColocadas: this.acampamento.listarFogueirasColocadas().map((f) => {
+        const est = this.fogueirasColocadasEstado.get(f.id);
+        return {
+          id: f.id,
+          mundoX: f.x - this.offsetCenaX,
+          mundoZ: f.z - this.offsetCenaZ,
+          y: f.y,
+          yaw: f.yaw,
+          acesa: Boolean(est?.acesa),
+          horasRestantes: est?.horasRestantes ?? 0,
+        };
+      }),
+      bausColocados: this.acampamento.listarBausColocados().map((b) => ({
+        id: b.id,
+        mundoX: b.x - this.offsetCenaX,
+        mundoZ: b.z - this.offsetCenaZ,
+        y: b.y,
+        yaw: b.yaw,
+      })),
+      casasColocadas: this.acampamento.listarCasasColocadas().map((c) => ({
+        id: c.id,
+        mundoX: c.x - this.offsetCenaX,
+        mundoZ: c.z - this.offsetCenaZ,
+        y: c.y,
+        yaw: c.yaw,
+      })),
+      tendasColocadas: this.acampamento.listarTendasColocadas().map((t) => ({
+        id: t.id,
+        mundoX: t.x - this.offsetCenaX,
+        mundoZ: t.z - this.offsetCenaZ,
+        y: t.y,
+        yaw: t.yaw,
+      })),
+      gaiolasColocadas: Array.from(this.gaiolasEstado.values(), (g) => ({
+        ...g,
+        mundoX: g.x - this.offsetCenaX,
+        mundoZ: g.z - this.offsetCenaZ,
+      })),
+    };
+  }
+
+  /** Define as horas de jogo decorridas no mundo (ex.: ao carregar um save ou começar mundo novo). */
+  definirHorasDecorridasMundo(horas: number): void {
+    this.horasDecorridasMundo = Number.isFinite(horas) && horas > 0 ? horas : 0;
+  }
+
+  obterHorasDecorridasMundo(): number {
+    return this.horasDecorridasMundo;
+  }
+
+  definirCicloAutomatico(ativo: boolean): void {
+    this.cicloAutomatico = ativo;
+  }
+
+  definirEdgeScrolling(ativo: boolean): void {
+    this.cameraCtrl.edgeScrolling = ativo;
+  }
+
+  definirCallbacksPrimeiraPessoa(callbacks: CallbacksPrimeiraPessoaEngine): void {
+    this.callbacksFP = callbacks;
+  }
+
+  definirPermitirPointerLock(permitir: boolean): void {
+    this.cameraFP.definirPermitirPointerLock(permitir);
+  }
+
+  sairPointerLock(): void {
+    this.cameraFP.sairPointerLock();
+  }
+
+  private cancelarArcoAtivo(): void {
+    if (!this.estadoArco.puxando && this.ultimaTensaoArcoEmitida <= 0) return;
+    this.estadoArco = cancelarPuxadaArco();
+    this.armaFP.definirTensaoArco(0);
+    if (this.ultimaTensaoArcoEmitida !== 0) {
+      this.ultimaTensaoArcoEmitida = 0;
+      this.callbacks.onTensaoArcoChange?.(0);
+    }
+  }
+
+  private tratarSolturaArco(): void {
+    if (!this.estadoArco.puxando) return;
+    const arma = this.armaEquipadaAtual;
+    if (arma !== 'arco_simples' && arma !== 'arco_ferro') {
+      this.cancelarArcoAtivo();
+      return;
+    }
+    const defArma = CATALOGO_ITENS[arma];
+    const ehNoite = this.ceu.estado.fatorNoite >= 0.5;
+    const multBaseArco =
+      (this.bonusHabilidades?.danoArcoMult ?? 1) *
+      (this.bonusHabilidades?.danoGlobalMult ?? 1) *
+      this.multDanoCulinaria;
+    const danoBase =
+      calcularDanoComAdorno(
+        1 + (defArma?.danoBonus ?? 0),
+        this.adornoEquipadoId,
+        ehNoite,
+      ) * multBaseArco;
+    const paramsArma = obterParametrosAtaqueArma(arma);
+    const res = soltarPuxadaArco(this.estadoArco, danoBase);
+    this.estadoArco = res.proximo;
+    this.armaFP.definirTensaoArco(0);
+    if (this.ultimaTensaoArcoEmitida !== 0) {
+      this.ultimaTensaoArcoEmitida = 0;
+      this.callbacks.onTensaoArcoChange?.(0);
+    }
+    if (!res.disparou) return;
+
+    if (this.callbacks.onConsumirFlecha && !this.callbacks.onConsumirFlecha()) {
+      this.callbacks.onAvisoColeta?.('Sem flechas! Fabrique mais na Mesa de Artesanato.');
+      return;
+    }
+    if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+      this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atirar.');
+      return;
+    }
+    const danoFlecha = Math.max(1, Math.round(res.dano * this.obterMultCombateDinamico(true)));
+    const perfuracoes = this.bonusHabilidades?.flechaPerfurante
+      ? this.bonusHabilidades.flechasExtraPerfuracao
+      : 0;
+    this.proxAtaquePermitidoMs = performance.now() + paramsArma.cooldownSeg * 1000;
+    this.armaFP.dispararSolturaArco();
+    this.callbacks.onAtaqueArma?.();
+    this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+    this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+    this.projeteis.dispararFlecha(
+      this.tmpOrigCombate,
+      this.tmpDirCombate,
+      res.velocidade,
+      danoFlecha,
+      arma === 'arco_ferro',
+      perfuracoes,
+    );
+    this.callbacks.onDisparoFlecha?.();
+  }
+
+  definirBloqueadoInput(bloqueado: boolean): void {
+    this.inputBloqueadoUI = bloqueado;
+    if (bloqueado) {
+      this.cancelarArcoAtivo();
+      this.ataquesCorpoACorpoPendentes = [];
+    }
+    this.cameraFP.definirBloqueadoInput(bloqueado);
+  }
+
+  definirBauAberto(aberto: boolean, bauId = 'inicial'): void {
+    this.acampamento.definirBauAberto(aberto, bauId);
+    for (const entry of this.vilarejosRuinas.values()) {
+      if (entry.construida && entry.estrutura) {
+        entry.estrutura.definirBauAberto(aberto && entry.estrutura.info.bau.bauId === bauId);
+      }
+    }
+  }
+
+  /** Liga/desliga a Tocha Improvisada acesa na mão esquerda. */
+  definirTochaMaoEsquerda(ativa: boolean): void {
+    this.tochaMaoEsquerdaAtiva = ativa;
+    if (!ativa) {
+      this.luzTochaMundo.intensity = 0;
+      this.luzTochaMundo.visible = false;
+      this.tochaFP?.atualizar(0, false, false, this.armaFP.camera.aspect);
+    }
+  }
+
+  /** Liga/desliga o Escudo equipado no braço esquerdo (independente dos slots A e B). */
+  definirEscudoMaoEsquerda(escudo: TipoEscudoPrimeiraPessoa | boolean | null): void {
+    const ativo = Boolean(escudo);
+    this.escudoMaoEsquerdaAtivo = ativo;
+    if (escudo === 'escudo_madeira' || escudo === 'escudo_cobre' || escudo === 'escudo_ferro') {
+      this.escudoFP?.definirTipo(escudo);
+    }
+    if (!ativo) {
+      this.escudoFP?.atualizar(0, false, false, this.armaFP.camera.aspect);
+    }
+  }
+
+  definirArmaEquipada(itemId: TipoItemId | null): void {
+    if (this.armaEquipadaAtual !== itemId) {
+      this.cancelarArcoAtivo();
+      this.ataquesCorpoACorpoPendentes = [];
+      if (itemId !== 'corda') {
+        this.criaturas.soltarLacoJogador();
+      }
+    }
+    this.armaEquipadaAtual = itemId;
+    this.armaFP.definirArma(itemId);
+  }
+
+  definirEnergiaMax(max: number): void {
+    this.cameraFP.definirEnergiaMax(max);
+  }
+
+  adicionarEnergia(delta: number): void {
+    this.cameraFP.adicionarEnergia(delta);
+  }
+
+  definirEstadoSonoAnim(frac: number): void {
+    this.cameraFP.definirEstadoSonoAnim(frac);
+  }
+
+  /** Item selecionado no modo construção (null = nenhum item equipado nos atalhos). */
+  private itemModoConstrucao: TipoItemConstrucao | null = null;
+  private previewEstacaoGrupo: THREE.Group | null = null;
+  private previewEstacaoTipo: TipoEstacaoPosicionavel | null = null;
+  private previewEstacaoAlvo: { x: number; y: number; z: number; yaw: number; valido: boolean } | null = null;
+
+  definirModoConstrucao(ativo: boolean, tipo?: TipoItemConstrucao | null): void {
+    this.construcao.definirAtivo(ativo);
+    this.aplicarItemModoConstrucao(tipo ?? null);
+    this.emitirEstadoConstrucao();
+  }
+
+  definirTipoConstrucao(tipo: TipoItemConstrucao | null): void {
+    this.aplicarItemModoConstrucao(tipo);
+    if (this.construcao.ativo && this.mapaAtual) {
+      if (tipo === 'escada_madeira_amarrada') {
+        this.atualizarPreviewEscadaNaTela(0, 0, true);
+      } else {
+        const custo = this.construcao.obterCustoAtual();
+        const disp = this.callbacks.onVerificarDisponivelConstrucao
+          ? this.callbacks.onVerificarDisponivelConstrucao(this.construcao.tipoAtual, custo)
+          : true;
+        this.construcao.definirPreviewInsuficiente(!disp);
+      }
+    }
+    this.emitirEstadoConstrucao();
+  }
+
+  private atualizarPreviewEscadaNaTela(
+    clientX: number,
+    clientY: number,
+    usarCentro: boolean,
+  ): void {
+    if (usarCentro) {
+      this.ndcInteracao.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.ndcInteracao.set(
+        ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+    }
+    this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+    const temRecurso = this.callbacks.onVerificarDisponivelConstrucao
+      ? this.callbacks.onVerificarDisponivelConstrucao('escada_madeira_amarrada', 1)
+      : true;
+    this.construcao.atualizarPreviewEscadaParede(
+      this.raycasterInteracao.ray.origin,
+      this.raycasterInteracao.ray.direction,
+      [this.grupoTerreno, this.streaming.grupoTerreno],
+      (sx, sz) => this.amostrarMundoCriatura(sx, sz)?.altura ?? 0,
+      temRecurso,
+    );
+  }
+
+  private aplicarItemModoConstrucao(tipo: TipoItemConstrucao | null): void {
+    this.itemModoConstrucao = tipo;
+    const ehBloco = tipo !== null && !ehEstacaoPosicionavel(tipo);
+    this.construcao.definirPreviewSuspenso(!ehBloco);
+    if (ehBloco) this.construcao.definirTipo(tipo as TipoBlocoConstrucao);
+    this.atualizarPreviewEstacao();
+    if (this.construcao.ativo && this.mapaAtual && ehBloco) {
+      if (tipo === 'escada_madeira_amarrada') {
+        this.atualizarPreviewEscadaNaTela(0, 0, true);
+      } else {
+        const custo = this.construcao.obterCustoAtual();
+        const disp = this.callbacks.onVerificarDisponivelConstrucao
+          ? this.callbacks.onVerificarDisponivelConstrucao(this.construcao.tipoAtual, custo)
+          : true;
+        this.construcao.definirPreviewInsuficiente(!disp);
+      }
+    }
+  }
+
+  /** Ponto mirado para posicionar uma estação: tile sob a mira, limitado a ~7 tiles do jogador. */
+  private calcularAlvoEstacao(): { x: number; y: number; z: number; yaw: number; valido: boolean } | null {
+    if (!this.mapaAtual) return null;
+    const metade = this.mapaAtual.tamanho * 0.5;
+    const [gx, gz] = this.obterTileConstrucao(0, 0, true);
+    let x = gx - metade + 0.5;
+    let z = gz - metade + 0.5;
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const dx = x - px;
+    const dz = z - pz;
+    const dist = Math.hypot(dx, dz);
+    const ehCasa = this.itemModoConstrucao === 'casa_pequena_madeira';
+    const maxDist = ehCasa ? 8.5 : 7;
+    const minDist = ehCasa ? 3.2 : 1.3;
+    const fallbackDist = ehCasa ? 3.8 : 2.2;
+    if (dist > maxDist) {
+      x = px + (dx / dist) * maxDist;
+      z = pz + (dz / dist) * maxDist;
+    } else if (dist < minDist) {
+      this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+      x = px + this.frenteFPTemp.x * fallbackDist;
+      z = pz + this.frenteFPTemp.z * fallbackDist;
+    }
+    const am = this.amostrarMundoCriatura(x, z);
+    const yaw = Math.atan2(px - x, pz - z);
+    if (!am) return { x, y: 0, z, yaw, valido: false };
+    let valido = !am.ehAgua;
+    if (valido && ehCasa && Math.hypot(x - px, z - pz) < 2.95) {
+      valido = false;
+    }
+    return { x, y: am.altura, z, yaw, valido };
+  }
+
+  private atualizarPreviewEstacao(): void {
+    const tipo = this.itemModoConstrucao;
+    const mostrar = this.construcao.ativo && tipo !== null && ehEstacaoPosicionavel(tipo) && !!this.mapaAtual;
+    if (!mostrar) {
+      if (this.previewEstacaoGrupo) this.previewEstacaoGrupo.visible = false;
+      this.previewEstacaoAlvo = null;
+      return;
+    }
+    if (!this.previewEstacaoGrupo || this.previewEstacaoTipo !== tipo) {
+      if (this.previewEstacaoGrupo) this.scene.remove(this.previewEstacaoGrupo);
+      const g = new THREE.Group();
+      const dims: Record<TipoEstacaoPosicionavel, [number, number, number]> = {
+        mesa_artesanato: [1.6, 1.0, 0.95],
+        mesa_encantamento: [1.5, 1.1, 1.05],
+        bancada_culinaria: [1.5, 1.0, 0.9],
+        forja_cobre: [1.5, 1.5, 1.5],
+        forja_ferro: [1.6, 1.6, 1.6],
+        forno_tijolos: [1.3, 1.4, 1.3],
+        forno_tijolos_profissional: [1.7, 1.8, 1.7],
+        saco_dormir: [0.95, 0.3, 1.85],
+        fogueira: [1.2, 0.7, 1.2],
+        bau_madeira: [1.05, 0.72, 0.7],
+        casa_pequena_madeira: [4.5, 4.3, 4.5],
+        tenda_grande: [2.9, 2.35, 3.4],
+        gaiola_grande: [3.0, 1.35, 3.0],
+      };
+      const [w, h, d] = dims[tipo as TipoEstacaoPosicionavel];
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xf4c668,
+        transparent: true,
+        opacity: 0.32,
+        depthWrite: false,
+      });
+      const caixa = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+      caixa.position.y = h * 0.5;
+      g.add(caixa);
+      const borda = new THREE.LineSegments(
+        new THREE.EdgesGeometry(new THREE.BoxGeometry(w, h, d)),
+        new THREE.LineBasicMaterial({ color: 0xf4c668 }),
+      );
+      borda.position.y = h * 0.5;
+      g.add(borda);
+      // Marca a frente da estação
+      const frente = new THREE.Mesh(
+        new THREE.BoxGeometry(w * 0.3, 0.06, 0.18),
+        new THREE.MeshBasicMaterial({ color: 0xfff1c2 }),
+      );
+      frente.position.set(0, 0.04, d * 0.5 + 0.12);
+      g.add(frente);
+      this.scene.add(g);
+      this.previewEstacaoGrupo = g;
+      this.previewEstacaoTipo = tipo as TipoEstacaoPosicionavel;
+    }
+    const alvo = this.calcularAlvoEstacao();
+    this.previewEstacaoAlvo = alvo;
+    const g = this.previewEstacaoGrupo!;
+    if (!alvo) {
+      g.visible = false;
+      return;
+    }
+    g.visible = true;
+    g.position.set(alvo.x, alvo.y, alvo.z);
+    g.rotation.y = alvo.yaw;
+    const cor = alvo.valido ? 0xf4c668 : 0xef4444;
+    g.traverse((o) => {
+      const m = (o as THREE.Mesh).material as THREE.MeshBasicMaterial | THREE.LineBasicMaterial | undefined;
+      if (m && 'color' in m) m.color.setHex(cor);
+    });
+  }
+
+  /** Posiciona uma estação exatamente no ponto indicado (mesma lógica 3D/colisor da colocação existente). */
+  colocarEstacaoEm(
+    tipo: TipoEstacaoPosicionavel,
+    id: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+  ): void {
+    if (tipo === 'saco_dormir') {
+      this.acampamento.adicionarSacoColocado(id, x, y, z, yaw);
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+      return;
+    }
+    if (tipo === 'fogueira') {
+      this.acampamento.adicionarFogueiraColocada(id, x, y, z, yaw, false);
+      this.fogueirasColocadasEstado.set(id, { acesa: false, horasRestantes: 0 });
+      this.colisaoProps.registrarCilindros(`fogueira_${id}`, [
+        { x, z, yBase: y - 0.1, altura: 0.85, raio: 0.52 },
+      ]);
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+      return;
+    }
+    if (tipo === 'bau_madeira') {
+      this.acampamento.adicionarBauColocado(id, x, y, z, yaw);
+      this.colisaoProps.registrarCilindros(`bau_${id}`, [
+        { x, z, yBase: y, altura: 0.72, raio: 0.56 },
+      ]);
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+      return;
+    }
+    if (tipo === 'casa_pequena_madeira') {
+      this.acampamento.adicionarCasaColocada(id, x, y, z, yaw);
+      this.colisaoProps.registrarCilindros(`casa_${id}`, [
+        { x, z, yBase: y - 1.2, altura: 5.5, raio: 2.38 },
+      ]);
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+      return;
+    }
+    if (tipo === 'tenda_grande') {
+      this.acampamento.adicionarTendaColocada(id, x, y, z, yaw);
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+      return;
+    }
+    if (tipo === 'gaiola_grande') {
+      const estGaiola: EstadoGaiolaDados = {
+        id,
+        x,
+        y,
+        z,
+        yaw,
+        estado: 'aberta',
+        animalTipo: null,
+        diasAlimentado: 0,
+        ultimoDiaAlimentado: null,
+        domado: false,
+      };
+      this.gaiolasEstado.set(id, estGaiola);
+      this.acampamento.adicionarGaiolaColocada(id, x, y, z, yaw, true, null);
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+      return;
+    }
+    if (tipo === 'forno_tijolos') {
+      this.fornos.adicionarForno(id, x, y, z, yaw);
+      this.colisaoProps.registrarCilindros(`forno_${id}`, [
+        { x, z, yBase: y, altura: 1.5, raio: 0.72 },
+      ]);
+    } else {
+      this.forjas.adicionarForja(id, tipo, x, y, z, yaw);
+      this.colisaoProps.registrarCilindros(`forja_${id}`, [
+        { x, z, yBase: y, altura: 1.8, raio: 0.92 },
+      ]);
+    }
+    this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
+  }
+
+  alternarModoConstrucao(): ModoConstrucao {
+    const modo = this.construcao.alternarModo();
+    if (this.construcao.ativo && this.mapaAtual) {
+      const metade = this.mapaAtual.tamanho * 0.5;
+      const [gx, gz] = this.obterTileConstrucao(0, 0, true);
+      this.construcao.atualizarPreview(
+        gx,
+        gz,
+        metade,
+        (sx, sz) => this.amostrarMundoCriatura(sx, sz)?.altura ?? 0,
+      );
+      const custo = this.construcao.obterCustoAtual();
+      const disp = this.callbacks.onVerificarDisponivelConstrucao
+        ? this.callbacks.onVerificarDisponivelConstrucao(this.construcao.tipoAtual, custo)
+        : true;
+      this.construcao.definirPreviewInsuficiente(!disp);
+    }
+    this.emitirEstadoConstrucao();
+    return modo;
+  }
+
+  elevarAlturaConstrucao(): number {
+    const h = this.construcao.elevarAltura();
+    if (this.construcao.ativo && this.mapaAtual) {
+      const metade = this.mapaAtual.tamanho * 0.5;
+      const [gx, gz] = this.obterTileConstrucao(0, 0, true);
+      this.construcao.atualizarPreview(
+        gx,
+        gz,
+        metade,
+        (sx, sz) => this.amostrarMundoCriatura(sx, sz)?.altura ?? 0,
+      );
+      const custo = this.construcao.obterCustoAtual();
+      const disp = this.callbacks.onVerificarDisponivelConstrucao
+        ? this.callbacks.onVerificarDisponivelConstrucao(this.construcao.tipoAtual, custo)
+        : true;
+      this.construcao.definirPreviewInsuficiente(!disp);
+    }
+    this.emitirEstadoConstrucao();
+    return h;
+  }
+
+  cancelarSelecaoConstrucao(): void {
+    this.construcao.cancelarSelecao();
+    this.emitirEstadoConstrucao();
+  }
+
+  private obterTileConstrucao(
+    clientX: number,
+    clientY: number,
+    usarCentro: boolean,
+  ): [number, number] {
+    const metade = this.mapaAtual ? this.mapaAtual.tamanho * 0.5 : 0;
+    const tile = this.cameraFP.obterTileNaTela(clientX, clientY, usarCentro);
+    if (tile) return tile;
+    this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+    return [
+      Math.floor(this.cameraFP.posicao.x + this.frenteFPTemp.x * 3.2 + metade),
+      Math.floor(this.cameraFP.posicao.z + this.frenteFPTemp.z * 3.2 + metade),
+    ];
+  }
+
+  /** Liga/desliga o buff da Sopa de Cogumelo Roxa. */
+  definirBuffSopaRoxa(ativo: boolean): void {
+    this.buffSopaRoxaAtivo = ativo;
+  }
+
+  /** Liga/desliga o buff da Geleia de amora (2× regeneração de energia por 1 minuto). */
+  definirBuffGeleiaAmora(ativo: boolean): void {
+    this.buffGeleiaAtivo = ativo;
+    this.atualizarMultiplicadoresEnergia();
+  }
+
+  /** Sincroniza os efeitos ativos do adorno/encantamento equipado no slot de adorno. */
+  definirAdornoEquipado(itemId: TipoItemId | null): void {
+    this.adornoEquipadoId = itemId;
+    this.adornoEfeitos = obterEfeitosAdorno(itemId);
+    this.atualizarMultiplicadorVelocidadeTotal();
+    this.atualizarMultiplicadoresEnergia();
+    if (
+      !this.adornoEfeitos.luzSuaveAoRedor &&
+      !this.luzGuiaAtiva &&
+      this.encantoArmaAtiva !== 'encantamento_luminoso' &&
+      !this.tochaMaoEsquerdaAtiva
+    ) {
+      this.luzTochaMundo.intensity = 0;
+      this.luzTochaMundo.visible = false;
+    }
+  }
+
+  definirEfeitosMagiaAlquimia(opcoes: {
+    encantoArmaAtiva: TipoItemId | null;
+    invisivel: boolean;
+    luzGuia: boolean;
+    modoBarco: boolean;
+    modoMontaria: boolean;
+    bonusDanoForca: number;
+    multDano?: number;
+    multVelocidadeCulinaria?: number;
+    energiaInfinita?: boolean;
+    descontoAtaque?: boolean;
+    modoVoo?: boolean;
+  }): void {
+    this.encantoArmaAtiva = opcoes.encantoArmaAtiva;
+    this.invisivelJogador = opcoes.invisivel;
+    this.luzGuiaAtiva = opcoes.luzGuia;
+    this.bonusDanoForca = opcoes.bonusDanoForca;
+    this.multDanoCulinaria = opcoes.multDano ?? 1;
+    this.descontoAtaqueCulinaria = Boolean(opcoes.descontoAtaque);
+    this.cameraFP.definirEnergiaInfinita(Boolean(opcoes.energiaInfinita));
+    if (opcoes.modoVoo !== undefined) {
+      const modoVooPermitido = Boolean(opcoes.modoVoo);
+      this.cameraFP.definirModoVooPermitido(modoVooPermitido);
+      this.aplicarOtimizacaoVoo(this.modoJogo && this.cameraFP.estaVoando());
+    }
+    const multExtra =
+      (opcoes.modoBarco ? 1.55 : opcoes.modoMontaria ? 1.45 : 1) *
+      (opcoes.multVelocidadeCulinaria ?? 1);
+    this.multVelocidadeExtra = multExtra;
+    this.atualizarMultiplicadorVelocidadeTotal();
+  }
+
+  /**
+   * Alterna a otimização de memória do voo:
+   * - Em voo (`ativo = true`): libera e pula grama, moitas, pedras pequenas, gravetos, frutas e mel de árvores.
+   * - Ao retornar ao chão (`ativo = false`): restaura imediatamente todo o processamento e renderização desses itens.
+   */
+  private aplicarOtimizacaoVoo(ativo: boolean): void {
+    if (this.otimizacaoVooAtiva === ativo) return;
+    this.otimizacaoVooAtiva = ativo;
+    this.coberturaGrama.grupo.visible = !ativo;
+    this.recursosChao.grupo.visible = true;
+    this.nodosColeta.grupoRachaduras.visible = true;
+    this.props.grupo.visible = true;
+    if (ativo) {
+      this.coberturaGrama.limpar(true);
+      this.recursosChao.limparItensChao(true);
+      this.props.limparPequenosEExtrasModoVoo();
+      this.nodosColeta.removerNodosPequenosEExtras((tipo) => this.props.ehTipoPequeno(tipo));
+      this.colisaoProps.removerTiposPequenos();
+      for (const key of Array.from(this.culturasSelvagens.keys())) {
+        this.removerCulturaSelvagem(key, false);
+      }
+      this.ultimaCelulaSelvagem = '';
+    } else if (this.mapaAtual) {
+      const m = this.mapaAtual;
+      const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+      const lotesFiltrados = filtrarLotesPropsForaChunks(
+        this.lotesCenaJanela,
+        this.offsetCenaX,
+        this.offsetCenaZ,
+        this.chunksTerrenoJanelaRemovidos,
+      );
+      this.colisaoProps.definirJanelaInicial(lotesFiltrados, false);
+      this.props.carregarLotes(lotesFiltrados, usarSombras, false);
+      this.nodosColeta.removerChunk('inicial');
+      this.nodosColeta.registrarChunk('inicial', lotesFiltrados, this.props.grupo, this.horaTotalJogo);
+      this.coberturaGrama.carregarMapa(m, this.chunksTerrenoJanelaRemovidos, true);
+      this.recursosChao.carregarMapa(m, lotesFiltrados, this.chunksTerrenoJanelaRemovidos, true);
+      if (this.zonasConstrucao.length > 0) {
+        this.props.ocultarInstanciasEmZonas(this.zonasConstrucao);
+        this.colisaoProps.removerCilindrosPropEmZonas(this.zonasConstrucao, '__janela__');
+      }
+      this.ultimaCelulaSelvagem = '';
+    }
+    this.streaming.definirModoVoo(ativo);
+    this.ceu.definirAlcanceFogVoo(ativo);
+    this.cameraFP.definirFarVoo(ativo);
+    if (this.modoJogo) {
+      const raioEfetivo = calcularRaioRenderEfetivo(this.raioRenderAtual, ativo);
+      this.uniformsAgua.uFogNear.value = ativo ? 220.0 : 84.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, raioEfetivo + (ativo ? 6 : 2));
+    }
+    this.ultimoVisChunkX = Number.NaN;
+    this.ultimoVisChunkZ = Number.NaN;
+  }
+
+  zerarEnergia(): void {
+    this.cameraFP.adicionarEnergia(-9999);
+  }
+
+  definirBonusHabilidades(bonus: BonusHabilidades): void {
+    this.bonusHabilidades = bonus;
+    this.habVelForaCombateMult = bonus.velocidadeForaCombateMult;
+    this.habSentidoPerigo = bonus.sentidoPerigo;
+    this.habSentidoPerigoMult = bonus.sentidoPerigoMult;
+    this.habOlhoCacador = bonus.olhoCacador;
+    this.habOlhoCacadorAlcanceBonus = bonus.olhoCacadorAlcanceBonus;
+    this.criaturas.definirBonusCombateHabilidades({
+      danoNoturnoMult: bonus.danoNoturnoMult,
+      danoChefeMult: bonus.danoChefeMult,
+      ehNoite: this.hora < 6 || this.hora >= 18,
+    });
+    this.criaturas.definirDomadorMult(bonus.domadorMult);
+    this.peixes.definirPescaRaroMult(bonus.pescaRaroMult);
+    this.cameraFP.definirEquilibrioMinPct(bonus.equilibrio ? bonus.equilibrioMinPct : 0);
+    this.atualizarMultiplicadoresEnergia();
+    this.atualizarMultiplicadorVelocidadeTotal();
+    this.ultimoCheckMiraMs = 0;
+  }
+
+  ativarFuriaCombate(duracaoSeg: number, bonusPct: number): void {
+    if (duracaoSeg <= 0 || bonusPct <= 0) return;
+    this.furiaBonusPct = bonusPct;
+    this.furiaAteMs = performance.now() + duracaoSeg * 1000;
+  }
+
+  ativarSangueFrioCombate(duracaoSeg: number, bonusPct: number): void {
+    if (duracaoSeg <= 0 || bonusPct <= 0) return;
+    this.sangueFrioBonusPct = bonusPct;
+    this.sangueFrioAteMs = performance.now() + duracaoSeg * 1000;
+  }
+
+  estaJogadorEmMovimento(): boolean {
+    return this.cameraFP.estaEmMovimento();
+  }
+
+  private obterMultCombateDinamico(consumirFuria = false): number {
+    const agora = performance.now();
+    let mult = 1;
+    if (this.furiaBonusPct > 0 && agora < this.furiaAteMs) {
+      mult *= 1 + this.furiaBonusPct / 100;
+      if (consumirFuria) {
+        this.furiaAteMs = 0;
+      }
+    }
+    if (this.sangueFrioBonusPct > 0 && agora < this.sangueFrioAteMs) {
+      mult *= 1 + this.sangueFrioBonusPct / 100;
+    }
+    return mult;
+  }
+
+  private atualizarMultiplicadorVelocidadeTotal(): void {
+    const emCombate = this.estaEmCombateComInimigoProximo();
+    this.estavaEmCombatePassoLeve = emCombate;
+    const multPassoLeve = !emCombate ? this.habVelForaCombateMult : 1;
+    this.cameraFP.definirMultiplicadorVelocidade(
+      this.adornoEfeitos.multVelocidade * this.multVelocidadeExtra * multPassoLeve,
+    );
+  }
+
+  consumirEnergiaFeitico(custo: number): boolean {
+    return this.cameraFP.consumirEnergia(custo);
+  }
+
+  executarEfeitoAreaMagico(
+    raio: number,
+    dano: number,
+    opcoes?: {
+      lentoSeg?: number;
+      presoSeg?: number;
+      queimaSeg?: number;
+      venenoSeg?: number;
+      corParticula?: number;
+    },
+  ): { acertou: number; matou: number } {
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+    const len = Math.hypot(this.tmpDirCombate.x, this.tmpDirCombate.z) || 1;
+    const ax = px + (this.tmpDirCombate.x / len) * (dano > 0 ? 3.2 : 0);
+    const az = pz + (this.tmpDirCombate.z / len) * (dano > 0 ? 3.2 : 0);
+    const multDin = dano > 0 ? this.obterMultCombateDinamico(true) : 1;
+    const danoFinalMag =
+      dano > 0
+        ? Math.max(
+            1,
+            Math.round(
+              dano *
+                (this.bonusHabilidades?.danoGlobalMult ?? 1) *
+                this.multDanoCulinaria *
+                multDin,
+            ),
+          )
+        : 0;
+    const acertos = this.criaturas.aplicarEfeitoMagicoEmRaio(ax, az, raio, danoFinalMag, opcoes);
+    this.projeteis.emitirImpacto(
+      ax,
+      this.cameraFP.posicao.y - 0.5,
+      az,
+      opcoes?.corParticula ?? 0xf97316,
+      18,
+    );
+    if (acertos.length > 0) {
+      this.processarAcertosCombate(acertos);
+    }
+    return {
+      acertou: acertos.length,
+      matou: acertos.filter((a) => a.morreu).length,
+    };
+  }
+
+  purificarCriaturasProximas(raio = 16): number {
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const qtd = this.criaturas.purificarCristaisEmRaio(px, pz, raio);
+    this.projeteis.emitirImpacto(px, this.cameraFP.posicao.y - 0.4, pz, 0xd8b4fe, 22);
+    return qtd;
+  }
+
+  executarPassoSombrio(dist = 7): void {
+    this.cameraFP.teleportarFrenteCurto(dist);
+    this.projeteis.emitirImpacto(
+      this.cameraFP.posicao.x,
+      this.cameraFP.posicao.y - 0.5,
+      this.cameraFP.posicao.z,
+      0x6366f1,
+      16,
+    );
+  }
+
+  private garantirMalhaCordaGancho(): void {
+    if (this.meshCordaGancho) return;
+    this.matCordaGancho = new THREE.MeshStandardMaterial({
+      color: 0xb68b52,
+      roughness: 0.92,
+      metalness: 0.05,
+    });
+    this.matPontaGancho = new THREE.MeshStandardMaterial({
+      color: 0x525d6d,
+      roughness: 0.38,
+      metalness: 0.78,
+    });
+
+    const geoCorda = new THREE.CylinderGeometry(0.026, 0.026, 1, 8);
+    this.geosGanchoDisposables.push(geoCorda);
+    this.meshCordaGancho = new THREE.Mesh(geoCorda, this.matCordaGancho);
+    this.meshCordaGancho.castShadow = true;
+    this.grupoCordaGancho.add(this.meshCordaGancho);
+
+    const geoHaste = new THREE.CylinderGeometry(0.032, 0.042, 0.24, 6);
+    const geoGarra = new THREE.BoxGeometry(0.24, 0.035, 0.04);
+    this.geosGanchoDisposables.push(geoHaste, geoGarra);
+
+    const haste = new THREE.Mesh(geoHaste, this.matPontaGancho);
+    this.grupoGanchoPonta.add(haste);
+
+    for (let i = 0; i < 3; i++) {
+      const braco = new THREE.Mesh(geoGarra, this.matPontaGancho);
+      braco.rotation.y = (i * Math.PI * 2) / 3;
+      braco.rotation.z = 0.45;
+      braco.position.y = -0.06;
+      this.grupoGanchoPonta.add(braco);
+    }
+    this.grupoCordaGancho.add(this.grupoGanchoPonta);
+  }
+
+  private atualizarVisualCordaGancho(): void {
+    if (!this.cameraFP.estaEmGancho() || !this.modoJogo || this.jogadorMorto) {
+      this.grupoCordaGancho.visible = false;
+      return;
+    }
+    this.garantirMalhaCordaGancho();
+    this.cameraFP.obterOrigemCordaGancho(this.tmpGanchoOrig);
+    this.cameraFP.obterAncoraGancho(this.tmpGanchoAncora);
+    this.tmpGanchoDir.subVectors(this.tmpGanchoAncora, this.tmpGanchoOrig);
+    const dist = this.tmpGanchoDir.length();
+    if (dist < 0.08 || !this.meshCordaGancho) {
+      this.grupoCordaGancho.visible = false;
+      return;
+    }
+    this.tmpGanchoDir.divideScalar(dist);
+    this.tmpGanchoMeio.addVectors(this.tmpGanchoOrig, this.tmpGanchoAncora).multiplyScalar(0.5);
+    this.tmpGanchoQuat.setFromUnitVectors(this.tmpGanchoUp, this.tmpGanchoDir);
+
+    this.meshCordaGancho.position.copy(this.tmpGanchoMeio);
+    this.meshCordaGancho.quaternion.copy(this.tmpGanchoQuat);
+    this.meshCordaGancho.scale.set(1, dist, 1);
+
+    this.grupoGanchoPonta.position.copy(this.tmpGanchoAncora);
+    this.grupoGanchoPonta.quaternion.copy(this.tmpGanchoQuat);
+    this.grupoCordaGancho.visible = true;
+  }
+
+  executarCordaGancho(): boolean {
+    if (!this.modoJogo || this.jogadorMorto || !this.mapaAtual) return false;
+    if (this.cameraFP.estaEmGancho()) return false;
+
+    const ALCANCE_MAX_GANCHO = 10;
+    const cam = this.cameraFP.camera;
+    cam.updateMatrixWorld();
+    cam.getWorldPosition(this.tmpOrigCombate);
+    cam.getWorldDirection(this.tmpDirCombate).normalize();
+
+    let melhorDist = ALCANCE_MAX_GANCHO + 1;
+    let hitX = 0;
+    let hitY = 0;
+    let hitZ = 0;
+    let acertou = false;
+
+    const hitParede = this.construcao.intersecarParedes(
+      this.tmpOrigCombate,
+      this.tmpDirCombate,
+      ALCANCE_MAX_GANCHO,
+    );
+    if (hitParede) {
+      const d = hitParede.distanceTo(this.tmpOrigCombate);
+      if (d >= 0.7 && d <= ALCANCE_MAX_GANCHO && d < melhorDist) {
+        melhorDist = d;
+        hitX = hitParede.x;
+        hitY = hitParede.y;
+        hitZ = hitParede.z;
+        acertou = true;
+      }
+    }
+
+    this.raycasterInteracao.set(this.tmpOrigCombate, this.tmpDirCombate);
+    this.raycasterInteracao.near = 0.7;
+    this.raycasterInteracao.far = ALCANCE_MAX_GANCHO;
+    if (this.grupoTerreno.children.length > 0) {
+      const hitsTerreno = this.raycasterInteracao.intersectObjects(this.grupoTerreno.children, false);
+      if (hitsTerreno.length > 0 && hitsTerreno[0].distance < melhorDist) {
+        melhorDist = hitsTerreno[0].distance;
+        hitX = hitsTerreno[0].point.x;
+        hitY = hitsTerreno[0].point.y;
+        hitZ = hitsTerreno[0].point.z;
+        acertou = true;
+      }
+    }
+
+    // Fallback por amostragem contínua de elevação (cobre blocos próximos/arestas inclinadas até 10 tiles)
+    const limiteMarch = acertou ? Math.min(ALCANCE_MAX_GANCHO, melhorDist) : ALCANCE_MAX_GANCHO;
+    for (let t = 0.7; t <= limiteMarch; t += 0.2) {
+      const px = this.tmpOrigCombate.x + this.tmpDirCombate.x * t;
+      const py = this.tmpOrigCombate.y + this.tmpDirCombate.y * t;
+      const pz = this.tmpOrigCombate.z + this.tmpDirCombate.z * t;
+      const am = this.amostrarMundoCriatura(px, pz);
+      if (!am) continue;
+      if (py <= am.altura + 0.1) {
+        if (t < melhorDist) {
+          melhorDist = t;
+          hitX = px;
+          hitY = Math.max(py, am.altura);
+          hitZ = pz;
+          acertou = true;
+        }
+        break;
+      }
+    }
+
+    if (!acertou) return false;
+
+    // Avança ligeiramente na direção do raio para capturar exatamente o tile/parede travada (limitado a 10 tiles)
+    const tileProbeX = hitX + this.tmpDirCombate.x * 0.35;
+    const tileProbeZ = hitZ + this.tmpDirCombate.z * 0.35;
+    const destX = Math.floor(tileProbeX) + 0.5;
+    const destZ = Math.floor(tileProbeZ) + 0.5;
+    if (!this.streaming.estaDentroLimiteOceanoCosta(destX - this.offsetCenaX, destZ - this.offsetCenaZ)) {
+      return false;
+    }
+
+    const amDest = this.amostrarMundoCriatura(destX, destZ);
+    const soloDest = amDest?.altura ?? hitY;
+    const topoObjDest = this.colisaoProps.obterTopoSobPonto(destX, destZ, Math.max(hitY, soloDest) + 3.0, 0.32);
+    const destY = Math.max(hitY, soloDest, topoObjDest ?? -Infinity);
+    const ancoraY = Math.max(hitY, destY);
+
+    this.cancelarArcoAtivo();
+    this.cancelarPesca();
+    const iniciou = this.cameraFP.iniciarGancho(hitX, ancoraY, hitZ, destX, destY, destZ);
+    if (!iniciou) return false;
+    this.atualizarVisualCordaGancho();
+    return true;
+  }
+
+  obterAlvoLuneta(dist = 42): { mundoX: number; mundoZ: number } {
+    this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+    const len = Math.hypot(this.tmpDirCombate.x, this.tmpDirCombate.z) || 1;
+    const x = this.cameraFP.posicao.x + (this.tmpDirCombate.x / len) * dist - this.offsetCenaX;
+    const z = this.cameraFP.posicao.z + (this.tmpDirCombate.z / len) * dist - this.offsetCenaZ;
+    return { mundoX: x, mundoZ: z };
+  }
+
+  private atualizarMultiplicadoresEnergia(): void {
+    const multGeleia = this.buffGeleiaAtivo ? 2 : 1;
+    this.cameraFP.definirMultiplicadorRegenEnergia(
+      multGeleia *
+        this.adornoEfeitos.multRegenEnergia *
+        (this.bonusHabilidades?.energiaRegenMult ?? 1),
+    );
+  }
+
+  /** Retorna monstros hostis próximos quando Brincos de prata, Luz Guia ou Sentido do Perigo estão ativos. */
+  listarMonstrosProximosAdorno(
+    raio = RAIO_RADAR_MONSTROS_BRINCOS,
+  ): Array<{ mundoX: number; mundoZ: number }> {
+    if (!this.adornoEfeitos.mostraMonstrosMapa && !this.luzGuiaAtiva && !this.habSentidoPerigo) {
+      return [];
+    }
+    const raioEf = Math.round(raio * this.habSentidoPerigoMult);
+    const mx = this.cameraFP.posicao.x - this.offsetCenaX;
+    const mz = this.cameraFP.posicao.z - this.offsetCenaZ;
+    return this.criaturas.listarMonstrosProximos(mx, mz, raioEf);
+  }
+
+  /** Liga/desliga o buff da minhoca (pesca começa em 20% por 1 minuto). */
+  definirBuffMinhoca(ativo: boolean): void {
+    this.buffMinhocaAtivo = ativo;
+  }
+
+  /** Cancela a pesca ativa e esconde a boia na água. */
+  private cancelarPesca(aviso?: string): void {
+    if (!this.pescaAtiva) return;
+    this.pescaAtiva = null;
+    this.boiaPesca.esconder();
+    this.armaFP.definirPescaAtiva(false);
+    this.callbacks.onEstadoPescaChange?.(null);
+    if (aviso) this.callbacks.onAvisoColeta?.(aviso);
+  }
+
+  /** Atravessar um arbusto com espinhos causa dano (com intervalo entre danos). */
+  private verificarEspinhosAoAtravessar(agoraMs: number): void {
+    const espinhos = this.nodosColeta.listarNodosEspinhosAtivos();
+    if (espinhos.length === 0) return;
+    const px = this.cameraFP.posicao.x;
+    const py = this.cameraFP.posicao.y;
+    const pz = this.cameraFP.posicao.z;
+    for (const e of espinhos) {
+      if (Math.abs(py - e.y) > 2.2) continue;
+      const d = Math.hypot(px - e.x, pz - e.z);
+      const res = avaliarPassagemArbustoEspinhos(d, Math.max(0.45, e.raio * 0.8), agoraMs, this.ultimoDanoEspinhosMs);
+      if (res.dano > 0) {
+        this.ultimoDanoEspinhosMs = res.ultimoDanoMs;
+        this.aplicarDanoJogadorSeNaoImune(res.dano, 'Arbusto com espinhos');
+        this.projeteis.emitirImpacto(px, py - 0.8, pz, 0x8a3fd0, 5);
+        return;
+      }
+      if (d <= Math.max(0.45, e.raio * 0.8)) return;
+    }
+  }
+
+  colocarForjaNaFrente(forjaId: string, tipo: TipoForja): { x: number; y: number; z: number; yaw: number } | null {
+    if (!this.modoJogo || !this.mapaAtual) return null;
+    this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+    const fx = this.cameraFP.posicao.x + this.frenteFPTemp.x * 2.6;
+    const fz = this.cameraFP.posicao.z + this.frenteFPTemp.z * 2.6;
+    const am = this.amostrarMundoCriatura(fx, fz);
+    if (!am || am.ehAgua) return null;
+    const yawForja = Math.atan2(this.cameraFP.posicao.x - fx, this.cameraFP.posicao.z - fz);
+    this.forjas.adicionarForja(forjaId, tipo, fx, am.altura, fz, yawForja);
+    this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
+      { x: fx, z: fz, yBase: am.altura, altura: 1.8, raio: 0.92 },
+    ]);
+    if (tipo !== 'barril_fermentacao' && tipo !== 'bancada_alquimia' && tipo !== 'bancada_magia') {
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, forjaId, fx, fz, yawForja)]);
+    }
+    return { x: fx, y: am.altura, z: fz, yaw: yawForja };
+  }
+
+  restaurarForja(forjaId: string, tipo: TipoForja, x: number, y: number, z: number, yaw: number): void {
+    this.forjas.adicionarForja(forjaId, tipo, x, y, z, yaw);
+    this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
+      { x, z, yBase: y, altura: 1.8, raio: 0.92 },
+    ]);
+    if (tipo !== 'barril_fermentacao' && tipo !== 'bancada_alquimia' && tipo !== 'bancada_magia') {
+      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, forjaId, x, z, yaw)]);
+    }
+  }
+
+  exportarEstadoColeta(): {
+    nodosEsgotados: string[];
+    recursosChaoColetados: string[];
+  } {
+    const est = this.nodosColeta.exportarEstado();
+    return {
+      nodosEsgotados: est.esgotados,
+      recursosChaoColetados: this.recursosChao.exportarColetados(),
+    };
+  }
+
+  importarEstadoColeta(dados?: {
+    nodosEsgotados?: string[];
+    recursosChaoColetados?: string[];
+  }): void {
+    if (!dados) return;
+    this.nodosColeta.importarEstado(dados.nodosEsgotados);
+    this.recursosChao.importarColetados(dados.recursosChaoColetados);
+  }
+
+    colocarFornoNaFrente(fornoId: string): boolean {
+    if (!this.modoJogo || !this.mapaAtual) return false;
+    this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+    const fx = this.cameraFP.posicao.x + this.frenteFPTemp.x * 2.4;
+    const fz = this.cameraFP.posicao.z + this.frenteFPTemp.z * 2.4;
+    const am = this.amostrarMundoCriatura(fx, fz);
+    if (!am || am.ehAgua) return false;
+    const yawForno = Math.atan2(this.cameraFP.posicao.x - fx, this.cameraFP.posicao.z - fz);
+    this.fornos.adicionarForno(fornoId, fx, am.altura, fz, yawForno);
+    this.colisaoProps.registrarCilindros(`forno_${fornoId}`, [
+      { x: fx, z: fz, yBase: am.altura, altura: 1.5, raio: 0.72 },
+    ]);
+    this.registrarZonasConstrucao([
+      criarZonaEstacaoConstrucao('forno_tijolos', fornoId, fx, fz, yawForno),
+    ]);
+    return true;
+  }
+
+  definirFornoAtivo(fornoId: string, ativo: boolean): void {
+    this.fornos.definirFornoAtivo(fornoId, ativo);
+  }
+
+  restaurarForno(
+    fornoId: string,
+    x: number,
+    y: number,
+    z: number,
+    yaw: number,
+    ativo: boolean,
+  ): void {
+    this.fornos.adicionarForno(fornoId, x, y, z, yaw);
+    this.fornos.definirFornoAtivo(fornoId, ativo);
+    this.colisaoProps.registrarCilindros(`forno_${fornoId}`, [
+      { x, z, yBase: y, altura: 1.5, raio: 0.72 },
+    ]);
+    this.registrarZonasConstrucao([
+      criarZonaEstacaoConstrucao('forno_tijolos', fornoId, x, z, yaw),
+    ]);
+  }
+
+  listarFornosPosicoes(): Array<{ id: string; x: number; y: number; z: number; yaw: number }> {
+    return this.fornos.listarFornos().map((f) => ({
+      id: f.id,
+      x: f.x,
+      y: f.y,
+      z: f.z,
+      yaw: f.yaw,
+    }));
+  }
+
+  exportarConstrucaoSalva(): EstadoConstrucaoSalva {
+    return this.construcao.exportarEstadoConstrucao();
+  }
+
+  importarConstrucaoSalva(estado: EstadoConstrucaoSalva | null | undefined): void {
+    const colisores = this.construcao.importarEstadoConstrucao(estado);
+    for (let i = 0; i < colisores.length; i++) {
+      this.colisaoProps.registrarCilindros(colisores[i].chaveColisao, colisores[i].cilindros);
+    }
+    this.registrarZonasConstrucao(this.construcao.obterZonasConstrucao());
+  }
+
+  private emitirEstadoConstrucao(): void {
+    const comp = this.construcao.obterComprimentoAtual();
+    const ancorado = this.construcao.ancora !== null;
+    const modo = this.construcao.modo;
+    const custo = this.construcao.obterCustoAtual();
+    this.ultimoCompConstrucao = comp;
+    this.ultimaAncoraConstrucao = ancorado;
+    this.ultimoModoConstrucao = modo;
+    this.ultimoCustoConstrucao = custo;
+    this.callbacks.onEstadoConstrucao?.({
+      ativo: this.construcao.ativo,
+      modo,
+      ancorado,
+      altura: this.construcao.alturaTijolos,
+      comprimento: comp,
+      custo,
+    });
+  }
+
+  /** Verdadeiro quando há monstro hostil vivo perto do jogador (ou perseguindo-o) ou até 3s após acertar um golpe em criatura/animal. */
+  estaEmCombateComInimigoProximo(): boolean {
+    if (!this.modoJogo || this.jogadorMorto) return false;
+    if (performance.now() < this.combatePorAcertoAteMs) return true;
+    return estaEmCombateComInimigoProximo(
+      this.cameraFP.posicao.x,
+      this.cameraFP.posicao.z,
+      this.criaturas.listarHostisParaCombate(),
+    );
+  }
+
+  private aplicarDanoJogadorSeNaoImune(dano: number, fonte: string): void {
+    if (this.cameraFP.estaImuneEsquiva()) return;
+    this.callbacks.onDanoJogador?.(dano, fonte);
+  }
+
+  private estaInimigoVisivelNaTela(
+    x: number,
+    yBase: number,
+    z: number,
+    alturaTotal: number,
+    raioCorpo = 0.45,
+  ): boolean {
+    const cam = this.cameraFP.camera;
+    cam.updateMatrixWorld();
+    cam.getWorldPosition(this.tmpVisCamPos);
+    const dx = x - this.tmpVisCamPos.x;
+    const dz = z - this.tmpVisCamPos.z;
+    const distHoriz = Math.hypot(dx, dz);
+    const latX = distHoriz > 0.05 ? (-dz / distHoriz) * (raioCorpo * 0.85) : 0;
+    const latZ = distHoriz > 0.05 ? (dx / distHoriz) * (raioCorpo * 0.85) : 0;
+    const hTotal = Math.max(0.6, alturaTotal);
+    const fracoes = [0.65, 0.95, 0.35, 1.05];
+    const laterais = [0, -1, 1];
+    // Em corpo a corpo bem próximo, inimigos baixos ficam na metade inferior da tela mesmo olhando reto
+    const margemYInferior = distHoriz <= 2.6 ? 1.55 : 1.02;
+
+    for (let i = 0; i < fracoes.length; i++) {
+      for (let l = 0; l < laterais.length; l++) {
+        const px = x + latX * laterais[l];
+        const py = yBase + hTotal * fracoes[i];
+        const pz = z + latZ * laterais[l];
+        this.tmpVisPonto.set(px, py, pz);
+        this.tmpVisProj.copy(this.tmpVisPonto).project(cam);
+        if (
+          !estaPontoProjetadoVisivelNaTela(
+            this.tmpVisProj.x,
+            this.tmpVisProj.y,
+            this.tmpVisProj.z,
+            margemYInferior,
+          )
+        ) {
+          continue;
+        }
+        this.tmpVisDir.copy(this.tmpVisPonto).sub(this.tmpVisCamPos);
+        const dist = this.tmpVisDir.length();
+        if (dist <= 0.65) return true;
+        this.tmpVisDir.divideScalar(dist);
+
+        if (this.construcao.intersecarParedes(this.tmpVisCamPos, this.tmpVisDir, Math.max(0, dist - 0.35))) {
+          continue;
+        }
+
+        let bloqueadoRelevo = false;
+        for (let s = 1; s <= 4; s++) {
+          const f = s * 0.2;
+          const sx = this.tmpVisCamPos.x + (px - this.tmpVisCamPos.x) * f;
+          const sy = this.tmpVisCamPos.y + (py - this.tmpVisCamPos.y) * f;
+          const sz = this.tmpVisCamPos.z + (pz - this.tmpVisCamPos.z) * f;
+          const am = this.amostrarMundoCriatura(sx, sz);
+          if (am && !am.ehAgua && am.altura > sy + 0.65) {
+            bloqueadoRelevo = true;
+            break;
+          }
+        }
+        if (!bloqueadoRelevo) return true;
+      }
+    }
+    return false;
+  }
+
+  private tratarCliqueEsquerdoEspecial(
+    clientX: number,
+    clientY: number,
+    usarCentro: boolean,
+  ): boolean {
+    if (!this.modoJogo || this.jogadorMorto || !this.mapaAtual) return false;
+
+    // 1. Modo construção: escada vertical de parede OU estrutura linear (parede/plano/rampa)
+    if (this.construcao.ativo) {
+      const itemSel = this.itemModoConstrucao;
+      if (itemSel === null) {
+        // Nenhum item equipado nos atalhos de construção: nada a posicionar.
+        return true;
+      }
+      if (ehEstacaoPosicionavel(itemSel)) {
+        this.atualizarPreviewEstacao();
+        const alvo = this.previewEstacaoAlvo;
+        if (!alvo || !alvo.valido) return true;
+        this.callbacks.onColocarEstacaoConstrucao?.(itemSel, {
+          x: alvo.x,
+          y: alvo.y,
+          z: alvo.z,
+          yaw: alvo.yaw,
+        });
+        this.emitirEstadoConstrucao();
+        return true;
+      }
+      if (this.construcao.tipoAtual === 'escada_madeira_amarrada') {
+        this.atualizarPreviewEscadaNaTela(clientX, clientY, usarCentro);
+        const resEscada = this.construcao.colocarEscadaParede(() => {
+          if (!this.callbacks.onConfirmarConstrucao) return true;
+          return this.callbacks.onConfirmarConstrucao('escada_madeira_amarrada', 1);
+        });
+        if (resEscada.acao === 'construido' && resEscada.zona) {
+          this.registrarZonasConstrucao([resEscada.zona]);
+        }
+        this.emitirEstadoConstrucao();
+        return true;
+      }
+      const [gx, gz] = this.obterTileConstrucao(clientX, clientY, usarCentro);
+      const metade = this.mapaAtual.tamanho * 0.5;
+      const res = this.construcao.cliqueEsquerdo(
+        gx,
+        gz,
+        metade,
+        (sx, sz) => this.amostrarMundoCriatura(sx, sz)?.altura ?? 0,
+        (qtdBlocos, tipo) => {
+          if (!this.callbacks.onConfirmarConstrucao) return true;
+          return this.callbacks.onConfirmarConstrucao(tipo, qtdBlocos);
+        },
+      );
+      if (res.acao === 'construido') {
+        if (res.chaveColisao && res.cilindros) {
+          this.colisaoProps.registrarCilindros(res.chaveColisao, res.cilindros);
+        }
+        if (res.zonas && res.zonas.length > 0) {
+          this.registrarZonasConstrucao(res.zonas);
+        }
+      }
+      this.emitirEstadoConstrucao();
+      return true;
+    }
+
+    // 1a. Interação com forjas de cobre/ferro posicionadas no mundo
+    const alvosForja = this.forjas.obterAlvosRaycast();
+    if (alvosForja.length > 0) {
+      if (usarCentro) {
+        this.ndcInteracao.set(0, 0);
+      } else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ndcInteracao.set(
+          ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+        );
+      }
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      const alvoForja = this.forjas.buscarForjaAlvo(this.raycasterInteracao, 4.6);
+      if (alvoForja) {
+        this.callbacks.onInteragirForja?.(alvoForja.id);
+        return true;
+      }
+    }
+
+    // 1a2. Interação com a Loja da vila (balcão/janela aberta)
+    if (this.vila.ativa && this.vila.posicaoBalcaoLoja && this.vila.alvosInteracaoLoja.length > 0) {
+      const b = this.vila.posicaoBalcaoLoja;
+      const dlx = this.cameraFP.posicao.x - b.x;
+      const dlz = this.cameraFP.posicao.z - b.z;
+      if (dlx * dlx + dlz * dlz <= 5.2 * 5.2) {
+        if (usarCentro) {
+          this.ndcInteracao.set(0, 0);
+        } else {
+          const rect = this.renderer.domElement.getBoundingClientRect();
+          this.ndcInteracao.set(
+            ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+            -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+          );
+        }
+        this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+        this.raycasterInteracao.far = 5.4;
+        const hitsLoja = this.raycasterInteracao.intersectObjects(this.vila.alvosInteracaoLoja, false);
+        if (hitsLoja.length > 0) {
+          this.callbacks.onInteragirLojaVila?.();
+          return true;
+        }
+      }
+    }
+
+    // 1a-missao. Interação com NPC de Missão de Evento, aldeão da outra vila ou item perdido
+    {
+      if (usarCentro) {
+        this.ndcInteracao.set(0, 0);
+      } else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ndcInteracao.set(
+          ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+        );
+      }
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      const npcAlvo = this.criaturas.buscarNpcMissaoAlvo(
+        this.raycasterInteracao.ray.origin,
+        this.raycasterInteracao.ray.direction,
+        4.6,
+      );
+      if (npcAlvo) {
+        if (npcAlvo.tipo === 'vendedor_cidade') {
+          this.callbacks.onInteragirLojaCidade?.(npcAlvo.cidadeId, npcAlvo.cidadeNome);
+        } else if (npcAlvo.tipo === 'npc_ajudante') {
+          this.callbacks.onInteragirNpcAjudante?.(npcAlvo.vilaId, npcAlvo.ajudanteId);
+        } else if (npcAlvo.tipo === 'npc_agricultor') {
+          this.callbacks.onInteragirNpcAgricultor?.(npcAlvo.vilaId);
+        } else if (npcAlvo.tipo === 'npc_necromante') {
+          if (!this.criaturas.ehCasaNecromanteHostil(npcAlvo.casaId)) {
+            this.callbacks.onInteragirNpcNecromante?.(npcAlvo.casaId);
+          }
+        } else if (npcAlvo.tipo === 'npc_missao_evento') {
+          this.callbacks.onInteragirNpcMissaoEvento?.(npcAlvo.vilaId);
+        } else {
+          this.callbacks.onInteragirNpcOutraVila?.();
+        }
+        return true;
+      }
+      if (
+        this.itemPerdidoAtivo &&
+        this.grupoItemPerdido.visible &&
+        performance.now() >= this.combatePorAcertoAteMs
+      ) {
+        const ip = this.itemPerdidoAtivo;
+        const distIp = Math.hypot(
+          this.cameraFP.posicao.x - ip.sx,
+          this.cameraFP.posicao.z - ip.sz,
+        );
+        if (distIp <= 4.0) {
+          this.maoColetandoFP?.disparar();
+          this.callbacks.onColetarItemPerdidoMissao?.();
+          return true;
+        }
+      }
+    }
+
+        // 1b. Interação com fornos de tijolos simples posicionados no mundo
+    const alvosForno = this.fornos.obterAlvosInteracao();
+    if (alvosForno.length > 0) {
+      if (usarCentro) {
+        this.ndcInteracao.set(0, 0);
+      } else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ndcInteracao.set(
+          ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+        );
+      }
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      this.raycasterInteracao.far = 4.6;
+      const hitsForno = this.raycasterInteracao.intersectObjects(alvosForno, false);
+      if (hitsForno.length > 0) {
+        const fornoId = hitsForno[0].object.userData.fornoId as string | undefined;
+        if (fornoId) {
+          this.callbacks.onInteragirForno?.(fornoId);
+          return true;
+        }
+      }
+    }
+
+    // 2. Interação com saco de dormir, fogueira ou baú (inicial ou posicionado)
+    if (this.acampamento.ativo || this.acampamento.temObjetosColocados()) {
+      if (usarCentro) {
+        this.ndcInteracao.set(0, 0);
+      } else {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.ndcInteracao.set(
+          ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+          -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+        );
+      }
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      this.raycasterInteracao.far = 4.2;
+      const hits = this.raycasterInteracao.intersectObjects(
+        this.acampamento.obterAlvosInteracao(),
+        false,
+      );
+      if (hits.length > 0) {
+        const tipo = hits[0].object.userData.interacao;
+        if (tipo === 'bau_teste') {
+          const bauId = (hits[0].object.userData.bauId as string | undefined) ?? 'inicial';
+          const bauPos = this.acampamento.obterPosicaoBauPorId(bauId);
+          if (bauPos) {
+            const dbX = this.cameraFP.posicao.x - bauPos.x;
+            const dbZ = this.cameraFP.posicao.z - bauPos.z;
+            if (dbX * dbX + dbZ * dbZ <= 2.55 * 2.55) {
+              this.callbacks.onInteragirBau?.(bauId);
+              return true;
+            }
+          }
+        }
+        if (tipo === 'fogueira') {
+          const fogueiraId = (hits[0].object.userData.fogueiraId as string | undefined) ?? 'inicial';
+          const fogPos = this.acampamento.obterPosicaoFogueiraPorId(fogueiraId);
+          if (fogPos) {
+            const dfX = this.cameraFP.posicao.x - fogPos.x;
+            const dfZ = this.cameraFP.posicao.z - fogPos.z;
+            if (dfX * dfX + dfZ * dfZ <= 2.65 * 2.65) {
+              this.callbacks.onInteragirFogueira?.(fogueiraId, this.obterEstadoFogueira(fogueiraId));
+              return true;
+            }
+          }
+        }
+        if (tipo === 'saco_dormir') {
+          const sacoId = (hits[0].object.userData.sacoId as string | undefined) ?? 'inicial';
+          const sacoPos = this.acampamento.obterPosicaoSacoPorId(sacoId);
+          if (sacoPos) {
+            const dsX = this.cameraFP.posicao.x - sacoPos.x;
+            const dsZ = this.cameraFP.posicao.z - sacoPos.z;
+            if (dsX * dsX + dsZ * dsZ <= 2.45 * 2.45) {
+              this.callbacks.onInteragirSacoDormir?.(sacoId);
+              return true;
+            }
+          }
+        }
+        if (tipo === 'casa_dormir') {
+          const casaId = (hits[0].object.userData.casaId as string | undefined) ?? '';
+          const portaPos = casaId ? this.acampamento.obterPosicaoPortaCasaPorId(casaId) : null;
+          if (portaPos) {
+            const dcX = this.cameraFP.posicao.x - portaPos.x;
+            const dcZ = this.cameraFP.posicao.z - portaPos.z;
+            if (dcX * dcX + dcZ * dcZ <= 2.65 * 2.65) {
+              this.callbacks.onInteragirCasaDormir?.(casaId);
+              return true;
+            }
+          }
+        }
+        if (tipo === 'tenda_dormir') {
+          const tendaId = (hits[0].object.userData.tendaId as string | undefined) ?? '';
+          const tendaPos = tendaId ? this.acampamento.obterPosicaoTendaPorId(tendaId) : null;
+          if (tendaPos) {
+            const dtX = this.cameraFP.posicao.x - tendaPos.x;
+            const dtZ = this.cameraFP.posicao.z - tendaPos.z;
+            if (dtX * dtX + dtZ * dtZ <= 3.35 * 3.35) {
+              this.callbacks.onInteragirTendaDormir?.(tendaId);
+              return true;
+            }
+          }
+        }
+        if (tipo === 'gaiola_grande') {
+          const gaiolaId = (hits[0].object.userData.gaiolaId as string | undefined) ?? '';
+          const gaiolaPos = gaiolaId ? this.acampamento.obterPosicaoGaiolaPorId(gaiolaId) : null;
+          const gaiolaEst = gaiolaId ? this.gaiolasEstado.get(gaiolaId) : null;
+          if (gaiolaPos && gaiolaEst) {
+            const dgX = this.cameraFP.posicao.x - gaiolaPos.x;
+            const dgZ = this.cameraFP.posicao.z - gaiolaPos.z;
+            if (dgX * dgX + dgZ * dgZ <= 3.25 * 3.25) {
+              this.callbacks.onInteragirGaiola?.({ ...gaiolaEst });
+              return true;
+            }
+          }
+        }
+      }
+    }
+
+    if (usarCentro) {
+      this.ndcInteracao.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.ndcInteracao.set(
+        ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+    }
+    const bauRuinaClique = this.buscarBauRuinaNaMira();
+    if (bauRuinaClique) {
+      this.callbacks.onInteragirBau?.(bauRuinaClique);
+      return true;
+    }
+
+    // 2a-combate. Em combate com inimigo por perto, o clique ataca em vez de coletar
+    // (itens do chão, mato, árvores/rochas/arbustos e terra com pá).
+    const emCombateClique =
+      decidirAcaoCliquePrincipal(true, this.estaEmCombateComInimigoProximo()) === 'atacar';
+
+    // 2b. Coleta manual de recursos simples no chão (pedregulho, graveto ou grama)
+    if (usarCentro) {
+      this.ndcInteracao.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.ndcInteracao.set(
+        ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+    }
+    this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+    const raioOrig = this.raycasterInteracao.ray.origin;
+    const raioDir = this.raycasterInteracao.ray.direction;
+
+    // 2a-corda. Laçar animal não-hostil, prender em árvore/cerca da vila ou desamarrar animal preso
+    {
+      const alvoPassivo = this.criaturas.buscarPassivoAlvo(raioOrig, raioDir, 4.2);
+      if (
+        alvoPassivo?.amarrado &&
+        (!this.armaEquipadaAtual || this.armaEquipadaAtual === 'corda')
+      ) {
+        const resSoltar = this.criaturas.desamarrarAnimal(alvoPassivo.uid);
+        if (resSoltar.ok) {
+          this.maoColetandoFP?.disparar();
+          this.callbacks.onDevolverCordaDesamarrada?.();
+          this.callbacks.onAvisoColeta?.(`${resSoltar.nome} solto(a) da corda.`);
+          this.ultimoCheckMiraMs = 0;
+          return true;
+        }
+      }
+      if (this.armaEquipadaAtual === 'corda') {
+        const lacado = this.criaturas.obterAnimalLacadoPeloJogador();
+        if (lacado) {
+          const destinoCorda = this.buscarDestinoAmarrarCorda(raioOrig, raioDir);
+          if (destinoCorda) {
+            const resPrender = this.criaturas.prenderAnimalLacadoEm(
+              destinoCorda.x,
+              destinoCorda.y,
+              destinoCorda.z,
+            );
+            if (resPrender.ok) {
+              this.maoColetandoFP?.disparar();
+              this.callbacks.onConsumirCordaEquipada?.();
+              this.callbacks.onAvisoColeta?.(
+                `${resPrender.nome} preso(a) ${destinoCorda.destino === 'cerca' ? 'na cerca da vila' : 'na árvore'}!`,
+              );
+              this.ultimoCheckMiraMs = 0;
+              return true;
+            }
+          }
+        }
+        if (alvoPassivo && !alvoPassivo.amarrado) {
+          if (alvoPassivo.lacado) {
+            this.criaturas.soltarLacoJogador();
+            this.callbacks.onAvisoColeta?.(`Você soltou ${alvoPassivo.nome}.`);
+            this.ultimoCheckMiraMs = 0;
+            return true;
+          }
+          const resLaco = this.criaturas.lacarAnimalPeloJogador(alvoPassivo.uid);
+          if (resLaco.ok) {
+            this.maoColetandoFP?.disparar();
+            this.callbacks.onAvisoColeta?.(
+              `${resLaco.nome} laçado(a)! Clique em uma árvore ou cerca de vila para prender.`,
+            );
+            this.ultimoCheckMiraMs = 0;
+            return true;
+          }
+        }
+      }
+    }
+
+    const alvoDrop = emCombateClique ? null : this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
+    if (alvoDrop) {
+      const aceito = this.callbacks.onColetarDrop
+        ? this.callbacks.onColetarDrop(alvoDrop.itemId, alvoDrop.quantidade)
+        : true;
+      if (aceito) {
+        this.maoColetandoFP?.disparar();
+        this.recursosChao.coletarDrop(alvoDrop.id);
+        this.ultimoCheckMiraMs = 0;
+      }
+      return true;
+    }
+
+    const alvoPeixeMorto = emCombateClique ? null : this.peixes.buscarPeixeMortoAlvo(raioOrig, raioDir, 4.4);
+    if (alvoPeixeMorto) {
+      const aceito = this.callbacks.onColetarPeixeMorto
+        ? this.callbacks.onColetarPeixeMorto(alvoPeixeMorto.quantidadePeixe)
+        : true;
+      if (aceito) {
+        this.maoColetandoFP?.disparar();
+        this.peixes.coletarPeixeMorto(alvoPeixeMorto.id);
+        this.ultimoCheckMiraMs = 0;
+      }
+      return true;
+    }
+
+    // 2b-veg. Colheita de vegetais maduros nas hortas das vilas ou vegetais selvagens raros
+    if (!emCombateClique) {
+      const alvosVegVila = this.obterTodosAlvosColheitaVilas();
+      if (alvosVegVila.length > 0) {
+        this.raycasterInteracao.far = 4.2;
+        const hitsVeg = this.raycasterInteracao.intersectObjects(alvosVegVila, false);
+        if (hitsVeg.length > 0) {
+          const ud = hitsVeg[0].object.userData as {
+            vilaId: string;
+            plantacaoId: string;
+            celulaIdx: number;
+            cultura: TipoItemId;
+          };
+          const aceito = this.callbacks.onColherCulturaVila
+            ? this.callbacks.onColherCulturaVila(ud.vilaId, ud.plantacaoId, ud.celulaIdx, ud.cultura)
+            : true;
+          if (aceito) {
+            this.maoColetandoFP?.disparar();
+            this.ultimoCheckMiraMs = 0;
+          }
+          return true;
+        }
+      }
+
+      if (this.culturasSelvagens.size > 0) {
+        const hitsSelv = this.raycasterInteracao.intersectObjects(
+          Array.from(this.culturasSelvagens.values(), (v) => v.hit),
+          false,
+        );
+        if (hitsSelv.length > 0) {
+          const ud = hitsSelv[0].object.userData as { key: string; cultura: TipoItemId };
+          const aceito = this.callbacks.onColherCulturaSelvagem
+            ? this.callbacks.onColherCulturaSelvagem(ud.cultura)
+            : true;
+          if (aceito) {
+            this.maoColetandoFP?.disparar();
+            this.removerCulturaSelvagem(ud.key, true);
+            this.ultimoCheckMiraMs = 0;
+          }
+          return true;
+        }
+      }
+    }
+
+    // Se o jogador está segurando machado, picareta ou martelo e mirando em uma árvore/rocha/veio,
+    // prioriza acertar o nodo em vez de arrancar mato ou pegar pedregulho no chão!
+    const defTool = this.armaEquipadaAtual ? CATALOGO_ITENS[this.armaEquipadaAtual] : null;
+    const segurandoFerramentaPesada =
+      defTool?.tipoFerramenta === 'machado' ||
+      defTool?.tipoFerramenta === 'picareta' ||
+      defTool?.tipoFerramenta === 'martelo';
+    const alvoNodo = emCombateClique ? null : this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 4.3);
+
+    if (!emCombateClique && (!segurandoFerramentaPesada || !alvoNodo)) {
+      const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
+      if (alvoRec) {
+        const aceito = this.callbacks.onColetarRecursoChao
+          ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
+          : true;
+        if (aceito) {
+          this.maoColetandoFP?.disparar();
+          this.recursosChao.coletarRecurso(alvoRec.id);
+          this.ultimoCheckMiraMs = 0;
+        }
+        return true;
+      }
+
+      const alvoGrama = this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
+      if (alvoGrama) {
+        const aceito = this.callbacks.onColetarGrama
+          ? this.callbacks.onColetarGrama()
+          : true;
+        if (aceito) {
+          this.maoColetandoFP?.disparar();
+          this.coberturaGrama.coletarGrama(alvoGrama.id);
+          this.ultimoCheckMiraMs = 0;
+        }
+        return true;
+      }
+    }
+
+    // 2c. Coleta ativa em árvores, rochas grandes, veios de minério e arbustos (incluindo espinhos)
+    if (alvoNodo) {
+      const agoraMs = performance.now();
+      const paramsArma = obterParametrosAtaqueArma(this.armaEquipadaAtual);
+      if (agoraMs < this.proxAtaquePermitidoMs) {
+        return true;
+      }
+      const aval = avaliarColetaNodo(alvoNodo.tipo, this.armaEquipadaAtual);
+      if (aval.danoJogador > 0) {
+        this.aplicarDanoJogadorSeNaoImune(aval.danoJogador, aval.causaDano ?? 'Arbusto com espinhos');
+        if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
+        this.projeteis.emitirImpacto(alvoNodo.x, alvoNodo.y + 0.55, alvoNodo.z, 0xd93848, 8);
+        return true;
+      }
+      if (!aval.permitido) {
+        if (aval.aviso) this.callbacks.onAvisoColeta?.(aval.aviso);
+        return true;
+      }
+      if (this.callbacks.onVerificarEspacoNodo) {
+        const extrasPreview = obterExtrasVisuaisArvore(
+          alvoNodo.tipo,
+          alvoNodo.x - alvoNodo.offsetX,
+          alvoNodo.z - alvoNodo.offsetZ,
+        );
+        const dropsPreview = calcularDropsColetaNodo(alvoNodo.tipo, this.armaEquipadaAtual, 0.5, extrasPreview);
+        if (!this.callbacks.onVerificarEspacoNodo(dropsPreview)) {
+          this.proxAtaquePermitidoMs = agoraMs + 320;
+          return true;
+        }
+      }
+      const custoNodo = custoEnergiaComBuffSopaRoxa(
+        paramsArma.custoEnergia,
+        this.buffSopaRoxaAtivo,
+        classificarTrabalhoNodo(alvoNodo.tipo),
+      );
+      if (!this.cameraFP.consumirEnergia(custoNodo)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para agir.');
+        return true;
+      }
+      const velColeta = this.bonusHabilidades
+        ? calcularMultVelocidadeColeta(this.bonusHabilidades, this.armaEquipadaAtual)
+        : 1;
+      this.proxAtaquePermitidoMs = agoraMs + (paramsArma.cooldownSeg * 1000) / velColeta;
+      const catNodo = obterInfoNodoColeta(alvoNodo.tipo)?.categoria;
+      const ehMoitaOuCogumelo =
+        catNodo === 'moita' ||
+        catNodo === 'moita_frutas' ||
+        catNodo === 'moita_espinhos' ||
+        catNodo === 'cogumelo';
+      const usaFoice = ehFoice(this.armaEquipadaAtual);
+      const usarMaoColeta = !this.armaEquipadaAtual || (ehMoitaOuCogumelo && !usaFoice);
+
+      let animOk = false;
+      if (usarMaoColeta) {
+        this.maoColetandoFP?.disparar();
+        animOk = true;
+      } else {
+        animOk = this.armaFP.dispararAtaque(velColeta);
+      }
+
+      if (animOk) {
+        // Durabilidade só gasta quando uma ferramenta foi de fato usada em um recurso válido
+        if (!usarMaoColeta && this.armaEquipadaAtual) this.callbacks.onAtaqueArma?.();
+
+        const corPart =
+          alvoNodo.tipo === 'veio_cobre'
+            ? 0xf07822
+            : alvoNodo.tipo === 'veio_ouro'
+              ? 0xffd54f
+              : alvoNodo.tipo === 'veio_prata'
+                ? 0xeef5ff
+                : alvoNodo.tipo === 'veio_ferro'
+                  ? 0x8ba1bf
+                  : alvoNodo.tipo === 'veio_carvao'
+                    ? 0x22262e
+                    : alvoNodo.tipo === 'cristal_sombrio'
+                      ? 0xc084fc
+                      : ehMoitaOuCogumelo
+                        ? 0x52a84c
+                        : 0xb88652;
+        const ehMetal =
+          alvoNodo.tipo === 'veio_cobre' ||
+          alvoNodo.tipo === 'veio_ferro' ||
+          alvoNodo.tipo === 'veio_prata' ||
+          alvoNodo.tipo === 'veio_ouro' ||
+          alvoNodo.tipo === 'veio_minerio';
+
+        // Sincroniza impacto (som + rachadura), faíscas pós-colisão e coleta ao término da animação
+        const tempoImpacto = (usarMaoColeta ? 0.30 : usaFoice ? 0.40 : 0.38) / velColeta;
+        const tempoFaisca = tempoImpacto + 0.04 / velColeta;
+        const tempoFim = (usarMaoColeta ? 0.65 : usaFoice ? 0.76 : 0.72) / velColeta;
+
+        // Evita acumular múltiplos golpes pendentes caso o golpe anterior já esteja derrubando o nodo
+        const jaTemFatal = this.golpesPendentes.some((g) => g.nodoId === alvoNodo.id && g.esgotou);
+        if (!jaTemFatal) {
+          this.golpesPendentes.push({
+            nodoId: alvoNodo.id,
+            tipo: alvoNodo.tipo,
+            arma: usarMaoColeta ? null : this.armaEquipadaAtual,
+            danoAoNodo: aval.danoAoNodo,
+            x: alvoNodo.x,
+            y: alvoNodo.y + Math.min(1.1, alvoNodo.altura * 0.45),
+            z: alvoNodo.z,
+            decorrido: 0,
+            tempoImpacto,
+            tempoFaisca,
+            tempoFim,
+            impactoFeito: false,
+            faiscaFeita: false,
+            esgotou: false,
+            corPart,
+            ehMetal,
+          });
+        }
+        this.ultimoCheckMiraMs = 0;
+      }
+      return true;
+    }
+
+    // 3. Coleta de terra seca com a pá de madeira apontando para um chão de terra
+    if (!emCombateClique && this.armaEquipadaAtual === 'pa_madeira') {
+      const tileTerra = this.obterTileTerraAlcancavel(clientX, clientY, usarCentro);
+      if (tileTerra) {
+        const agoraMs = performance.now();
+        const paramsPa = obterParametrosAtaqueArma('pa_madeira');
+        if (agoraMs < this.proxAtaquePermitidoMs) return true;
+        if (!this.cameraFP.consumirEnergia(paramsPa.custoEnergia)) {
+          this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para agir.');
+          return true;
+        }
+        const velPa = this.bonusHabilidades?.coletaVelMult ?? 1;
+        this.proxAtaquePermitidoMs = agoraMs + (paramsPa.cooldownSeg * 1000) / velPa;
+        if (this.armaFP.dispararAtaque(velPa)) {
+          this.callbacks.onAtaqueArma?.();
+          this.callbacks.onColetarTerra?.(tileTerra[0], tileTerra[1]);
+        }
+        return true;
+      }
+    }
+
+    // 3b. Vara de pesca simples: lança/recolhe boia em tile de água (até 3 tiles) com peixe vivo
+    if (!emCombateClique && this.armaEquipadaAtual === 'vara_pesca_simples') {
+      if (this.pescaAtiva) {
+        this.cancelarPesca('Pesca cancelada.');
+        return true;
+      }
+      const alvoAgua = this.obterTileAguaAlcancavel(clientX, clientY, usarCentro);
+      if (!alvoAgua) {
+        this.callbacks.onAvisoColeta?.('Aponte para um tile de água a até 3 tiles.');
+        return true;
+      }
+      const m = this.mapaAtual;
+      if (!m) return true;
+      const metade = m.tamanho * 0.5;
+      if (!this.peixes.temPeixeVivoNoTile(alvoAgua.gx, alvoAgua.gz, metade)) {
+        this.callbacks.onAvisoColeta?.('Nenhum peixe nadando neste tile!');
+        return true;
+      }
+      const agoraMs = performance.now();
+      const paramsVara = obterParametrosAtaqueArma('vara_pesca_simples');
+      if (agoraMs < this.proxAtaquePermitidoMs) return true;
+      if (!this.cameraFP.consumirEnergia(paramsVara.custoEnergia)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para pescar.');
+        return true;
+      }
+      this.proxAtaquePermitidoMs = agoraMs + paramsVara.cooldownSeg * 1000;
+      const comMinhoca = this.buffMinhocaAtivo;
+      const chance = chanceInicialPesca(comMinhoca);
+      this.pescaAtiva = {
+        gx: alvoAgua.gx,
+        gz: alvoAgua.gz,
+        cx: alvoAgua.cx,
+        cz: alvoAgua.cz,
+        nivelAgua: alvoAgua.nivelAgua,
+        origemX: this.cameraFP.posicao.x,
+        origemZ: this.cameraFP.posicao.z,
+        timerSeg: 0,
+        chance,
+        comMinhoca,
+      };
+      this.boiaPesca.mostrar(alvoAgua.cx, alvoAgua.nivelAgua, alvoAgua.cz);
+      this.armaFP.dispararAtaque();
+      this.armaFP.definirPescaAtiva(true);
+      this.projeteis.emitirImpacto(alvoAgua.cx, alvoAgua.nivelAgua + 0.03, alvoAgua.cz, 0x9bdaf5, 8);
+      this.callbacks.onEstadoPescaChange?.({ ativo: true, chance, comMinhoca });
+      this.ultimoCheckMiraMs = 0;
+      return true;
+    }
+
+    // 4. Golpe / disparo com a arma equipada em primeira pessoa (ou soco desarmado se houver inimigo à frente)
+    const agoraMs = performance.now();
+    const paramsArma = obterParametrosAtaqueArma(this.armaEquipadaAtual);
+    if (agoraMs < this.proxAtaquePermitidoMs) {
+      return true;
+    }
+
+    if (this.armaEquipadaAtual) {
+      const arma = this.armaEquipadaAtual;
+      const defArma = CATALOGO_ITENS[arma];
+      const ehNoite = this.ceu.estado.fatorNoite >= 0.5;
+      const dano = calcularDanoComAdorno(
+        1 + (defArma?.danoBonus ?? 0),
+        this.adornoEquipadoId,
+        ehNoite,
+      );
+      const ehArco = arma === 'arco_simples' || arma === 'arco_ferro';
+
+      if (ehArco) {
+        const temFlecha = this.callbacks.onVerificarFlecha ? this.callbacks.onVerificarFlecha() : true;
+        if (!temFlecha) {
+          this.callbacks.onAvisoColeta?.('Sem flechas! Fabrique flechas na Mesa de Artesanato.');
+          return true;
+        }
+        const temEnergia = this.cameraFP.obterEnergia() >= paramsArma.custoEnergia;
+        if (!temEnergia) {
+          this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para puxar o arco.');
+          return true;
+        }
+        this.estadoArco = iniciarPuxadaArco(this.estadoArco, arma, temFlecha, temEnergia);
+        this.armaFP.definirTensaoArco(this.estadoArco.tensao);
+        if (Math.abs(this.estadoArco.tensao - this.ultimaTensaoArcoEmitida) > 0.01) {
+          this.ultimaTensaoArcoEmitida = this.estadoArco.tensao;
+          this.callbacks.onTensaoArcoChange?.(this.estadoArco.tensao);
+        }
+        return true;
+      }
+
+      if (arma === 'tesoura_la') {
+        this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+        this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+        const alvoOvelha = this.criaturas.buscarOvelhaAlvo(this.tmpOrigCombate, this.tmpDirCombate, 3.8);
+        if (alvoOvelha) {
+          if (!this.armaFP.podeDispararAtaque()) return true;
+          this.proxAtaquePermitidoMs = agoraMs + 420;
+          this.armaFP.dispararAtaque();
+          if (!alvoOvelha.comLa) {
+            this.callbacks.onAvisoColeta?.('Essa ovelha ainda está sem lã. Aguarde a lã crescer.');
+            return true;
+          }
+          const res = this.criaturas.tosquiarOvelha(alvoOvelha.uid, this.horasDecorridasMundo);
+          if (res.ok) {
+            this.projeteis.emitirImpacto(res.x, res.y + 0.65, res.z, 0xf4efe4, 14);
+            this.callbacks.onTosquiarOvelha?.(res.qtdLa);
+          }
+          return true;
+        }
+      }
+
+      if (arma === 'corda') {
+        return true;
+      }
+
+      if (!this.armaFP.podeDispararAtaque()) {
+        return true;
+      }
+      let custoAtaque =
+        this.encantoArmaAtiva === 'encantamento_sereno'
+          ? Math.max(1, Math.round(paramsArma.custoEnergia * 0.8))
+          : paramsArma.custoEnergia;
+      if (this.descontoAtaqueCulinaria) {
+        custoAtaque = Math.max(1, Math.round(custoAtaque * 0.7));
+      }
+      const cooldownAtaque =
+        this.encantoArmaAtiva === 'encantamento_veloz'
+          ? paramsArma.cooldownSeg * 0.75
+          : paramsArma.cooldownSeg;
+      if (!this.cameraFP.consumirEnergia(custoAtaque)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atacar.');
+        return true;
+      }
+      this.proxAtaquePermitidoMs = agoraMs + cooldownAtaque * 1000;
+
+      if (this.armaFP.dispararAtaque()) {
+        const ehLanca = arma.startsWith('lanca_');
+        const temAlcance = Boolean(defArma?.aplicacoes?.some((a) => a.tipo === 'alcance'));
+        const alcance = ehLanca ? 3.5 : temAlcance ? 3.2 : 2.3;
+        const ehEstocada = ehLanca || arma === 'adaga' || arma === 'adaga_ferro';
+        const raioGolpe = ehEstocada ? 0.25 : 0.34;
+        const tempoImpacto = ehLanca ? 0.22 : arma === 'adaga' || arma === 'adaga_ferro' ? 0.19 : 0.24;
+        const danoComBuff = dano + this.bonusDanoForca;
+        const danoEncanto =
+          this.encantoArmaAtiva === 'encantamento_sombrio'
+            ? Math.max(1, Math.round(danoComBuff * 1.4))
+            : danoComBuff;
+        const ehNoite = this.hora < 6 || this.hora >= 18;
+        const multEspadaLunar = arma === 'espada_lunar' && ehNoite ? 2 : 1;
+        const multHabsCorpo =
+          (this.bonusHabilidades?.danoCorpoMult ?? 1) *
+          (this.bonusHabilidades?.danoGlobalMult ?? 1) *
+          this.obterMultCombateDinamico(true);
+        const danoFinal =
+          this.multDanoCulinaria !== 1 || multEspadaLunar !== 1 || multHabsCorpo !== 1
+            ? Math.max(
+                1,
+                Math.round(danoEncanto * this.multDanoCulinaria * multEspadaLunar * multHabsCorpo),
+              )
+            : danoEncanto;
+        this.ataquesCorpoACorpoPendentes.push({
+          arma,
+          ehLanca,
+          alcance,
+          raioGolpe,
+          dano: danoFinal,
+          forcaEmpurrao: 6.0,
+          decorrido: 0,
+          tempoImpacto,
+        });
+      }
+      return true;
+    }
+
+    // Soco desarmado: só dispara se houver criatura no alcance E energia/animação disponíveis (nunca anima ou pisca sem executar!)
+    this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+    this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+    const temAlvoMao = this.criaturas.temCriaturaAlcancavelNoGolpe(
+      this.tmpOrigCombate,
+      this.tmpDirCombate,
+      2.2,
+      0.25,
+    );
+    if (temAlvoMao) {
+      if (!this.armaFP.podeDispararColetaMao()) {
+        return true;
+      }
+      if (!this.cameraFP.consumirEnergia(paramsArma.custoEnergia)) {
+        this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para atacar.');
+        return true;
+      }
+      this.proxAtaquePermitidoMs = agoraMs + paramsArma.cooldownSeg * 1000;
+      if (this.armaFP.dispararColetaMao()) {
+        const danoSoco = Math.max(
+          1,
+          Math.round(this.multDanoCulinaria * this.obterMultCombateDinamico(true)),
+        );
+        this.ataquesCorpoACorpoPendentes.push({
+          arma: null,
+          ehLanca: false,
+          alcance: 2.2,
+          raioGolpe: 0.25,
+          dano: danoSoco,
+          forcaEmpurrao: 4.5,
+          decorrido: 0,
+          tempoImpacto: 0.18,
+        });
+      }
+      return true;
+    }
+
+    return false;
+  }
+
+  private processarAcertosCombate(acertos: ResultadoAtaque[]): void {
+    if (acertos.length > 0) {
+      this.combatePorAcertoAteMs = performance.now() + 3000;
+      this.ultimoCheckMiraMs = 0;
+    }
+    for (let i = 0; i < acertos.length; i++) {
+      const r = acertos[i];
+      if (!r.morreu && this.encantoArmaAtiva) {
+        if (this.encantoArmaAtiva === 'encantamento_igneo') {
+          this.criaturas.aplicarEfeitoMagicoEmRaio(r.x, r.z, 0.8, 0, { queimaSeg: 3 });
+        } else if (this.encantoArmaAtiva === 'encantamento_gelido') {
+          this.criaturas.aplicarEfeitoMagicoEmRaio(r.x, r.z, 0.8, 0, { lentoSeg: 4 });
+        } else if (this.encantoArmaAtiva === 'encantamento_venenoso') {
+          this.criaturas.aplicarEfeitoMagicoEmRaio(r.x, r.z, 0.8, 0, { venenoSeg: 5 });
+        }
+      }
+      this.projeteis.emitirImpacto(r.x, r.y + 0.9, r.z, r.morreu ? 0xfbbf24 : 0xff6b5a, r.morreu ? 11 : 9);
+      if (!r.morreu) {
+        const dist = Math.hypot(r.x - this.cameraFP.posicao.x, r.z - this.cameraFP.posicao.z);
+        this.callbacks.onSomCriatura?.({
+          fase: 'combate',
+          tipo: r.tipo,
+          uid: r.uid,
+          x: r.x,
+          z: r.z,
+          distancia: dist,
+        });
+      }
+    }
+    this.callbacks.onAcertoCriatura?.(acertos);
+  }
+
+  private atualizarProjeteis(dt: number): void {
+    this.projeteis.atualizarParticulas(dt);
+    const flechas = this.projeteis.flechas;
+    if (flechas.length === 0) return;
+
+    const gravidade = 14.0;
+    const tempoMax = 6.0;
+    const dirSeg = this.tmpDirCombate;
+
+    for (let i = flechas.length - 1; i >= 0; i--) {
+      const f = flechas[i];
+      f.tempoVida += dt;
+      if (f.tempoVida >= tempoMax) {
+        this.projeteis.removerFlecha(i);
+        continue;
+      }
+
+      f.posAnt.copy(f.pos);
+      f.vel.y -= gravidade * dt;
+      f.pos.addScaledVector(f.vel, dt);
+
+      dirSeg.subVectors(f.pos, f.posAnt);
+      const distSeg = dirSeg.length();
+      let impactoParede: THREE.Vector3 | null = null;
+      if (distSeg > 1e-4) {
+        dirSeg.multiplyScalar(1 / distSeg);
+        impactoParede = this.construcao.intersecarParedes(f.posAnt, dirSeg, distSeg);
+      }
+
+      // 1. Impacto em criatura (se não houver parede mais próxima no mesmo segmento)
+      const acerto = this.criaturas.atingirCriaturaPorProjetil(
+        f.posAnt,
+        f.pos,
+        0.25,
+        f.dano,
+        f.atingidosUids,
+      );
+      if (acerto) {
+        const distCriatura = Math.hypot(acerto.x - f.posAnt.x, acerto.z - f.posAnt.z);
+        const distParede = impactoParede ? impactoParede.distanceTo(f.posAnt) : Infinity;
+        if (distCriatura <= distParede + 0.5) {
+          f.atingidosUids.push(acerto.uid);
+          this.processarAcertosCombate([acerto]);
+          if (f.perfuracoesRestantes > 0) {
+            f.perfuracoesRestantes -= 1;
+          } else {
+            this.projeteis.removerFlecha(i);
+            continue;
+          }
+        }
+      }
+
+      // 1b. Impacto exato em peixe nadando (flecha também alerta todos os outros peixes da água)
+      const acertoPeixe = this.peixes.atingirPeixePorProjetil(f.posAnt, f.pos, f.dano);
+      if (acertoPeixe) {
+        const distPeixe = Math.hypot(acertoPeixe.x - f.posAnt.x, acertoPeixe.z - f.posAnt.z);
+        const distParede = impactoParede ? impactoParede.distanceTo(f.posAnt) : Infinity;
+        if (distPeixe <= distParede + 0.08) {
+          this.projeteis.emitirImpacto(acertoPeixe.x, acertoPeixe.nivelAgua - 0.02, acertoPeixe.z, 0x9bdaf5, 12);
+          this.projeteis.removerFlecha(i);
+          continue;
+        }
+      }
+
+      // 2. Impacto em parede construída
+      if (impactoParede) {
+        this.projeteis.emitirImpacto(impactoParede.x, impactoParede.y, impactoParede.z, 0xd6c7b2, 7);
+        this.projeteis.removerFlecha(i);
+        continue;
+      }
+
+      // 3. Impacto no terreno ou travessia da superfície da água (alerta peixes no primeiro ataque)
+      const am = this.amostrarMundoCriatura(f.pos.x, f.pos.z);
+      if (am && am.ehAgua) {
+        const nivelAgua = am.alturaAgua ?? ALTURA_AGUA_MAR;
+        if (f.posAnt.y > nivelAgua + 0.01 && f.pos.y <= nivelAgua + 0.01) {
+          this.projeteis.emitirImpacto(f.pos.x, nivelAgua + 0.04, f.pos.z, 0x9bdaf5, 9);
+          this.peixes.alertarPeixesNaAgua(f.pos.x, f.pos.z, RAIO_ALERTA_ATAQUE_AGUA);
+        }
+      }
+      if (am && f.pos.y <= am.altura + 0.05) {
+        this.projeteis.emitirImpacto(f.pos.x, Math.max(am.altura, f.pos.y) + 0.05, f.pos.z, 0xcab99e, 6);
+        this.projeteis.removerFlecha(i);
+        continue;
+      }
+
+      this.projeteis.orientarFlecha(f);
+    }
+
+    const magias = this.projeteis.magias;
+    if (magias.length > 0) {
+      const jogPos = this.cameraFP.posicao;
+      for (let i = magias.length - 1; i >= 0; i--) {
+        const m = magias[i];
+        m.tempoVida += dt;
+        if (m.tempoVida >= 4.5) {
+          this.projeteis.removerMagia(i);
+          continue;
+        }
+        m.posAnt.copy(m.pos);
+        m.pos.addScaledVector(m.vel, dt);
+        m.mesh.position.copy(m.pos);
+        m.mesh.rotation.y += dt * 7.5;
+        m.mesh.rotation.x += dt * 5.0;
+
+        dirSeg.subVectors(m.pos, m.posAnt);
+        const distSeg = dirSeg.length();
+        let bateuParede = false;
+        if (distSeg > 1e-4) {
+          dirSeg.multiplyScalar(1 / distSeg);
+          if (this.construcao.intersecarParedes(m.posAnt, dirSeg, distSeg)) {
+            bateuParede = true;
+          }
+        }
+        if (bateuParede) {
+          this.projeteis.emitirImpacto(m.pos.x, m.pos.y, m.pos.z, 0xc084fc, 8);
+          this.projeteis.removerMagia(i);
+          continue;
+        }
+
+        const distJog = Math.hypot(
+          m.pos.x - jogPos.x,
+          m.pos.y - (jogPos.y - 0.55),
+          m.pos.z - jogPos.z,
+        );
+        if (distJog <= 0.78) {
+          this.aplicarDanoJogadorSeNaoImune(m.dano, 'Necromante');
+          this.projeteis.emitirImpacto(m.pos.x, m.pos.y, m.pos.z, 0xc084fc, 12);
+          this.projeteis.removerMagia(i);
+          continue;
+        }
+
+        const amM = this.amostrarMundoCriatura(m.pos.x, m.pos.z);
+        if (amM && m.pos.y <= amM.altura + 0.08) {
+          this.projeteis.emitirImpacto(m.pos.x, Math.max(amM.altura, m.pos.y) + 0.05, m.pos.z, 0x9333ea, 8);
+          this.projeteis.removerMagia(i);
+        }
+      }
+    }
+  }
+
+  private obterTileTerraAlcancavel(
+    clientX: number,
+    clientY: number,
+    usarCentro: boolean,
+  ): [number, number] | null {
+    const m = this.mapaAtual;
+    if (!m) return null;
+    const tile = this.cameraFP.obterTileNaTela(clientX, clientY, usarCentro);
+    if (!tile) return null;
+    const [gx, gz] = tile;
+    const metade = m.tamanho * 0.5;
+    const sx = gx - metade + 0.5;
+    const sz = gz - metade + 0.5;
+    const dx = sx - this.cameraFP.posicao.x;
+    const dz = sz - this.cameraFP.posicao.z;
+    if (dx * dx + dz * dz > 5.4 * 5.4) return null;
+
+    const info = this.montarInfoTile(gx, gz);
+    if (!info || info.ehAgua) return null;
+    if (!ehTileDeTerra(info.tileId)) return null;
+    return [gx, gz];
+  }
+
+  /**
+   * Localiza um tile de água sob a mira dentro do alcance da vara de pesca (até 3 tiles).
+   * Faz amostragem direta ao longo do raio da câmera para acertar tanto o mar quanto rios/lagos elevados.
+   */
+  private obterTileAguaAlcancavel(
+    clientX: number,
+    clientY: number,
+    usarCentro: boolean,
+  ): { gx: number; gz: number; cx: number; cz: number; nivelAgua: number } | null {
+    const m = this.mapaAtual;
+    if (!m) return null;
+    if (usarCentro) {
+      this.ndcInteracao.set(0, 0);
+    } else {
+      const rect = this.renderer.domElement.getBoundingClientRect();
+      this.ndcInteracao.set(
+        ((clientX - rect.left) / Math.max(1, rect.width)) * 2 - 1,
+        -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
+      );
+    }
+    this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+    const orig = this.raycasterInteracao.ray.origin;
+    const dir = this.raycasterInteracao.ray.direction;
+    const metade = m.tamanho * 0.5;
+    const [jogGx, jogGz] = this.cameraFP.obterTileAtual();
+    const maxDistTile = ALCANCE_VARA_PESCA_TILES + 0.15;
+
+    for (let d = 0.5; d <= 5.6; d += 0.22) {
+      const px = orig.x + dir.x * d;
+      const py = orig.y + dir.y * d;
+      const pz = orig.z + dir.z * d;
+      const am = this.amostrarMundoCriatura(px, pz);
+      if (!am) continue;
+      if (am.ehAgua) {
+        const nivelAgua = am.alturaAgua ?? ALTURA_AGUA_MAR;
+        if (py <= nivelAgua + 0.12) {
+          const gx = Math.floor(px + metade);
+          const gz = Math.floor(pz + metade);
+          if (gx < 0 || gz < 0 || gx >= m.tamanho || gz >= m.tamanho) return null;
+          if (Math.hypot(gx - jogGx, gz - jogGz) > maxDistTile) return null;
+          return {
+            gx,
+            gz,
+            cx: gx - metade + 0.5,
+            cz: gz - metade + 0.5,
+            nivelAgua,
+          };
+        }
+      } else if (py <= am.altura + 0.05) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  private atualizarAlvoMira(agora: number): void {
+    if (!this.callbacks.onAlvoMiraChange) return;
+    if (agora - this.ultimoCheckMiraMs < 95) return;
+    this.ultimoCheckMiraMs = agora;
+
+    if (!this.modoJogo || this.jogadorMorto || this.inputBloqueadoUI || this.construcao.ativo || !this.mapaAtual) {
+      if (this.ultimoAlvoMiraChave !== 'nenhum') {
+        this.ultimoAlvoMiraChave = 'nenhum';
+        this.callbacks.onAlvoMiraChange({ tipo: 'nenhum' });
+      }
+      return;
+    }
+
+    this.ndcInteracao.set(0, 0);
+    this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+
+    const alvoForjaMira = this.forjas.buscarForjaAlvo(this.raycasterInteracao, 4.6);
+    if (alvoForjaMira) {
+      const chave = `forja:${alvoForjaMira.id}`;
+      if (this.ultimoAlvoMiraChave !== chave) {
+        this.ultimoAlvoMiraChave = chave;
+        this.callbacks.onAlvoMiraChange({
+          tipo: 'forja',
+          forjaId: alvoForjaMira.id,
+          forjaTipo: alvoForjaMira.tipo,
+        });
+      }
+      return;
+    }
+
+        const alvosForno = this.fornos.obterAlvosInteracao();
+    if (alvosForno.length > 0) {
+      this.raycasterInteracao.far = 4.6;
+      const hitsForno = this.raycasterInteracao.intersectObjects(alvosForno, false);
+      if (hitsForno.length > 0) {
+        const fornoId = hitsForno[0].object.userData.fornoId as string | undefined;
+        if (fornoId) {
+          const chave = `forno:${fornoId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange({ tipo: 'forno', fornoId });
+          }
+          return;
+        }
+      }
+    }
+
+    if (this.vila.ativa && this.vila.posicaoBalcaoLoja && this.vila.alvosInteracaoLoja.length > 0) {
+      const b = this.vila.posicaoBalcaoLoja;
+      const dlx = this.cameraFP.posicao.x - b.x;
+      const dlz = this.cameraFP.posicao.z - b.z;
+      if (dlx * dlx + dlz * dlz <= 5.2 * 5.2) {
+        this.ndcInteracao.set(0, 0);
+        this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+        this.raycasterInteracao.far = 5.4;
+        const hitsLoja = this.raycasterInteracao.intersectObjects(this.vila.alvosInteracaoLoja, false);
+        if (hitsLoja.length > 0) {
+          if (this.ultimoAlvoMiraChave !== 'loja_vila') {
+            this.ultimoAlvoMiraChave = 'loja_vila';
+            this.callbacks.onAlvoMiraChange?.({ tipo: 'loja_vila' });
+          }
+          return;
+        }
+      }
+    }
+
+    {
+      this.ndcInteracao.set(0, 0);
+      this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+      const npcAlvo = this.criaturas.buscarNpcMissaoAlvo(
+        this.raycasterInteracao.ray.origin,
+        this.raycasterInteracao.ray.direction,
+        4.6,
+      );
+      if (npcAlvo) {
+        if (npcAlvo.tipo === 'vendedor_cidade') {
+          const chave = `vendedor_cidade:${npcAlvo.cidadeId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'vendedor_cidade',
+              cidadeId: npcAlvo.cidadeId,
+              cidadeNome: npcAlvo.cidadeNome,
+            });
+          }
+        } else if (npcAlvo.tipo === 'npc_ajudante') {
+          const chave = `npc_ajudante:${npcAlvo.ajudanteId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'npc_ajudante',
+              vilaId: npcAlvo.vilaId,
+              ajudanteId: npcAlvo.ajudanteId,
+            });
+          }
+        } else if (npcAlvo.tipo === 'npc_agricultor') {
+          const chave = `npc_agricultor:${npcAlvo.vilaId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'npc_agricultor',
+              vilaId: npcAlvo.vilaId,
+            });
+          }
+        } else if (npcAlvo.tipo === 'npc_necromante') {
+          const chave = `npc_necromante:${npcAlvo.casaId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'npc_necromante',
+              casaId: npcAlvo.casaId,
+            });
+          }
+        } else {
+          const chave = `${npcAlvo.tipo}:${npcAlvo.vilaId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: npcAlvo.tipo,
+              vilaId: npcAlvo.vilaId,
+            });
+          }
+        }
+        return;
+      }
+      if (
+        this.itemPerdidoAtivo &&
+        this.grupoItemPerdido.visible &&
+        performance.now() >= this.combatePorAcertoAteMs
+      ) {
+        const ip = this.itemPerdidoAtivo;
+        const distIp = Math.hypot(
+          this.cameraFP.posicao.x - ip.sx,
+          this.cameraFP.posicao.z - ip.sz,
+        );
+        if (distIp <= 4.0) {
+          const chave = 'item_perdido_missao';
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({ tipo: 'item_perdido_missao', nome: ip.nome });
+          }
+          return;
+        }
+      }
+    }
+
+    const bauRuinaMira = this.buscarBauRuinaNaMira();
+    if (bauRuinaMira) {
+      const bKey = `bau:${bauRuinaMira}`;
+      if (this.ultimoAlvoMiraChave !== bKey) {
+        this.ultimoAlvoMiraChave = bKey;
+        this.callbacks.onAlvoMiraChange({ tipo: 'bau', bauId: bauRuinaMira });
+      }
+      return;
+    }
+
+    if (this.acampamento.ativo || this.acampamento.temObjetosColocados()) {
+      this.raycasterInteracao.far = 4.2;
+      const hitsCamp = this.raycasterInteracao.intersectObjects(
+        this.acampamento.obterAlvosInteracao(),
+        false,
+      );
+      if (hitsCamp.length > 0) {
+        const tipo = hitsCamp[0].object.userData.interacao;
+        if (tipo === 'bau_teste') {
+          const bauId = (hitsCamp[0].object.userData.bauId as string | undefined) ?? 'inicial';
+          const bauPos = this.acampamento.obterPosicaoBauPorId(bauId);
+          if (bauPos) {
+            const dbX = this.cameraFP.posicao.x - bauPos.x;
+            const dbZ = this.cameraFP.posicao.z - bauPos.z;
+            if (dbX * dbX + dbZ * dbZ <= 2.55 * 2.55) {
+              const bKey = `bau:${bauId}`;
+              if (this.ultimoAlvoMiraChave !== bKey) {
+                this.ultimoAlvoMiraChave = bKey;
+                this.callbacks.onAlvoMiraChange({ tipo: 'bau', bauId });
+              }
+              return;
+            }
+          }
+        } else if (tipo === 'fogueira') {
+          const fogueiraId = (hitsCamp[0].object.userData.fogueiraId as string | undefined) ?? 'inicial';
+          const fogPos = this.acampamento.obterPosicaoFogueiraPorId(fogueiraId);
+          if (fogPos) {
+            const dfX = this.cameraFP.posicao.x - fogPos.x;
+            const dfZ = this.cameraFP.posicao.z - fogPos.z;
+            if (dfX * dfX + dfZ * dfZ <= 2.65 * 2.65) {
+              const estF = this.obterEstadoFogueira(fogueiraId);
+              const hKey = `fogueira:${fogueiraId}:${estF.acesa ? 1 : 0}:${Math.round(estF.horasRestantes * 10)}`;
+              if (this.ultimoAlvoMiraChave !== hKey) {
+                this.ultimoAlvoMiraChave = hKey;
+                this.callbacks.onAlvoMiraChange({
+                  tipo: 'fogueira',
+                  fogueiraId,
+                  acesa: estF.acesa,
+                  horasRestantes: estF.horasRestantes,
+                });
+              }
+              return;
+            }
+          }
+        } else if (tipo === 'saco_dormir') {
+          const sacoId = (hitsCamp[0].object.userData.sacoId as string | undefined) ?? 'inicial';
+          const sacoPos = this.acampamento.obterPosicaoSacoPorId(sacoId);
+          if (sacoPos) {
+            const dsX = this.cameraFP.posicao.x - sacoPos.x;
+            const dsZ = this.cameraFP.posicao.z - sacoPos.z;
+            if (dsX * dsX + dsZ * dsZ <= 2.45 * 2.45) {
+              const sKey = `saco_dormir:${sacoId}`;
+              if (this.ultimoAlvoMiraChave !== sKey) {
+                this.ultimoAlvoMiraChave = sKey;
+                this.callbacks.onAlvoMiraChange({ tipo: 'saco_dormir', sacoId });
+              }
+              return;
+            }
+          }
+        } else if (tipo === 'casa_dormir') {
+          const casaId = (hitsCamp[0].object.userData.casaId as string | undefined) ?? '';
+          const portaPos = casaId ? this.acampamento.obterPosicaoPortaCasaPorId(casaId) : null;
+          if (portaPos) {
+            const dcX = this.cameraFP.posicao.x - portaPos.x;
+            const dcZ = this.cameraFP.posicao.z - portaPos.z;
+            if (dcX * dcX + dcZ * dcZ <= 2.65 * 2.65) {
+              const cKey = `casa_dormir:${casaId}`;
+              if (this.ultimoAlvoMiraChave !== cKey) {
+                this.ultimoAlvoMiraChave = cKey;
+                this.callbacks.onAlvoMiraChange({ tipo: 'casa_dormir', casaId });
+              }
+              return;
+            }
+          }
+        } else if (tipo === 'tenda_dormir') {
+          const tendaId = (hitsCamp[0].object.userData.tendaId as string | undefined) ?? '';
+          const tendaPos = tendaId ? this.acampamento.obterPosicaoTendaPorId(tendaId) : null;
+          if (tendaPos) {
+            const dtX = this.cameraFP.posicao.x - tendaPos.x;
+            const dtZ = this.cameraFP.posicao.z - tendaPos.z;
+            if (dtX * dtX + dtZ * dtZ <= 3.35 * 3.35) {
+              const tKey = `tenda_dormir:${tendaId}`;
+              if (this.ultimoAlvoMiraChave !== tKey) {
+                this.ultimoAlvoMiraChave = tKey;
+                this.callbacks.onAlvoMiraChange({ tipo: 'tenda_dormir', tendaId });
+              }
+              return;
+            }
+          }
+        } else if (tipo === 'gaiola_grande') {
+          const gaiolaId = (hitsCamp[0].object.userData.gaiolaId as string | undefined) ?? '';
+          const gaiolaPos = gaiolaId ? this.acampamento.obterPosicaoGaiolaPorId(gaiolaId) : null;
+          const gaiolaEst = gaiolaId ? this.gaiolasEstado.get(gaiolaId) : null;
+          if (gaiolaPos && gaiolaEst) {
+            const dgX = this.cameraFP.posicao.x - gaiolaPos.x;
+            const dgZ = this.cameraFP.posicao.z - gaiolaPos.z;
+            if (dgX * dgX + dgZ * dgZ <= 3.25 * 3.25) {
+              const gKey = `gaiola:${gaiolaId}:${gaiolaEst.estado}:${gaiolaEst.animalTipo ?? ''}:${gaiolaEst.diasAlimentado}`;
+              if (this.ultimoAlvoMiraChave !== gKey) {
+                this.ultimoAlvoMiraChave = gKey;
+                this.callbacks.onAlvoMiraChange({
+                  tipo: 'gaiola_grande',
+                  gaiolaId,
+                  estado: { ...gaiolaEst },
+                });
+              }
+              return;
+            }
+          }
+        }
+      }
+    }
+
+    const raioOrig = this.raycasterInteracao.ray.origin;
+    const raioDir = this.raycasterInteracao.ray.direction;
+
+    // Mira de corda: desamarrar animal preso, prender em árvore/cerca ou laçar animal passivo
+    {
+      const alvoPassivoMira = this.criaturas.buscarPassivoAlvo(raioOrig, raioDir, 4.2);
+      if (
+        alvoPassivoMira?.amarrado &&
+        (!this.armaEquipadaAtual || this.armaEquipadaAtual === 'corda')
+      ) {
+        const chave = `animal_amarrado:${alvoPassivoMira.uid}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({
+            tipo: 'animal_amarrado',
+            uid: alvoPassivoMira.uid,
+            nome: alvoPassivoMira.nome,
+          });
+        }
+        return;
+      }
+      if (this.armaEquipadaAtual === 'corda') {
+        const lacado = this.criaturas.obterAnimalLacadoPeloJogador();
+        if (lacado) {
+          const destinoCorda = this.buscarDestinoAmarrarCorda(raioOrig, raioDir);
+          if (destinoCorda) {
+            const chave = `prender_corda:${lacado.uid}:${destinoCorda.destino}`;
+            if (this.ultimoAlvoMiraChave !== chave) {
+              this.ultimoAlvoMiraChave = chave;
+              this.callbacks.onAlvoMiraChange({
+                tipo: 'prender_corda',
+                animalNome: lacado.nome,
+                destino: destinoCorda.destino,
+              });
+            }
+            return;
+          }
+        }
+        if (alvoPassivoMira && !alvoPassivoMira.amarrado) {
+          const chave = `animal_laco:${alvoPassivoMira.uid}:${alvoPassivoMira.lacado ? 1 : 0}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange({
+              tipo: 'animal_laco',
+              uid: alvoPassivoMira.uid,
+              nome: alvoPassivoMira.nome,
+              lacado: alvoPassivoMira.lacado,
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    // Mira em ovelha para tosquiar com Tesoura de Lã
+    const alvoOvelhaMira = this.criaturas.buscarOvelhaAlvo(raioOrig, raioDir, 3.8);
+    if (alvoOvelhaMira) {
+      const comTesoura = this.armaEquipadaAtual === 'tesoura_la';
+      if (alvoOvelhaMira.comLa) {
+        const chave = `ovelha_la:${alvoOvelhaMira.uid}:${comTesoura ? 1 : 0}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({ tipo: 'ovelha_la', uid: alvoOvelhaMira.uid, comTesoura });
+        }
+        return;
+      } else if (comTesoura) {
+        const chave = `ovelha_tosquiada:${alvoOvelhaMira.uid}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({ tipo: 'ovelha_tosquiada', uid: alvoOvelhaMira.uid });
+        }
+        return;
+      }
+    }
+
+    // Em combate com inimigo por perto o clique ataca, então não mostra dica de coleta.
+    const emCombateMira =
+      decidirAcaoCliquePrincipal(true, this.estaEmCombateComInimigoProximo()) === 'atacar';
+    const alvoDrop = emCombateMira ? null : this.recursosChao.buscarDropAlvo(raioOrig, raioDir, 4.2);
+    if (alvoDrop) {
+      const chave = `drop:${alvoDrop.id}`;
+      if (this.ultimoAlvoMiraChave !== chave) {
+        this.ultimoAlvoMiraChave = chave;
+        this.callbacks.onAlvoMiraChange({
+          tipo: 'drop',
+          id: alvoDrop.id,
+          itemId: alvoDrop.itemId,
+          quantidade: alvoDrop.quantidade,
+        });
+      }
+      return;
+    }
+
+    const alvoPeixeMortoMira = emCombateMira ? null : this.peixes.buscarPeixeMortoAlvo(raioOrig, raioDir, 4.4);
+    if (alvoPeixeMortoMira) {
+      const chave = `peixe_morto:${alvoPeixeMortoMira.id}`;
+      if (this.ultimoAlvoMiraChave !== chave) {
+        this.ultimoAlvoMiraChave = chave;
+        this.callbacks.onAlvoMiraChange({
+          tipo: 'peixe_morto',
+          id: alvoPeixeMortoMira.id,
+          quantidadePeixe: alvoPeixeMortoMira.quantidadePeixe,
+        });
+      }
+      return;
+    }
+
+    if (!emCombateMira) {
+      const alvosVegVila = this.obterTodosAlvosColheitaVilas();
+      if (alvosVegVila.length > 0) {
+        this.raycasterInteracao.far = 4.2;
+        const hitsVeg = this.raycasterInteracao.intersectObjects(alvosVegVila, false);
+        if (hitsVeg.length > 0) {
+          const ud = hitsVeg[0].object.userData as {
+            vilaId: string;
+            plantacaoId: string;
+            celulaIdx: number;
+            cultura: TipoItemId;
+          };
+          const chave = `veg_vila:${ud.vilaId}:${ud.plantacaoId}:${ud.celulaIdx}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange({
+              tipo: 'cultura_vila',
+              vilaId: ud.vilaId,
+              plantacaoId: ud.plantacaoId,
+              celulaIdx: ud.celulaIdx,
+              cultura: ud.cultura,
+            });
+          }
+          return;
+        }
+      }
+
+      if (this.culturasSelvagens.size > 0) {
+        this.raycasterInteracao.far = 4.2;
+        const hitsSelv = this.raycasterInteracao.intersectObjects(
+          Array.from(this.culturasSelvagens.values(), (v) => v.hit),
+          false,
+        );
+        if (hitsSelv.length > 0) {
+          const ud = hitsSelv[0].object.userData as { key: string; cultura: TipoItemId };
+          const chave = `veg_selv:${ud.key}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange({
+              tipo: 'cultura_selvagem',
+              key: ud.key,
+              cultura: ud.cultura,
+            });
+          }
+          return;
+        }
+      }
+    }
+
+    const alvoRec = emCombateMira ? null : this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
+    if (alvoRec) {
+      const chave = `recurso_chao:${alvoRec.id}`;
+      if (this.ultimoAlvoMiraChave !== chave) {
+        this.ultimoAlvoMiraChave = chave;
+        this.callbacks.onAlvoMiraChange({
+          tipo: 'recurso_chao',
+          id: alvoRec.id,
+          subtipo: alvoRec.subtipo,
+        });
+      }
+      return;
+    }
+
+    const alvoGrama = emCombateMira ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
+    if (alvoGrama) {
+      const chave = `grama:${alvoGrama.id}`;
+      if (this.ultimoAlvoMiraChave !== chave) {
+        this.ultimoAlvoMiraChave = chave;
+        this.callbacks.onAlvoMiraChange({ tipo: 'grama', id: alvoGrama.id });
+      }
+      return;
+    }
+
+    const alvoNodoMira = emCombateMira ? null : this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
+    if (alvoNodoMira) {
+      const infoN = obterInfoNodoColeta(alvoNodoMira.tipo);
+      if (infoN) {
+        const chave = `nodo:${alvoNodoMira.id}:${alvoNodoMira.vida}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({
+            tipo: 'nodo_coleta',
+            nome: infoN.nome,
+            dica: infoN.dica,
+            vida: alvoNodoMira.vida,
+            vidaMax: alvoNodoMira.vidaMax,
+          });
+        }
+        return;
+      }
+    }
+
+    if (!emCombateMira && this.armaEquipadaAtual === 'pa_madeira') {
+      const tileTerra = this.obterTileTerraAlcancavel(0, 0, true);
+      if (tileTerra) {
+        const chave = `terra:${tileTerra[0]},${tileTerra[1]}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({ tipo: 'terra', gx: tileTerra[0], gz: tileTerra[1] });
+        }
+        return;
+      }
+    }
+
+    if (!emCombateMira && this.armaEquipadaAtual === 'vara_pesca_simples') {
+      if (this.pescaAtiva) {
+        const chave = `pescando:${this.pescaAtiva.gx},${this.pescaAtiva.gz}:${this.pescaAtiva.chance}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({
+            tipo: 'agua_pesca',
+            gx: this.pescaAtiva.gx,
+            gz: this.pescaAtiva.gz,
+            temPeixe: true,
+            pescando: true,
+            chance: this.pescaAtiva.chance,
+          });
+        }
+        return;
+      }
+      const alvoAgua = this.obterTileAguaAlcancavel(0, 0, true);
+      if (alvoAgua && this.mapaAtual) {
+        const temPeixe = this.peixes.temPeixeVivoNoTile(alvoAgua.gx, alvoAgua.gz, this.mapaAtual.tamanho * 0.5);
+        const chave = `agua_pesca:${alvoAgua.gx},${alvoAgua.gz}:${temPeixe ? 1 : 0}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({
+            tipo: 'agua_pesca',
+            gx: alvoAgua.gx,
+            gz: alvoAgua.gz,
+            temPeixe,
+            pescando: false,
+          });
+        }
+        return;
+      }
+    }
+
+    if (this.habOlhoCacador) {
+      const alcanceOlho = 12 + this.habOlhoCacadorAlcanceBonus;
+      const monstroMira = this.criaturas.buscarMonstroAlvo(raioOrig, raioDir, alcanceOlho);
+      if (monstroMira) {
+        const chave = `monstro_hp:${monstroMira.uid}:${monstroMira.vida}`;
+        if (this.ultimoAlvoMiraChave !== chave) {
+          this.ultimoAlvoMiraChave = chave;
+          this.callbacks.onAlvoMiraChange({
+            tipo: 'monstro_hp',
+            nome: monstroMira.nome,
+            vidaAprox: monstroMira.vida,
+            vidaMax: monstroMira.vidaMax,
+          });
+        }
+        return;
+      }
+    }
+
+    if (this.ultimoAlvoMiraChave !== 'nenhum') {
+      this.ultimoAlvoMiraChave = 'nenhum';
+      this.callbacks.onAlvoMiraChange({ tipo: 'nenhum' });
+    }
+  }
+
+  private calcularAlturaAguaTile(ta: number, al: number, elevacao: number): number {
+    if (ta === AGUA_MAR || ta === AGUA_FOZ) return ALTURA_AGUA_MAR;
+    if (ta === AGUA_RIO || ta === AGUA_LAGOA || ta === AGUA_OASIS || ta === AGUA_LAVA) {
+      if (al >= 1) return al * ALTURA_LAJE;
+      return Math.max(
+        ALTURA_AGUA_MAR + ALTURA_LAJE,
+        Math.round(elevacao / ALTURA_LAJE) * ALTURA_LAJE,
+      );
+    }
+    if (al >= 1) return al * ALTURA_LAJE;
+    return Math.max(ALTURA_AGUA_MAR + 0.02, elevacao + ALTURA_LAJE * 0.5);
+  }
+
+  private amostrarMundoCriatura(sx: number, sz: number): InfoAmostraMundoCriatura | null {
+    if (!Number.isFinite(sx) || !Number.isFinite(sz)) return null;
+    const wx = sx - this.offsetCenaX;
+    const wz = sz - this.offsetCenaZ;
+    if (
+      wx < MUNDO_MIN_X + 6 ||
+      wx > MUNDO_MAX_X - 6 ||
+      wz < MUNDO_MIN_Z + 6 ||
+      wz > MUNDO_MAX_Z - 6
+    ) {
+      return null;
+    }
+    const m = this.mapaAtual;
+    if (m) {
+      const tam = m.tamanho;
+      const fx = sx + tam * 0.5;
+      const fz = sz + tam * 0.5;
+      const lx = Math.floor(fx);
+      const lz = Math.floor(fz);
+      if (lx >= 0 && lz >= 0 && lx < tam && lz < tam) {
+        const i = lz * tam + lx;
+        const tDef = LISTA_TILES[m.tile[i]];
+        const bDef = LISTA_BIOMAS[m.bioma[i]];
+        const ta = m.tipoAgua[i];
+        const ehGeloAgua = tDef?.id === 'rio_congelado' || tDef?.camadaAgua === 'gelo';
+        const ehAgua = ehGeloAgua ? false : Boolean(tDef?.ehAgua || ta !== 0);
+        const u = Math.max(0, Math.min(1, fx - lx));
+        const v = Math.max(0, Math.min(1, fz - lz));
+        const al = m.aguaLajes ? m.aguaLajes[i] : -1;
+        const alturaAgua = ehAgua || ehGeloAgua
+          ? this.calcularAlturaAguaTile(ta, al, m.elevacao[i])
+          : undefined;
+        const altura = ehGeloAgua
+          ? (alturaAgua ?? m.elevacao[i])
+          : ehAgua
+            ? (ta === AGUA_MAR ? m.elevacao[i] : Math.min((alturaAgua ?? 0) - ALTURA_LAJE, m.elevacao[i]))
+            : avaliarAlturaSuperficieMapa(m, lx, lz, u, v);
+        if (!Number.isFinite(altura)) return null;
+        return {
+          altura,
+          ehAgua,
+          biomaId: bDef?.id ?? 'planicie',
+          tileId: tDef?.id,
+          alturaAgua,
+        };
+      }
+    }
+    const amChunk = this.streaming.obterAmostraMundoGlobal(wx, wz);
+    if (!amChunk) return null;
+    const ehGeloChunk = amChunk.tileId === 'rio_congelado';
+    const alturaAgua = amChunk.ehAgua || ehGeloChunk
+      ? this.calcularAlturaAguaTile(amChunk.tipoAgua, amChunk.aguaLaje, amChunk.altura)
+      : undefined;
+    return {
+      altura: ehGeloChunk ? (alturaAgua ?? amChunk.altura) : amChunk.altura,
+      ehAgua: ehGeloChunk ? false : amChunk.ehAgua,
+      biomaId: amChunk.biomaId,
+      tileId: amChunk.tileId,
+      alturaAgua,
+    };
+  }
+
+  private atualizarArmadilhasGaiola(agora: number): void {
+    if (!this.modoJogo || this.jogadorMorto || !this.mapaAtual || this.gaiolasEstado.size === 0) {
+      return;
+    }
+    if (agora - this.ultimoCheckGaiolasMs < 250) return;
+    this.ultimoCheckGaiolasMs = agora;
+
+    const jogX = this.cameraFP.posicao.x;
+    const jogZ = this.cameraFP.posicao.z;
+    this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+    const dirX = this.frenteFPTemp.x;
+    const dirZ = this.frenteFPTemp.z;
+    const rMaxSq = RAIO_ATIVACAO_GAIOLA_TILES * RAIO_ATIVACAO_GAIOLA_TILES;
+
+    for (const [id, g] of this.gaiolasEstado.entries()) {
+      if (g.estado !== 'aberta') {
+        this.gaiolasEstavamDentroRaio.delete(id);
+        continue;
+      }
+      const dx = g.x - jogX;
+      const dz = g.z - jogZ;
+      const distSq = dx * dx + dz * dz;
+      // Nenhuma conta é feita quando o jogador está a mais de 30 tiles de distância.
+      if (distSq > rMaxSq) {
+        this.gaiolasEstavamDentroRaio.delete(id);
+        continue;
+      }
+
+      const eraDentro = this.gaiolasEstavamDentroRaio.has(id);
+      this.gaiolasEstavamDentroRaio.add(id);
+
+      // 1. Captura presencial: animal de médio porte pisou sobre a cruz 3×3
+      const proximos = this.criaturas.listarAnimaisMediosProximos(g.x, g.z, 2.0);
+      let capturouLive = false;
+      for (const a of proximos) {
+        if (pontoNaCruzGaiola(a.x, a.z, g.x, g.z, g.yaw)) {
+          this.criaturas.removerCriaturaPorUid(a.uid);
+          const novo: EstadoGaiolaDados = {
+            ...g,
+            estado: 'capturada',
+            animalTipo: a.tipo,
+            diasAlimentado: 0,
+            ultimoDiaAlimentado: null,
+            domado: false,
+          };
+          this.gaiolasEstado.set(id, novo);
+          this.acampamento.atualizarEstadoGaiola(id, false, a.tipo);
+          this.callbacks.onGaiolaCapturou?.({ ...novo }, false);
+          this.ultimoCheckMiraMs = 0;
+          capturouLive = true;
+          break;
+        }
+      }
+      if (capturouLive) continue;
+
+      // 2. Captura offscreen dentro de 30 tiles quando o jogador NÃO está olhando para a gaiola
+      if (podeCapturarOffscreen(jogX, jogZ, dirX, dirZ, g.x, g.z)) {
+        const proxOk = this.gaiolasCooldownOffscreenMs.get(id) ?? 0;
+        if (!eraDentro || agora >= proxOk) {
+          this.gaiolasCooldownOffscreenMs.set(id, agora + 22000);
+          if (Math.random() < CHANCE_CAPTURA_OFFSCREEN) {
+            const biomaId = this.amostrarMundoCriatura(g.x, g.z)?.biomaId ?? 'planicie';
+            const animalTipo = sortearAnimalMedioBioma(biomaId, this.hora);
+            const novo: EstadoGaiolaDados = {
+              ...g,
+              estado: 'capturada',
+              animalTipo,
+              diasAlimentado: 0,
+              ultimoDiaAlimentado: null,
+              domado: false,
+            };
+            this.gaiolasEstado.set(id, novo);
+            this.acampamento.atualizarEstadoGaiola(id, false, animalTipo);
+            this.callbacks.onGaiolaCapturou?.({ ...novo }, true);
+            this.ultimoCheckMiraMs = 0;
+          }
+        }
+      }
+    }
+  }
+
+  private jogadorEstaNaAgua(): boolean {
+    const [gxJog, gzJog] = this.cameraFP.obterTileAtual();
+    const infoTerreno = this.callbacksFP?.onObterInfoTerreno(gxJog, gzJog);
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const footY = this.cameraFP.posicao.y - 1.65;
+    const amJog = this.amostrarMundoCriatura(px, pz);
+    const topoObj = this.colisaoProps.obterTopoSobPonto(px, pz, footY, 0.35);
+    return jogadorEstaTocandoAgua({
+      naAguaCamera: this.cameraFP.estaNaAgua(),
+      amEhAgua: Boolean(amJog?.ehAgua),
+      amAlturaAgua: amJog?.alturaAgua,
+      alturaAguaMar: ALTURA_AGUA_MAR,
+      footY,
+      naPonte: infoTerreno?.naPonte,
+      naJangada: infoTerreno?.naJangada,
+      topoObjetoSobPes: topoObj,
+    });
+  }
+
+  private processarAtaquesCorpoACorpoPendentes(dt: number, emFP: boolean): void {
+    if (this.ataquesCorpoACorpoPendentes.length === 0) return;
+    for (let i = this.ataquesCorpoACorpoPendentes.length - 1; i >= 0; i--) {
+      const atk = this.ataquesCorpoACorpoPendentes[i];
+      atk.decorrido += dt;
+      if (atk.decorrido < atk.tempoImpacto) continue;
+
+      this.ataquesCorpoACorpoPendentes.splice(i, 1);
+      if (!emFP || !this.modoJogo || this.jogadorMorto || this.inputBloqueadoUI) continue;
+      if (this.armaEquipadaAtual !== atk.arma) continue;
+
+      this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+      this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+
+      const acertos = this.criaturas.atingirCriaturasNaArea(
+        this.tmpOrigCombate,
+        this.tmpDirCombate,
+        atk.alcance,
+        Math.PI / 3,
+        atk.dano,
+        atk.forcaEmpurrao,
+        atk.raioGolpe,
+      );
+      if (acertos.length > 0) {
+        if (atk.arma) this.callbacks.onAtaqueArma?.();
+        this.processarAcertosCombate(acertos);
+        continue;
+      }
+
+      if (atk.ehLanca) {
+        const jogadorNaAgua = this.jogadorEstaNaAgua();
+        const acertosPeixe = this.peixes.atingirPeixesPorLanca(
+          this.tmpOrigCombate,
+          this.tmpDirCombate,
+          atk.alcance,
+          atk.dano,
+          jogadorNaAgua,
+        );
+        if (acertosPeixe.length > 0) {
+          this.callbacks.onAtaqueArma?.();
+          for (let pi = 0; pi < acertosPeixe.length; pi++) {
+            const pHit = acertosPeixe[pi];
+            this.projeteis.emitirImpacto(pHit.x, pHit.nivelAgua - 0.05, pHit.z, 0x9bdaf5, 12);
+          }
+        } else if (
+          jogadorNaAgua &&
+          this.peixes.alertarPeixesNaAgua(
+            this.cameraFP.posicao.x,
+            this.cameraFP.posicao.z,
+            RAIO_ALERTA_ATAQUE_AGUA,
+          )
+        ) {
+          this.callbacks.onAvisoColeta?.('Você tocou na água e assustou os peixes! Use a lança sem tocar na água.');
+        } else {
+          // Mesmo errando o peixe, se a ponta da lança entrar na água alerta todos os outros peixes
+          for (let d = 0.6; d <= atk.alcance; d += 0.25) {
+            const px = this.tmpOrigCombate.x + this.tmpDirCombate.x * d;
+            const py = this.tmpOrigCombate.y + this.tmpDirCombate.y * d;
+            const pz = this.tmpOrigCombate.z + this.tmpDirCombate.z * d;
+            const amP = this.amostrarMundoCriatura(px, pz);
+            if (amP?.ehAgua && py <= (amP.alturaAgua ?? ALTURA_AGUA_MAR) + 0.08) {
+              this.projeteis.emitirImpacto(px, (amP.alturaAgua ?? ALTURA_AGUA_MAR) + 0.04, pz, 0x9bdaf5, 8);
+              this.peixes.alertarPeixesNaAgua(px, pz, RAIO_ALERTA_ATAQUE_AGUA);
+              break;
+            }
+          }
+        }
+      }
+    }
+  }
+
+  /**
+   * Registra a zona de aplanamento no streaming E sincroniza o mapa inicial + remove malhas antigas
+   * sobrepostas (evitando pilares/nascentes da janela inicial atravessando a vila ou o acampamento).
+   */
+  private aplicarZonaAplanamentoGlobal(zona: {
+    mundoX: number;
+    mundoZ: number;
+    alturaAlvo: number;
+    raioPlano: number;
+    raioTransicao: number;
+  }): void {
+    // 1. Regenera TODOS os chunks afetados no streaming (lajes, elevação, altitude, água, tiles e props)
+    const chunksRegenerados = this.streaming.registrarZonaAplanamento(zona);
+
+    const m = this.mapaAtual;
+    if (!m) return;
+
+    // 2. Copia bit-a-bit os chunks regenerados para dentro do mapa inicial (fonte única da verdade:
+    //    lajes, elevação, altitude, tipoAgua, tile, bioma, inclinação, clima e metaShaderRgba).
+    //    Assim a física do jogador, criaturas, raycast e colisões veem exatamente o mesmo terreno
+    //    plano que a malha visual renderizada.
+    sincronizarChunksNoMapaInicial(m, this.origemJanelaX, this.origemJanelaZ, chunksRegenerados);
+    if (this.mapaMetaTex) {
+      this.mapaMetaTex.needsUpdate = true;
+    }
+
+    // 3. Remove malhas antigas (terreno e água) da janela inicial para os chunks regenerados e
+    //    LIBERA esses chunks para o streaming desenhar a versão plana regenerada.
+    const chavesRegeneradas = new Set<string>();
+    for (let i = 0; i < chunksRegenerados.length; i++) {
+      const c = chunksRegenerados[i];
+      const chave = `${c.cx},${c.cz}`;
+      chavesRegeneradas.add(chave);
+      this.chunksTerrenoJanelaRemovidos.add(chave);
+      this.chunksAguaJanelaRemovidos.add(chave);
+      this.streaming.liberarChunkJanelaInicial(c.cx, c.cz);
+    }
+
+    const grupos: Array<[THREE.Group, Set<string>]> = [
+      [this.grupoTerreno, this.chunksTerrenoJanelaRemovidos],
+      [this.grupoAgua, this.chunksAguaJanelaRemovidos],
+    ];
+    for (const [grp, removidos] of grupos) {
+      for (let i = grp.children.length - 1; i >= 0; i--) {
+        const obj = grp.children[i];
+        const centroCenaX = obj.userData.cx as number | undefined;
+        const centroCenaZ = obj.userData.cz as number | undefined;
+        if (centroCenaX === undefined || centroCenaZ === undefined) continue;
+        const centroGlobalX = centroGlobalChunkJanela(centroCenaX, this.offsetCenaX);
+        const centroGlobalZ = centroGlobalChunkJanela(centroCenaZ, this.offsetCenaZ);
+        const chave = `${Math.floor(centroGlobalX / TAMANHO_CHUNK)},${Math.floor(centroGlobalZ / TAMANHO_CHUNK)}`;
+        if (!chavesRegeneradas.has(chave)) continue;
+        grp.remove(obj);
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+        removidos.add(chave);
+      }
+    }
+
+    // 4. Remove props, colisores, nodos de coleta, grama e recursos de chão pré-aplanamento da janela
+    //    inicial nos chunks liberados (agora o streaming assume 100% desses chunks já regenerados).
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const lotesFiltrados = filtrarLotesPropsForaChunks(
+      this.lotesCenaJanela,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      this.chunksTerrenoJanelaRemovidos,
+    );
+    this.colisaoProps.definirJanelaInicial(lotesFiltrados, this.otimizacaoVooAtiva);
+    this.props.carregarLotes(lotesFiltrados, usarSombras, this.otimizacaoVooAtiva);
+    this.nodosColeta.removerChunk('inicial');
+    this.nodosColeta.registrarChunk('inicial', lotesFiltrados, this.props.grupo, this.horaTotalJogo);
+    if (this.otimizacaoVooAtiva) {
+      this.coberturaGrama.limpar(true);
+      this.recursosChao.limparItensChao(true);
+    } else {
+      this.coberturaGrama.carregarMapa(m, this.chunksTerrenoJanelaRemovidos, true);
+      this.recursosChao.carregarMapa(m, lotesFiltrados, this.chunksTerrenoJanelaRemovidos, true);
+    }
+    if (this.zonasConstrucao.length > 0) {
+      this.props.ocultarInstanciasEmZonas(this.zonasConstrucao);
+      this.colisaoProps.removerCilindrosPropEmZonas(this.zonasConstrucao, '__janela__');
+    }
+  }
+
+  /**
+   * Registra a grade pré-nivelada de uma cidade murada (patamares suaves com Δ <= 2 lajes
+   * entre tiles vizinhos dentro da cidade) e sincroniza os chunks afetados uma única vez.
+   */
+  private aplicarZonaCidadeNiveladaGlobal(zona: ZonaCidadeNivelada): void {
+    const chunksRegenerados = this.streaming.registrarZonaCidadeNivelada(zona);
+    const m = this.mapaAtual;
+    if (!m || chunksRegenerados.length === 0) return;
+
+    sincronizarChunksNoMapaInicial(m, this.origemJanelaX, this.origemJanelaZ, chunksRegenerados);
+    if (this.mapaMetaTex) {
+      this.mapaMetaTex.needsUpdate = true;
+    }
+
+    const chavesRegeneradas = new Set<string>();
+    for (let i = 0; i < chunksRegenerados.length; i++) {
+      const c = chunksRegenerados[i];
+      const chave = `${c.cx},${c.cz}`;
+      chavesRegeneradas.add(chave);
+      this.chunksTerrenoJanelaRemovidos.add(chave);
+      this.chunksAguaJanelaRemovidos.add(chave);
+      this.streaming.liberarChunkJanelaInicial(c.cx, c.cz);
+    }
+
+    let removeuAlgumaMalhaJanela = false;
+    const grupos: Array<[THREE.Group, Set<string>]> = [
+      [this.grupoTerreno, this.chunksTerrenoJanelaRemovidos],
+      [this.grupoAgua, this.chunksAguaJanelaRemovidos],
+    ];
+    for (const [grp, removidos] of grupos) {
+      for (let i = grp.children.length - 1; i >= 0; i--) {
+        const obj = grp.children[i];
+        const centroCenaX = obj.userData.cx as number | undefined;
+        const centroCenaZ = obj.userData.cz as number | undefined;
+        if (centroCenaX === undefined || centroCenaZ === undefined) continue;
+        const centroGlobalX = centroGlobalChunkJanela(centroCenaX, this.offsetCenaX);
+        const centroGlobalZ = centroGlobalChunkJanela(centroCenaZ, this.offsetCenaZ);
+        const chave = `${Math.floor(centroGlobalX / TAMANHO_CHUNK)},${Math.floor(centroGlobalZ / TAMANHO_CHUNK)}`;
+        if (!chavesRegeneradas.has(chave)) continue;
+        grp.remove(obj);
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+        removidos.add(chave);
+        removeuAlgumaMalhaJanela = true;
+      }
+    }
+
+    if (removeuAlgumaMalhaJanela) {
+      const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+      const lotesFiltrados = filtrarLotesPropsForaChunks(
+        this.lotesCenaJanela,
+        this.offsetCenaX,
+        this.offsetCenaZ,
+        this.chunksTerrenoJanelaRemovidos,
+      );
+      this.colisaoProps.definirJanelaInicial(lotesFiltrados, this.otimizacaoVooAtiva);
+      this.props.carregarLotes(lotesFiltrados, usarSombras, this.otimizacaoVooAtiva);
+      this.nodosColeta.removerChunk('inicial');
+      this.nodosColeta.registrarChunk('inicial', lotesFiltrados, this.props.grupo, this.horaTotalJogo);
+      if (this.otimizacaoVooAtiva) {
+        this.coberturaGrama.limpar(true);
+        this.recursosChao.limparItensChao(true);
+      } else {
+        this.coberturaGrama.carregarMapa(m, this.chunksTerrenoJanelaRemovidos, true);
+        this.recursosChao.carregarMapa(m, lotesFiltrados, this.chunksTerrenoJanelaRemovidos, true);
+      }
+      if (this.zonasConstrucao.length > 0) {
+        this.props.ocultarInstanciasEmZonas(this.zonasConstrucao);
+        this.colisaoProps.removerCilindrosPropEmZonas(this.zonasConstrucao, '__janela__');
+      }
+    }
+  }
+
+  private registrarZonasConstrucao(zonas: readonly ZonaExclusaoConstrucao[]): void {
+    if (zonas.length === 0) return;
+    adicionarOuSubstituirZonas(this.zonasConstrucao, zonas);
+    this.coberturaGrama.registrarZonasSemGrama(zonas);
+    this.recursosChao.registrarZonasSemRecursos(zonas);
+    this.nodosColeta.registrarZonasBloqueadas(zonas);
+    this.props.ocultarInstanciasEmZonas(zonas);
+    this.colisaoProps.removerCilindrosPropEmZonas(zonas, '__janela__');
+    this.streaming.aplicarEmGruposProps((grupoProps, ox, oz, chave) => {
+      this.props.ocultarInstanciasEmZonas(zonas, grupoProps, ox, oz);
+      this.colisaoProps.removerCilindrosPropEmZonas(zonas, chave);
+    });
+    for (const [key, entry] of Array.from(this.culturasSelvagens.entries())) {
+      if (pontoEmZonasConstrucao(zonas, entry.x, entry.z)) {
+        this.removerCulturaSelvagem(key, false);
+      }
+    }
+  }
+
+  private removerZonaConstrucao(id: string): void {
+    removerZonaPorId(this.zonasConstrucao, id);
+    this.coberturaGrama.removerAreaSemGrama(id);
+    this.recursosChao.removerAreaSemRecursos(id);
+    this.nodosColeta.removerZonaBloqueada(id);
+  }
+
+  private readonly chunksTerrenoJanelaRemovidos = new Set<string>();
+  private readonly chunksAguaJanelaRemovidos = new Set<string>();
+  private lotesCenaJanela: LotePropInstancias[] = [];
+
+  /** Retorna a posição da vila principal em coordenadas globais do mundo. */
+  obterPosicaoVilaMundo(): { mundoX: number; mundoZ: number } | null {
+    if (!this.vila.ativa) return null;
+    return {
+      mundoX: this.vila.centroX - this.offsetCenaX,
+      mundoZ: this.vila.centroZ - this.offsetCenaZ,
+    };
+  }
+
+  private obterVilaPorId(vilaId: string): VilaHexagonal | null {
+    if (vilaId === 'principal') return this.vila;
+    if (vilaId === 'outra') return this.outraVila;
+    return this.vilasRemotas.get(vilaId)?.vila ?? null;
+  }
+
+  private obterChaveColisaoVila(vilaId: string): string {
+    if (vilaId === 'principal') return 'vila_estruturas';
+    if (vilaId === 'outra') return 'outra_vila_estruturas';
+    return `vila_estruturas_${vilaId}`;
+  }
+
+  private obterTodosAlvosColheitaVilas(): THREE.Object3D[] {
+    const lista: THREE.Object3D[] = [...this.vila.obterAlvosColheita()];
+    for (const entry of this.vilasRemotas.values()) {
+      if (entry.vila.ativa) {
+        lista.push(...entry.vila.obterAlvosColheita());
+      }
+    }
+    if (!this.vilasRemotas.has('outra') && this.outraVila.ativa) {
+      lista.push(...this.outraVila.obterAlvosColheita());
+    }
+    return lista;
+  }
+
+  private obterAlvosCercaVilas(): THREE.Object3D[] {
+    const lista: THREE.Object3D[] = [...this.vila.obterAlvosCerca()];
+    for (const entry of this.vilasRemotas.values()) {
+      if (entry.vila.ativa) {
+        lista.push(...entry.vila.obterAlvosCerca());
+      }
+    }
+    if (!this.vilasRemotas.has('outra') && this.outraVila.ativa) {
+      lista.push(...this.outraVila.obterAlvosCerca());
+    }
+    return lista;
+  }
+
+  private buscarDestinoAmarrarCorda(
+    orig: THREE.Vector3,
+    dir: THREE.Vector3,
+  ): { destino: 'arvore' | 'cerca'; x: number; y: number; z: number } | null {
+    const alvosCerca = this.obterAlvosCercaVilas();
+    if (alvosCerca.length > 0) {
+      this.raycasterInteracao.far = 4.3;
+      const hitsCerca = this.raycasterInteracao.intersectObjects(alvosCerca, false);
+      if (hitsCerca.length > 0) {
+        const pos = hitsCerca[0].object.userData.cercaPos as
+          | { x: number; y: number; z: number }
+          | undefined;
+        if (pos) {
+          return { destino: 'cerca', x: pos.x, y: pos.y + 0.65, z: pos.z };
+        }
+      }
+    }
+    const nodo = this.nodosColeta.buscarNodoAlvo(orig, dir, 4.3);
+    if (nodo) {
+      const cat = obterInfoNodoColeta(nodo.tipo)?.categoria;
+      if (cat === 'arvore' || cat === 'arvore_nobre') {
+        return { destino: 'arvore', x: nodo.x, y: nodo.y + 0.95, z: nodo.z };
+      }
+    }
+    return null;
+  }
+
+  private limparVilasRemotas(): void {
+    for (const [id, entry] of this.vilasRemotas.entries()) {
+      entry.vila.limpar();
+      if (id !== 'outra') {
+        this.scene.remove(entry.vila.grupo);
+        entry.vila.dispose();
+      }
+    }
+    this.vilasRemotas.clear();
+    this.ultimoCheckVilasRemotasMs = 0;
+  }
+
+  /** Retorna a lista completa das 10 vilas distribuídas no mundo (com cor do telhado do bioma). */
+  obterTodasVilasMapa(): InfoVilaMapa[] {
+    const lista: InfoVilaMapa[] = [];
+    if (this.infoVilaPrincipal) {
+      lista.push(this.infoVilaPrincipal);
+    } else if (this.vila.ativa) {
+      const biomaId = this.vila.biomaId || 'planicie';
+      lista.push({
+        vilaId: 'principal',
+        nome: gerarNomeVilaPorBioma(biomaId, 0),
+        mundoX: this.vila.centroX - this.offsetCenaX,
+        mundoZ: this.vila.centroZ - this.offsetCenaZ,
+        alturaBase: this.vila.alturaBase,
+        biomaId,
+        ehPrincipal: true,
+        corMapa: corHexTelhadoVilaBioma(biomaId),
+      });
+    }
+    for (const entry of this.vilasRemotas.values()) {
+      lista.push(entry.info);
+    }
+    return lista;
+  }
+
+  private construirVilaRemota(vilaId: string): void {
+    const entry = this.vilasRemotas.get(vilaId);
+    if (!entry || entry.construida || !this.mapaAtual) return;
+    entry.construida = true;
+    if (vilaId === 'outra') this.outraVilaConstruida = true;
+
+    const cenaX = entry.info.mundoX + this.offsetCenaX;
+    const cenaZ = entry.info.mundoZ + this.offsetCenaZ;
+    const amostraCentro = this.amostrarMundoCriatura(cenaX, cenaZ);
+    if (amostraCentro && !amostraCentro.ehAgua) {
+      entry.info.biomaId = amostraCentro.biomaId;
+      entry.info.corMapa = corHexTelhadoVilaBioma(amostraCentro.biomaId);
+    }
+
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    entry.vila.construir(
+      cenaX,
+      cenaZ,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? entry.info.alturaBase,
+      usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+      entry.info.alturaBase,
+      entry.info.biomaId,
+    );
+    this.colisaoProps.registrarCilindros(
+      this.obterChaveColisaoVila(vilaId),
+      entry.vila.obterCilindrosColisao(),
+    );
+    this.registrarZonasConstrucao(entry.vila.obterZonasConstrucao());
+    this.criaturas.popularVilaRemota(
+      vilaId,
+      entry.vila,
+      (x, z) => this.amostrarMundoCriatura(x, z),
+      usarSombras,
+    );
+
+    if (vilaId === 'outra') {
+      this.outraVilaInfo = {
+        mundoX: entry.info.mundoX,
+        mundoZ: entry.info.mundoZ,
+        nome: entry.info.nome,
+      };
+    }
+  }
+
+  private atualizarConstrucaoVilasRemotas(camCenaX: number, camCenaZ: number): void {
+    if (this.vilasRemotas.size === 0 || !this.mapaAtual) return;
+    const agora = performance.now();
+    if (agora - this.ultimoCheckVilasRemotasMs < 250) return;
+    this.ultimoCheckVilasRemotasMs = agora;
+
+    const camMundoX = camCenaX - this.offsetCenaX;
+    const camMundoZ = camCenaZ - this.offsetCenaZ;
+    for (const [vilaId, entry] of this.vilasRemotas.entries()) {
+      if (entry.construida) continue;
+      if (Math.hypot(entry.info.mundoX - camMundoX, entry.info.mundoZ - camMundoZ) <= RAIO_CONSTRUCAO_VILA_REMOTA) {
+        this.construirVilaRemota(vilaId);
+      }
+    }
+  }
+
+  private limparCidadesMuradas(): void {
+    for (const [id, entry] of this.cidadesMuradas.entries()) {
+      this.colisaoProps.removerGrupo(`cidade_estruturas_${id}`);
+      entry.cidade.limpar();
+      this.scene.remove(entry.cidade.grupo);
+      entry.cidade.dispose();
+    }
+    this.cidadesMuradas.clear();
+    this.ultimoCheckCidadesMuradasMs = 0;
+    this.dentroCidadeAmaldicoada = false;
+    this.horaAntesCidadeAmaldicoada = null;
+    this.ultimoSyncHoraAmaldicoadaMs = 0;
+  }
+
+  /** Retorna a lista completa das 4 cidades muradas únicas do mundo (sempre visíveis no mapa aberto). */
+  obterTodasCidadesMapa(): InfoCidadeMapa[] {
+    const lista: InfoCidadeMapa[] = [];
+    for (const entry of this.cidadesMuradas.values()) {
+      lista.push(entry.info);
+    }
+    return lista;
+  }
+
+  /** Retorna os Acampamentos de Bandidos planejados no mundo para exibição no mapa e minimapa. */
+  obterTodosAcampamentosBandidosMapa(): InfoAcampamentoBandidosMapa[] {
+    const lista: InfoAcampamentoBandidosMapa[] = [];
+    for (const entry of this.acampamentosBandidos.values()) {
+      lista.push({
+        acampamentoId: entry.info.acampamentoId,
+        nome: entry.info.nome,
+        mundoX: entry.info.mundoX,
+        mundoZ: entry.info.mundoZ,
+      });
+    }
+    return lista;
+  }
+
+  /** Retorna lista vazia/planejada de Vilarejos em Ruínas (compatibilidade de API). */
+  obterVilarejoRuinasMapa(): InfoVilarejoRuinasMapa | null {
+    return null;
+  }
+
+  /** Retorna o tier de dificuldade/loot de um baú escondido de ruína pelo seu bauId. */
+  obterTierBauRuina(bauId: string): TierRuina | null {
+    if (!bauId.startsWith(PREFIXO_BAU_RUINA)) return null;
+    const ruinasId = this.bauRuinaParaRuinaId.get(bauId);
+    if (!ruinasId) return null;
+    return this.vilarejosRuinas.get(ruinasId)?.info.tier ?? null;
+  }
+
+  private limparVilarejoRuinas(): void {
+    for (const [id, entry] of this.vilarejosRuinas.entries()) {
+      this.colisaoProps.removerGrupo(`vilarejo_ruinas_${id}`);
+      if (entry.estrutura) {
+        this.scene.remove(entry.estrutura.grupo);
+        entry.estrutura.dispose();
+      }
+    }
+    this.vilarejosRuinas.clear();
+    this.bauRuinaParaRuinaId.clear();
+    this.ultimoCheckVilarejosRuinasMs = 0;
+  }
+
+  private construirVilarejoRuinas(ruinasId: string): VilarejoRuinasPlanejado | null {
+    const entry = this.vilarejosRuinas.get(ruinasId);
+    if (!entry || entry.construida || !this.mapaAtual) return null;
+
+    const info = entry.info;
+    const amostraCentro = this.amostrarMundoCriatura(
+      info.mundoX + this.offsetCenaX,
+      info.mundoZ + this.offsetCenaZ,
+    );
+    if (!amostraCentro) return null;
+
+    info.alturaBase = alturaNaLaje(Math.max(1.0, amostraCentro.altura));
+
+    this.aplicarZonaAplanamentoGlobal({
+      mundoX: info.mundoX,
+      mundoZ: info.mundoZ,
+      alturaAlvo: info.alturaBase,
+      raioPlano: RAIO_PLANO_VILAREJO_RUINAS,
+      raioTransicao: 6.5,
+    });
+
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const estrutura = new VilarejoRuinas3D(info, this.offsetCenaX, this.offsetCenaZ, usarSombras);
+    entry.estrutura = estrutura;
+    this.scene.add(estrutura.grupo);
+    this.colisaoProps.registrarCilindros(
+      `vilarejo_ruinas_${ruinasId}`,
+      estrutura.obterCilindrosColisao(),
+    );
+    this.registrarZonasConstrucao(estrutura.obterZonasConstrucao(`vilarejo_ruinas_${ruinasId}`));
+    this.criaturas.popularVilarejoRuinas(
+      info,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      (sx, sz) => this.amostrarMundoCriatura(sx, sz),
+      usarSombras,
+    );
+    entry.construida = true;
+    return info;
+  }
+
+  private atualizarConstrucaoVilarejosRuinas(camCenaX: number, camCenaZ: number): void {
+    if (this.vilarejosRuinas.size === 0 || !this.mapaAtual) return;
+    const agora = performance.now();
+    if (agora - this.ultimoCheckVilarejosRuinasMs < 380) return;
+    this.ultimoCheckVilarejosRuinasMs = agora;
+
+    const camMundoX = camCenaX - this.offsetCenaX;
+    const camMundoZ = camCenaZ - this.offsetCenaZ;
+    let construidasNesteTick = 0;
+    for (const [ruinasId, entry] of this.vilarejosRuinas.entries()) {
+      if (entry.construida) continue;
+      if (
+        Math.hypot(entry.info.mundoX - camMundoX, entry.info.mundoZ - camMundoZ) <=
+        RAIO_CONSTRUCAO_VILAREJO_RUINAS
+      ) {
+        this.construirVilarejoRuinas(ruinasId);
+        construidasNesteTick++;
+        // Constrói no máximo 1 ruína por check para evitar picos de frame em voo
+        if (construidasNesteTick >= 1) break;
+      }
+    }
+  }
+
+  private buscarBauRuinaNaMira(): string | null {
+    if (this.vilarejosRuinas.size === 0) return null;
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const alvos: THREE.Object3D[] = [];
+    for (const entry of this.vilarejosRuinas.values()) {
+      if (!entry.construida || !entry.estrutura) continue;
+      const dx = entry.estrutura.cenaX - px;
+      const dz = entry.estrutura.cenaZ - pz;
+      if (dx * dx + dz * dz > 22 * 22) continue;
+      const pb = entry.estrutura.obterPosicaoBauCena();
+      const bx = pb.x - px;
+      const bz = pb.z - pz;
+      if (bx * bx + bz * bz <= 3.0 * 3.0) {
+        alvos.push(...entry.estrutura.obterAlvosBau());
+      }
+    }
+    if (alvos.length === 0) return null;
+    this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+    this.raycasterInteracao.far = 4.2;
+    const hits = this.raycasterInteracao.intersectObjects(alvos, false);
+    if (hits.length === 0) return null;
+    const bauId = hits[0].object.userData.bauId as string | undefined;
+    return bauId ?? null;
+  }
+
+  private construirCidadeMurada(
+    cidadeId: string,
+    permitirGerarChunks = false,
+  ): PlanoCidadeMurada | null {
+    const entry = this.cidadesMuradas.get(cidadeId);
+    if (!entry || entry.construida || !this.mapaAtual) return null;
+
+    const info = entry.info;
+    const rBox = Math.ceil(Math.max(44, info.raioMedio * 1.45)) + 30;
+    if (permitirGerarChunks) {
+      this.streaming.garantirChunksAreaParaAmostra(
+        info.mundoX - rBox,
+        info.mundoZ - rBox,
+        info.mundoX + rBox,
+        info.mundoZ + rBox,
+      );
+    }
+
+    const amostrarReal = (mx: number, mz: number) =>
+      this.amostrarMundoCriatura(mx + this.offsetCenaX, mz + this.offsetCenaZ);
+
+    // Garante que o terreno real do centro e dos 4 quadrantes da muralha já foi carregado pelo streaming
+    const rProbe = Math.max(18, info.raioMedio * 0.85);
+    const probes: Array<[number, number]> = [
+      [info.mundoX, info.mundoZ],
+      [info.mundoX + rProbe, info.mundoZ],
+      [info.mundoX - rProbe, info.mundoZ],
+      [info.mundoX, info.mundoZ + rProbe],
+      [info.mundoX, info.mundoZ - rProbe],
+    ];
+    for (const [px, pz] of probes) {
+      if (!amostrarReal(px, pz)) return null;
+    }
+
+    const amostraCentro = amostrarReal(info.mundoX, info.mundoZ);
+    if (amostraCentro) {
+      info.biomaId = amostraCentro.biomaId;
+      info.corMapa = corHexTelhadoVilaBioma(amostraCentro.biomaId);
+    }
+
+    const plano = planejarEstruturasCidadeMurada(
+      info,
+      (mx, mz) => amostrarReal(mx, mz)?.altura ?? info.alturaBase,
+      (mx, mz) => Boolean(amostrarReal(mx, mz)?.ehAgua),
+    );
+
+    // Aplica a grade pré-nivelada da cidade (pequenos patamares com Δ <= 2 lajes entre vizinhos,
+    // preservando rios e suavizando a borda externa contra a montanha)
+    this.aplicarZonaCidadeNiveladaGlobal(plano.zonaNivelada);
+
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    entry.cidade.construir(info, plano, this.offsetCenaX, this.offsetCenaZ, usarSombras);
+    this.colisaoProps.registrarCilindros(
+      `cidade_estruturas_${cidadeId}`,
+      entry.cidade.obterCilindrosColisao(),
+    );
+    this.registrarZonasConstrucao(entry.cidade.obterZonasConstrucao());
+    // Bloqueia e remove qualquer Cristal Sombrio dentro da cidade (especialmente cidades habitadas sem ameaças)
+    if (!info.ehDesabitada) {
+      this.nodosColeta.registrarZonaSemCristais(
+        `cidade_${cidadeId}`,
+        info.mundoX + this.offsetCenaX,
+        info.mundoZ + this.offsetCenaZ,
+        info.raioMedio + 14,
+      );
+    }
+    this.criaturas.popularCidadeMurada(
+      info,
+      plano,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      (sx, sz) => this.amostrarMundoCriatura(sx, sz),
+      usarSombras,
+    );
+    entry.construida = true;
+    return plano;
+  }
+
+  /**
+   * MODO TESTE: posiciona o jogador um pouco antes da entrada da cidade sombria (desabitada)
+   * durante o dia (11:30), olhando diretamente para o portão principal.
+   */
+  private posicionarTestePertoCidade(): boolean {
+    if (this.cidadesMuradas.size === 0 || !this.mapaAtual) return false;
+    let alvoEntry = Array.from(this.cidadesMuradas.values()).find(
+      (e) => e.info.ehDesabitada || e.info.arquetipo === 'desabitada',
+    );
+    if (!alvoEntry) {
+      alvoEntry = this.cidadesMuradas.values().next().value;
+    }
+    if (!alvoEntry) return false;
+
+    const plano = this.construirCidadeMurada(alvoEntry.info.cidadeId, true);
+    if (!plano) return false;
+
+    const ponto = obterPontoForaPortao(
+      plano,
+      alvoEntry.info.mundoX,
+      alvoEntry.info.mundoZ,
+      20,
+    );
+    let testeMundoX = ponto.mundoX;
+    let testeMundoZ = ponto.mundoZ;
+    const dirOutX = plano.portao.mundoX - alvoEntry.info.mundoX;
+    const dirOutZ = plano.portao.mundoZ - alvoEntry.info.mundoZ;
+    const dirOutLen = Math.hypot(dirOutX, dirOutZ) || 1;
+    const ux = dirOutX / dirOutLen;
+    const uz = dirOutZ / dirOutLen;
+
+    // Garante que o jogador nasça fora do perímetro amaldiçoado e da linha do portão
+    let passos = 0;
+    while (estaDentroPoligonoCidade(alvoEntry.info, testeMundoX, testeMundoZ, 6) && passos < 6) {
+      testeMundoX += ux * 5;
+      testeMundoZ += uz * 5;
+      passos++;
+    }
+    const yawParaCidade = Math.atan2(
+      -(plano.portao.mundoX - testeMundoX),
+      -(plano.portao.mundoZ - testeMundoZ),
+    );
+
+    this.streaming.garantirChunksAreaParaAmostra(
+      testeMundoX - 24,
+      testeMundoZ - 24,
+      testeMundoX + 24,
+      testeMundoZ + 24,
+    );
+    const metade = this.mapaAtual.tamanho * 0.5;
+    const testeGx = testeMundoX + this.offsetCenaX + metade - 0.5;
+    const testeGz = testeMundoZ + this.offsetCenaZ + metade - 0.5;
+    this.cameraFP.posicionarNoTile(testeGx, testeGz, yawParaCidade, 0.08);
+
+    this.dentroCidadeAmaldicoada = false;
+    this.horaAntesCidadeAmaldicoada = null;
+    this.definirHora(11.5);
+    this.callbacks.onHoraAuto?.(this.hora);
+    return true;
+  }
+
+  private atualizarConstrucaoCidadesMuradas(camCenaX: number, camCenaZ: number): void {
+    if (this.cidadesMuradas.size === 0 || !this.mapaAtual) return;
+    const agora = performance.now();
+    if (agora - this.ultimoCheckCidadesMuradasMs < 350) return;
+    this.ultimoCheckCidadesMuradasMs = agora;
+
+    const camMundoX = camCenaX - this.offsetCenaX;
+    const camMundoZ = camCenaZ - this.offsetCenaZ;
+    for (const [cidadeId, entry] of this.cidadesMuradas.entries()) {
+      if (entry.construida) continue;
+      if (
+        Math.hypot(entry.info.mundoX - camMundoX, entry.info.mundoZ - camMundoZ) <=
+        RAIO_CONSTRUCAO_CIDADE
+      ) {
+        this.construirCidadeMurada(cidadeId);
+      }
+    }
+  }
+
+  private limparCasasNecromante(): void {
+    for (const [id, entry] of this.casasNecromante.entries()) {
+      this.colisaoProps.removerGrupo(`casa_necromante_${id}`);
+      if (entry.casa) {
+        this.scene.remove(entry.casa.grupo);
+        entry.casa.dispose();
+      }
+    }
+    this.casasNecromante.clear();
+    this.ultimoCheckCasasNecromanteMs = 0;
+  }
+
+  private construirCasaNecromante(
+    casaId: string,
+    permitirGerarChunks = false,
+  ): CasaNecromantePlanejada | null {
+    const entry = this.casasNecromante.get(casaId);
+    if (!entry || entry.construida || !this.mapaAtual) return null;
+
+    const info = entry.info;
+    if (permitirGerarChunks) {
+      this.streaming.garantirChunksAreaParaAmostra(
+        info.mundoX - 28,
+        info.mundoZ - 28,
+        info.mundoX + 28,
+        info.mundoZ + 28,
+      );
+    }
+
+    const amostrarReal = (mx: number, mz: number) =>
+      this.amostrarMundoCriatura(mx + this.offsetCenaX, mz + this.offsetCenaZ);
+    const amostraCentro = amostrarReal(info.mundoX, info.mundoZ);
+    if (!amostraCentro) return null;
+
+    info.alturaBase = alturaNaLaje(Math.max(1.0, amostraCentro.altura));
+
+    this.aplicarZonaAplanamentoGlobal({
+      mundoX: info.mundoX,
+      mundoZ: info.mundoZ,
+      alturaAlvo: info.alturaBase,
+      raioPlano: RAIO_PLANO_CASA_NECROMANTE,
+      raioTransicao: 5.5,
+    });
+
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const casa3D = new CasaNecromante3D(info, this.offsetCenaX, this.offsetCenaZ, usarSombras);
+    entry.casa = casa3D;
+    this.scene.add(casa3D.grupo);
+    this.colisaoProps.registrarCilindros(
+      `casa_necromante_${casaId}`,
+      casa3D.obterCilindrosColisao(),
+    );
+    this.registrarZonasConstrucao(casa3D.obterZonasConstrucao(`casa_necromante_${casaId}`));
+    this.criaturas.popularCasaNecromante(
+      info,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      (sx, sz) => this.amostrarMundoCriatura(sx, sz),
+      usarSombras,
+    );
+    entry.construida = true;
+    return info;
+  }
+
+  private atualizarConstrucaoCasasNecromante(camCenaX: number, camCenaZ: number): void {
+    if (this.casasNecromante.size === 0 || !this.mapaAtual) return;
+    const agora = performance.now();
+    if (agora - this.ultimoCheckCasasNecromanteMs < 300) return;
+    this.ultimoCheckCasasNecromanteMs = agora;
+
+    const camMundoX = camCenaX - this.offsetCenaX;
+    const camMundoZ = camCenaZ - this.offsetCenaZ;
+    for (const [casaId, entry] of this.casasNecromante.entries()) {
+      if (entry.construida) continue;
+      if (
+        Math.hypot(entry.info.mundoX - camMundoX, entry.info.mundoZ - camMundoZ) <=
+        RAIO_CONSTRUCAO_CASA_NECROMANTE
+      ) {
+        this.construirCasaNecromante(casaId);
+      }
+    }
+  }
+
+  private limparAcampamentosBandidos(): void {
+    for (const [id, entry] of this.acampamentosBandidos.entries()) {
+      this.colisaoProps.removerGrupo(`acampamento_bandidos_${id}`);
+      if (entry.estrutura) {
+        this.scene.remove(entry.estrutura.grupo);
+        entry.estrutura.dispose();
+      }
+    }
+    this.acampamentosBandidos.clear();
+    this.ultimoCheckAcampamentosBandidosMs = 0;
+  }
+
+  private construirAcampamentoBandidos(
+    acampamentoId: string,
+    permitirGerarChunks = false,
+  ): AcampamentoBandidosPlanejado | null {
+    const entry = this.acampamentosBandidos.get(acampamentoId);
+    if (!entry || entry.construida || !this.mapaAtual) return null;
+
+    const info = entry.info;
+    if (permitirGerarChunks) {
+      this.streaming.garantirChunksAreaParaAmostra(
+        info.mundoX - 28,
+        info.mundoZ - 28,
+        info.mundoX + 28,
+        info.mundoZ + 28,
+      );
+    }
+
+    const amostrarReal = (mx: number, mz: number) =>
+      this.amostrarMundoCriatura(mx + this.offsetCenaX, mz + this.offsetCenaZ);
+    const amostraCentro = amostrarReal(info.mundoX, info.mundoZ);
+    if (!amostraCentro) return null;
+
+    info.alturaBase = alturaNaLaje(Math.max(1.0, amostraCentro.altura));
+
+    this.aplicarZonaAplanamentoGlobal({
+      mundoX: info.mundoX,
+      mundoZ: info.mundoZ,
+      alturaAlvo: info.alturaBase,
+      raioPlano: RAIO_PLANO_ACAMPAMENTO_BANDIDOS,
+      raioTransicao: 6.0,
+    });
+
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const estrutura = new AcampamentoBandidos3D(
+      info,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      usarSombras,
+      this.acampamento.obterRecursosFogueira(),
+    );
+    entry.estrutura = estrutura;
+    this.scene.add(estrutura.grupo);
+    this.colisaoProps.registrarCilindros(
+      `acampamento_bandidos_${acampamentoId}`,
+      estrutura.obterCilindrosColisao(),
+    );
+    this.registrarZonasConstrucao(
+      estrutura.obterZonasConstrucao(`acampamento_bandidos_${acampamentoId}`),
+    );
+    this.criaturas.popularAcampamentoBandidos(
+      info,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      (sx, sz) => this.amostrarMundoCriatura(sx, sz),
+      usarSombras,
+    );
+    entry.construida = true;
+    return info;
+  }
+
+  private atualizarConstrucaoAcampamentosBandidos(camCenaX: number, camCenaZ: number): void {
+    if (this.acampamentosBandidos.size === 0 || !this.mapaAtual) return;
+    const agora = performance.now();
+    if (agora - this.ultimoCheckAcampamentosBandidosMs < 320) return;
+    this.ultimoCheckAcampamentosBandidosMs = agora;
+
+    const camMundoX = camCenaX - this.offsetCenaX;
+    const camMundoZ = camCenaZ - this.offsetCenaZ;
+    for (const [acampamentoId, entry] of this.acampamentosBandidos.entries()) {
+      if (entry.construida) continue;
+      if (
+        Math.hypot(entry.info.mundoX - camMundoX, entry.info.mundoZ - camMundoZ) <=
+        RAIO_CONSTRUCAO_ACAMPAMENTO_BANDIDOS
+      ) {
+        this.construirAcampamentoBandidos(acampamentoId);
+      }
+    }
+  }
+
+  /**
+   * MODO TESTE: posiciona o jogador dentro do bioma Floresta Sombria próximo à Casa do Necromante,
+   * olhando diretamente para a casa quadrada, torre hexagonal, horta, necromante e esqueleto amigo.
+   */
+  private posicionarTesteCasaNecromante(): boolean {
+    if (this.casasNecromante.size === 0 || !this.mapaAtual) return false;
+    const alvoEntry =
+      Array.from(this.casasNecromante.values()).find((e) => e.info.ehFlorestaSombria) ??
+      this.casasNecromante.values().next().value;
+    if (!alvoEntry) return false;
+
+    const info = this.construirCasaNecromante(alvoEntry.info.casaId, true);
+    if (!info) return false;
+
+    const dirFrenteX = Math.sin(info.yaw);
+    const dirFrenteZ = Math.cos(info.yaw);
+    const dirLatX = Math.cos(info.yaw);
+    const dirLatZ = -Math.sin(info.yaw);
+
+    const testeMundoX = info.mundoX + dirFrenteX * 11.5 + dirLatX * 0.6;
+    const testeMundoZ = info.mundoZ + dirFrenteZ * 11.5 + dirLatZ * 0.6;
+
+    this.streaming.garantirChunksAreaParaAmostra(
+      testeMundoX - 24,
+      testeMundoZ - 24,
+      testeMundoX + 24,
+      testeMundoZ + 24,
+    );
+    const yawParaCasa = Math.atan2(
+      -(info.mundoX - testeMundoX),
+      -(info.mundoZ - testeMundoZ),
+    );
+    const metade = this.mapaAtual.tamanho * 0.5;
+    const testeGx = testeMundoX + this.offsetCenaX + metade - 0.5;
+    const testeGz = testeMundoZ + this.offsetCenaZ + metade - 0.5;
+    this.cameraFP.posicionarNoTile(testeGx, testeGz, yawParaCasa, 0.06);
+
+    this.definirHora(11.5);
+    this.callbacks.onHoraAuto?.(this.hora);
+    return true;
+  }
+
+  /** Sincroniza o Pet equipado no slot de Pet com o gerenciador de criaturas. */
+  sincronizarPetEquipado(petItemId: TipoItemId | null): void {
+    this.petEquipadoAtual = petItemId;
+    this.esqueletoAjudanteAtivo = petItemId === 'esqueleto_ajudante';
+    if (!this.mapaAtual || !this.modoJogo) return;
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    this.criaturas.sincronizarPetEquipado(
+      this.jogadorMorto ? null : petItemId,
+      this.cameraFP.posicao.x,
+      this.cameraFP.posicao.y - 1.65,
+      this.cameraFP.posicao.z,
+      (sx, sz) => this.amostrarMundoCriatura(sx, sz),
+      usarSombras,
+    );
+  }
+
+  /** Compatibilidade legada: sincroniza o Esqueleto Ajudante equipado. */
+  sincronizarEsqueletoAjudante(ativo: boolean): void {
+    this.sincronizarPetEquipado(ativo ? 'esqueleto_ajudante' : null);
+  }
+
+  /** Retorna o bioma predominante no centro da vila (usado na tabela fixa de produção diária). */
+  obterBiomaVila(vilaId: string): string {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) {
+      const remota = this.vilasRemotas.get(vilaId);
+      return remota?.info.biomaId ?? 'planicie';
+    }
+    const am = this.amostrarMundoCriatura(alvo.centroX, alvo.centroZ);
+    return am?.biomaId ?? alvo.biomaId ?? 'planicie';
+  }
+
+  /** Retorna a posição atual do jogador em coordenadas globais do mundo. */
+  obterPosicaoJogadorMundo(): { mundoX: number; mundoZ: number } {
+    return {
+      mundoX: this.cameraFP.posicao.x - this.offsetCenaX,
+      mundoZ: this.cameraFP.posicao.z - this.offsetCenaZ,
+    };
+  }
+
+  /** Converte coordenadas de cena (Three.js) em coordenadas globais do mundo. */
+  cenaParaMundo(sx: number, sz: number): { mundoX: number; mundoZ: number } {
+    return {
+      mundoX: sx - this.offsetCenaX,
+      mundoZ: sz - this.offsetCenaZ,
+    };
+  }
+
+  /** Atualiza visibilidade do '!' amarelo piscando sobre o NPC de Missão de Evento. */
+  definirExclamacaoMissao(ativa: boolean): void {
+    this.criaturas.definirExclamacaoMissao(ativa);
+  }
+
+  /** Atualiza visibilidade do '!' amarelo para uma vila específica ('principal' | 'outra' | 'vila_3'..'vila_10'). */
+  definirExclamacaoMissaoVila(vilaId: string, ativa: boolean): void {
+    this.criaturas.definirExclamacaoMissaoVila(vilaId, ativa);
+  }
+
+  /** Atualiza visibilidade do marcador sobre o destinatário da segunda vila distante. */
+  definirExclamacaoOutraVila(ativa: boolean): void {
+    this.criaturas.definirExclamacaoOutraVila(ativa);
+  }
+
+  /** Constrói uma nova casinha nas redondezas da vila indicada ao subir de nível. */
+  construirCasaExtraVila(vilaId: string): boolean {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) return false;
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const nova = alvo.adicionarCasaExtra(
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? alvo.alturaBase,
+      usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+    );
+    if (!nova) return false;
+    this.colisaoProps.registrarCilindros(this.obterChaveColisaoVila(vilaId), alvo.obterCilindrosColisao());
+    this.registrarZonasConstrucao([criarZonaCirculo(nova.x, nova.z, 2.75)]);
+    return true;
+  }
+
+  /** Garante o número de casas extras construídas em uma vila (ex.: ao carregar um save). */
+  garantirCasasExtrasVila(vilaId: string, totalEsperado: number): void {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) return;
+    const extrasAtuais = Math.max(0, alvo.casas.length - 5);
+    const faltam = Math.max(0, totalEsperado - extrasAtuais);
+    for (let i = 0; i < faltam; i++) {
+      this.construirCasaExtraVila(vilaId);
+    }
+  }
+
+  private coletarFornosCena(): Array<{ x: number; y: number; z: number; yaw: number }> {
+    const lista: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+    for (const f of this.fornos.listarFornos()) {
+      lista.push({ x: f.x, y: f.y, z: f.z, yaw: f.yaw });
+    }
+    for (const fj of this.forjas.listarForjas()) {
+      if (fj.tipo === 'forno_tijolos_profissional') {
+        lista.push({ x: fj.x, y: fj.y, z: fj.z, yaw: fj.yaw });
+      }
+    }
+    return lista;
+  }
+
+  /** Verifica se o jogador já construiu pelo menos um forno dentro do perímetro da vila. */
+  temFornoNaVila(vilaId: string): boolean {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) return false;
+    alvo.atualizarFornosJogadorNaVila(this.coletarFornosCena());
+    return alvo.fornosVila.length > 0;
+  }
+
+  /** Sincroniza estruturas de nível (muralha Nível 8), fornos do jogador, guardas e ajudantes de uma vila. */
+  sincronizarNivelVila(
+    vilaId: string,
+    nivel: number,
+    ajudantes: readonly EstadoAjudanteVila[],
+    mortosNpcChaves: ReadonlySet<string>,
+    hora: number,
+  ): void {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) return;
+    alvo.atualizarFornosJogadorNaVila(this.coletarFornosCena());
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const adicionouEstruturas = alvo.garantirEstruturasNivel(
+      nivel,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? alvo.alturaBase,
+      usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+    );
+    if (adicionouEstruturas) {
+      this.colisaoProps.registrarCilindros(this.obterChaveColisaoVila(vilaId), alvo.obterCilindrosColisao());
+      this.registrarZonasConstrucao(alvo.obterZonasConstrucao());
+    }
+    this.criaturas.sincronizarNivelVila(
+      vilaId,
+      alvo,
+      nivel,
+      ajudantes,
+      mortosNpcChaves,
+      hora,
+      (x, z) => this.amostrarMundoCriatura(x, z),
+      usarSombras,
+    );
+  }
+
+  /** Sincroniza os NPCs ajudantes desbloqueados nos níveis 3, 4, 6 e 7 de uma vila. */
+  sincronizarAjudantesVila(
+    vilaId: string,
+    ajudantes: readonly EstadoAjudanteVila[],
+    hora: number,
+  ): void {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa || ajudantes.length === 0) return;
+    alvo.atualizarFornosJogadorNaVila(this.coletarFornosCena());
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    this.criaturas.sincronizarAjudantesVila(
+      vilaId,
+      alvo,
+      ajudantes,
+      hora,
+      (x, z) => this.amostrarMundoCriatura(x, z),
+      usarSombras,
+    );
+  }
+
+  /** Garante e aplana o terreno para a 2ª plantação quando a vila atinge Nível 2+. */
+  garantirSegundaHortaVila(vilaId: string): boolean {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa || alvo.temSegundaHorta()) return false;
+    const local = alvo.planejarSegundaHorta((x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua));
+    if (!local) return false;
+    const mundoX = local.x - this.offsetCenaX;
+    const mundoZ = local.z - this.offsetCenaZ;
+    const alturaAlvo = this.amostrarMundoCriatura(local.x, local.z)?.altura ?? alvo.alturaBase;
+    this.aplicarZonaAplanamentoGlobal({
+      mundoX,
+      mundoZ,
+      alturaAlvo,
+      raioPlano: 6.5,
+      raioTransicao: 4.5,
+    });
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    alvo.construirSegundaHorta(local.x, local.z, alturaAlvo, usarSombras);
+    this.registrarZonasConstrucao(
+      alvo.obterZonasConstrucao().filter((z) => z.id === 'vila_horta_1'),
+    );
+    return true;
+  }
+
+  /** Sincroniza os modelos 3D das plantações (estágios 0, 1 e 2) de uma vila. */
+  sincronizarPlantacoesVila(vilaId: string, plantacoes: readonly EstadoPlantacaoVila[]): void {
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) return;
+    alvo.sincronizarCulturas3D(vilaId, plantacoes);
+  }
+
+  /** Registra o furto de um vegetal na horta da vila para acionar raiva/ataque dos aldeões e guarda. */
+  registrarFurtoVegetalVila(
+    vilaId: string,
+    furtosAtuais: number,
+  ): { viu: boolean; modoCombate: boolean; nomeAtacante?: string } {
+    return this.criaturas.registrarFurtoVegetalVila(
+      vilaId,
+      this.cameraFP.posicao.x,
+      this.cameraFP.posicao.z,
+      furtosAtuais,
+    );
+  }
+
+  /** Encerra manualmente o modo combate da vila (ex.: ao renascer). */
+  encerrarCombateVila(): void {
+    this.criaturas.encerrarCombateVila();
+  }
+
+  private removerCulturaSelvagem(key: string, marcarColhida: boolean): void {
+    const entry = this.culturasSelvagens.get(key);
+    if (!entry) return;
+    this.grupoCulturasSelvagens.remove(entry.grupo);
+    this.grupoCulturasSelvagens.remove(entry.hit);
+    descartarGeometriasCultura(entry.grupo);
+    this.culturasSelvagens.delete(key);
+    if (marcarColhida) {
+      this.culturasSelvagensColhidas.add(key);
+    }
+  }
+
+  private sincronizarCulturasSelvagens(): void {
+    if (this.otimizacaoVooAtiva || this.cameraFP.estaVoando()) return;
+    const m = this.mapaAtual;
+    if (!m) return;
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const passo = 8;
+    const cx = Math.floor((px - this.offsetCenaX) / passo);
+    const cz = Math.floor((pz - this.offsetCenaZ) / passo);
+    const celulaKey = `${m.parametros.seed}:${cx}:${cz}`;
+    if (celulaKey === this.ultimaCelulaSelvagem) return;
+    this.ultimaCelulaSelvagem = celulaKey;
+
+    const raioCells = 7; // ~56m ao redor do jogador
+    const seedStr = String(m.parametros.seed);
+    const ativos = new Set<string>();
+
+    for (let dz = -raioCells; dz <= raioCells; dz++) {
+      for (let dx = -raioCells; dx <= raioCells; dx++) {
+        const gx = (cx + dx) * passo + passo * 0.5;
+        const gz = (cz + dz) * passo + passo * 0.5;
+        const key = `${seedStr}:${gx}:${gz}`;
+        ativos.add(key);
+        if (this.culturasSelvagens.has(key) || this.culturasSelvagensColhidas.has(key)) continue;
+
+        const sx = gx + this.offsetCenaX;
+        const sz = gz + this.offsetCenaZ;
+        if (this.vila.ativa && Math.hypot(sx - this.vila.centroX, sz - this.vila.centroZ) < 28) continue;
+        let pertoOutraVila = false;
+        for (const entry of this.vilasRemotas.values()) {
+          if (entry.vila.ativa && Math.hypot(sx - entry.vila.centroX, sz - entry.vila.centroZ) < 28) {
+            pertoOutraVila = true;
+            break;
+          }
+        }
+        if (pertoOutraVila) continue;
+        if (!this.vilasRemotas.has('outra') && this.outraVila.ativa && Math.hypot(sx - this.outraVila.centroX, sz - this.outraVila.centroZ) < 28) continue;
+        if (this.acampamento.ativo && Math.hypot(sx - this.acampamento.centroX, sz - this.acampamento.centroZ) < 12) continue;
+        if (pontoEmZonasConstrucao(this.zonasConstrucao, sx, sz)) continue;
+
+        const am = this.amostrarMundoCriatura(sx, sz);
+        if (!am || am.ehAgua) continue;
+        const cultura = escolherVegetalSelvagemPorBioma(am.biomaId, seedStr, gx, gz);
+        if (!cultura) continue;
+
+        const grupo = construirMalhaCulturaHex(cultura, true);
+        grupo.position.set(sx, am.altura, sz);
+        grupo.scale.setScalar(1.0);
+        grupo.rotation.y = ((gx * 37 + gz * 91) & 255) * (Math.PI / 128);
+        this.grupoCulturasSelvagens.add(grupo);
+
+        const hit = new THREE.Mesh(this.geoHitCulturaSelvagem, this.matHitCulturaSelvagem);
+        hit.position.set(sx, am.altura + 0.45, sz);
+        hit.userData = { interacao: 'cultura_selvagem', key, cultura };
+        this.grupoCulturasSelvagens.add(hit);
+
+        this.culturasSelvagens.set(key, { grupo, hit, cultura, x: sx, z: sz });
+      }
+    }
+
+    for (const [key] of this.culturasSelvagens) {
+      if (!ativos.has(key)) {
+        this.removerCulturaSelvagem(key, false);
+      }
+    }
+  }
+
+  /**
+   * Sincroniza o estado visual/mundial da Missão de Evento ativa:
+   * - Área laranja no minimapa e spawn garantido dos inimigos solicitados;
+   * - Objeto 3D brilhante do Item Perdido no ponto distante;
+   * - Geração real da Segunda Vila distante seguindo as mesmas regras de aplanamento e VilaHexagonal.
+   */
+  sincronizarAlvoMissaoEvento(
+    missao: MissaoEvento | null,
+    status: StatusMissaoEvento,
+    outraVila?: DadosOutraVila | null,
+  ): void {
+    const ativa = status === 'ativa' && missao !== null;
+    this.areaMissaoAtiva = ativa && missao.areaMapa ? missao.areaMapa : null;
+    this.criaturas.definirExclamacaoOutraVila(
+      Boolean(ativa && missao.tipo === 'mensagem_outra_vila'),
+    );
+
+    if (outraVila) {
+      const entryOutra = this.vilasRemotas.get('outra');
+      if (entryOutra) {
+        if (!entryOutra.construida) {
+          entryOutra.info.mundoX = outraVila.mundoX;
+          entryOutra.info.mundoZ = outraVila.mundoZ;
+          entryOutra.info.alturaBase = outraVila.alturaBase;
+          entryOutra.info.nome = outraVila.nome;
+          this.aplicarZonaAplanamentoGlobal({
+            mundoX: outraVila.mundoX,
+            mundoZ: outraVila.mundoZ,
+            alturaAlvo: outraVila.alturaBase,
+            raioPlano: RAIO_PLANO_VILA,
+            raioTransicao: 7.0,
+          });
+          this.construirVilaRemota('outra');
+        }
+        this.outraVilaInfo = {
+          mundoX: entryOutra.info.mundoX,
+          mundoZ: entryOutra.info.mundoZ,
+          nome: entryOutra.info.nome,
+        };
+      } else {
+        this.outraVilaInfo = {
+          mundoX: outraVila.mundoX,
+          mundoZ: outraVila.mundoZ,
+          nome: outraVila.nome,
+        };
+        if (!this.outraVilaConstruida && this.mapaAtual) {
+          this.construirOutraVilaDistante(outraVila);
+        }
+      }
+    }
+
+    // Spawn pendente de goblins / lobos / caça / monstros fortes na área laranja
+    if (
+      ativa &&
+      missao.criaturaAlvo &&
+      missao.areaMapa &&
+      (missao.tipo === 'eliminar_goblins' ||
+        missao.tipo === 'eliminar_lobos' ||
+        missao.tipo === 'eliminar_monstros_fortes' ||
+        missao.tipo === 'trazer_carne')
+    ) {
+      const qtdRestante =
+        missao.tipo === 'trazer_carne'
+          ? Math.max(4, missao.alvo + 1)
+          : Math.max(0, missao.alvo - missao.progresso);
+      if (!this.spawnMissaoPendente || this.spawnMissaoPendente.missaoId !== missao.id) {
+        this.spawnMissaoPendente = {
+          missaoId: missao.id,
+          tipo: missao.criaturaAlvo,
+          quantidade: qtdRestante,
+          mundoX: missao.areaMapa.mundoX,
+          mundoZ: missao.areaMapa.mundoZ,
+          spawnado: false,
+          timerRespawnSeg: 0,
+        };
+      } else {
+        this.spawnMissaoPendente.quantidade = qtdRestante;
+      }
+    } else {
+      this.spawnMissaoPendente = null;
+    }
+
+    // Item perdido 3D brilhante
+    if (ativa && missao.tipo === 'item_perdido' && missao.areaMapa) {
+      const sx = missao.areaMapa.mundoX + this.offsetCenaX;
+      const sz = missao.areaMapa.mundoZ + this.offsetCenaZ;
+      const am = this.amostrarMundoCriatura(sx, sz);
+      const y = am ? am.altura : 1.5;
+      this.garantirMalhaItemPerdido();
+      this.itemPerdidoAtivo = {
+        sx,
+        y,
+        sz,
+        nome: missao.nomeItemPerdido ?? 'Item Perdido',
+      };
+      this.grupoItemPerdido.position.set(sx, y + 0.55, sz);
+      this.grupoItemPerdido.visible = true;
+    } else {
+      this.itemPerdidoAtivo = null;
+      this.grupoItemPerdido.visible = false;
+    }
+  }
+
+  private garantirMalhaItemPerdido(): void {
+    if (this.grupoItemPerdido.children.length > 0) return;
+    // Baú/fardo reluzente + feixe vertical âmbar para fácil visualização à distância
+    const matOuro = new THREE.MeshStandardMaterial({
+      color: 0xf59e0b,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.65,
+      roughness: 0.35,
+      metalness: 0.6,
+    });
+    const caixa = new THREE.Mesh(new THREE.OctahedronGeometry(0.45, 0), matOuro);
+    this.grupoItemPerdido.add(caixa);
+
+    const anel = new THREE.Mesh(
+      new THREE.TorusGeometry(0.68, 0.06, 8, 24),
+      new THREE.MeshBasicMaterial({ color: 0xfde047, transparent: true, opacity: 0.85 }),
+    );
+    anel.rotation.x = Math.PI * 0.5;
+    this.grupoItemPerdido.add(anel);
+
+    const feixe = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.14, 0.32, 9.0, 10, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: 0xfbbf24,
+        transparent: true,
+        opacity: 0.28,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      }),
+    );
+    feixe.position.y = 4.5;
+    this.grupoItemPerdido.add(feixe);
+  }
+
+  private construirOutraVilaDistante(outraVila: DadosOutraVila): void {
+    this.outraVilaConstruida = true;
+    const zonaOutra = {
+      mundoX: outraVila.mundoX,
+      mundoZ: outraVila.mundoZ,
+      alturaAlvo: outraVila.alturaBase,
+      raioPlano: RAIO_PLANO_VILA,
+      raioTransicao: 7.0,
+    };
+    this.aplicarZonaAplanamentoGlobal(zonaOutra);
+
+    const cenaX = outraVila.mundoX + this.offsetCenaX;
+    const cenaZ = outraVila.mundoZ + this.offsetCenaZ;
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const biomaOutra = this.amostrarMundoCriatura(cenaX, cenaZ)?.biomaId ?? 'planicie';
+    this.outraVila.construir(
+      cenaX,
+      cenaZ,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? outraVila.alturaBase,
+      usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+      outraVila.alturaBase,
+      biomaOutra,
+    );
+    this.colisaoProps.registrarCilindros('outra_vila_estruturas', this.outraVila.obterCilindrosColisao());
+    this.registrarZonasConstrucao(this.outraVila.obterZonasConstrucao());
+    this.criaturas.popularOutraVila(
+      this.outraVila,
+      (x, z) => this.amostrarMundoCriatura(x, z),
+      usarSombras,
+    );
+  }
+
+  private posicionarVilaPertoSpawn(
+    spawnGx: number,
+    spawnGz: number,
+    campGx = spawnGx,
+    campGz = spawnGz,
+  ): void {
+    const m = this.mapaAtual;
+    if (!m) return;
+    const metade = m.tamanho * 0.5;
+    const spawnSX = spawnGx - metade + 0.5;
+    const spawnSZ = spawnGz - metade + 0.5;
+
+    const vilaSalva = this.vilaPrincipalSavePendente;
+    this.vilaPrincipalSavePendente = null;
+
+    let melhorX: number;
+    let melhorZ: number;
+    let altVila: number;
+
+    if (vilaSalva) {
+      melhorX = vilaSalva.mundoX + this.offsetCenaX;
+      melhorZ = vilaSalva.mundoZ + this.offsetCenaZ;
+      altVila = alturaNaLaje(Math.max(0.5, vilaSalva.alturaBase));
+    } else {
+      // Escolhe terreno 100% seco e suave em todo o raio da vila + horta (27 tiles), longe do acampamento e da cidade costeira
+      const costaAncora = m.parametros.iniciarPertoCidadeCosteira
+        ? obterCandidatosCidadeCosteiraMundo(
+            obterOuCriarContextoMundo(m.parametros.seed, m.parametros),
+            m.parametros,
+          ).melhor
+        : null;
+      const zonasEvitar = costaAncora
+        ? [
+            {
+              gx: costaAncora.x - this.origemJanelaX - 0.5,
+              gz: costaAncora.z - this.origemJanelaZ - 0.5,
+              raioMin: 108,
+            },
+          ]
+        : undefined;
+      const localVila = escolherLocalVila(m, campGx, campGz, zonasEvitar);
+      melhorX = localVila.cenaX;
+      melhorZ = localVila.cenaZ;
+      altVila = localVila.alturaBase;
+    }
+
+    // Aplana o terreno da vila (casas, praça, loja e horta 4×7) no streaming E no mapa inicial
+    const zonaVila = {
+      mundoX: melhorX - this.offsetCenaX,
+      mundoZ: melhorZ - this.offsetCenaZ,
+      alturaAlvo: altVila,
+      // Cobre praça, poço, as 5 casas (incl. Loja) e a horta 4×7 inteira com margem generosa
+      raioPlano: RAIO_PLANO_VILA,
+      raioTransicao: 7.0,
+    };
+    this.aplicarZonaAplanamentoGlobal(zonaVila);
+
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const biomaPrincipal = this.amostrarMundoCriatura(melhorX, melhorZ)?.biomaId ?? 'floresta_temperada';
+    // Todas as 5 casas (incl. Loja), o poço central e a horta 4×7 são gerados na mesma altura exata altVila
+    // com paredes e telhados combinando com o bioma onde a vila está.
+    this.vila.construir(
+      melhorX,
+      melhorZ,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? altVila,
+      usarSombras,
+      (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+      altVila,
+      biomaPrincipal,
+    );
+    this.colisaoProps.registrarCilindros('vila_estruturas', this.vila.obterCilindrosColisao());
+    this.registrarZonasConstrucao(this.vila.obterZonasConstrucao());
+
+    const principalMundoX = melhorX - this.offsetCenaX;
+    const principalMundoZ = melhorZ - this.offsetCenaZ;
+    this.infoVilaPrincipal = {
+      vilaId: 'principal',
+      nome: gerarNomeVilaPorBioma(biomaPrincipal, 0),
+      mundoX: principalMundoX,
+      mundoZ: principalMundoZ,
+      alturaBase: altVila,
+      biomaId: biomaPrincipal,
+      ehPrincipal: true,
+      corMapa: corHexTelhadoVilaBioma(biomaPrincipal),
+    };
+
+    // Planeja as demais 9 vilas distribuídas pelo mundo (~8.000×8.000 de terra) e registra
+    // imediatamente seus platôs de aplanamento; a malha 3D e NPCs são construídos sob demanda ao se aproximar.
+    this.limparVilasRemotas();
+    const planejadas = planejarVilasDistribuidasNoMundo(
+      m.parametros,
+      principalMundoX,
+      principalMundoZ,
+      biomaPrincipal,
+      TOTAL_VILAS_MUNDO - 1,
+    );
+    for (const info of planejadas) {
+      this.aplicarZonaAplanamentoGlobal({
+        mundoX: info.mundoX,
+        mundoZ: info.mundoZ,
+        alturaAlvo: info.alturaBase,
+        raioPlano: RAIO_PLANO_VILA,
+        raioTransicao: 7.0,
+      });
+      let instanciaVila: VilaHexagonal;
+      if (info.vilaId === 'outra') {
+        instanciaVila = this.outraVila;
+        this.outraVilaInfo = {
+          mundoX: info.mundoX,
+          mundoZ: info.mundoZ,
+          nome: info.nome,
+        };
+      } else {
+        instanciaVila = new VilaHexagonal();
+        this.scene.add(instanciaVila.grupo);
+      }
+      this.vilasRemotas.set(info.vilaId, {
+        info,
+        vila: instanciaVila,
+        construida: false,
+      });
+    }
+
+    // Planeja as 5 cidades muradas únicas (floresta plana / rio / montanha / desabitada / costeira) em locais distantes das vilas.
+    // Nenhum platô gigante é aplicado agora: cada casa/prédio recebe apenas seu pequeno disco local
+    // quando o jogador se aproxima e o terreno real é amostrado.
+    this.limparCidadesMuradas();
+    const pontosEvitarVilas = [
+      { x: principalMundoX, z: principalMundoZ, distMin: 260 },
+      ...planejadas.map((v) => ({ x: v.mundoX, z: v.mundoZ, distMin: 240 })),
+    ];
+    const cidadesPlanejadas = planejarCidadesNoMundo(
+      m.parametros,
+      spawnSX - this.offsetCenaX,
+      spawnSZ - this.offsetCenaZ,
+      pontosEvitarVilas,
+    ).slice(0, TOTAL_CIDADES_MUNDO);
+    for (const infoCidade of cidadesPlanejadas) {
+      const instanciaCidade = new CidadeMurada();
+      this.scene.add(instanciaCidade.grupo);
+      this.cidadesMuradas.set(infoCidade.cidadeId, {
+        info: infoCidade,
+        cidade: instanciaCidade,
+        construida: false,
+      });
+    }
+    if (m.parametros.iniciarPertoCidadeCosteira && this.cidadesMuradas.has('cidade_costeira')) {
+      this.construirCidadeMurada('cidade_costeira', true);
+    }
+
+    // Planeja no máximo 3 Casas do Necromante (1 sempre na Floresta Sombria + 2 aleatórias)
+    this.limparCasasNecromante();
+    const pontosEvitarNecromante = [
+      { x: spawnSX - this.offsetCenaX, z: spawnSZ - this.offsetCenaZ },
+      ...pontosEvitarVilas.map((p) => ({ x: p.x, z: p.z })),
+      ...cidadesPlanejadas.map((c) => ({ x: c.mundoX, z: c.mundoZ })),
+    ];
+    const casasPlanejadas = planejarCasasNecromanteNoMundo(
+      m.parametros,
+      pontosEvitarNecromante,
+    );
+    for (const infoCasa of casasPlanejadas) {
+      this.casasNecromante.set(infoCasa.casaId, {
+        info: infoCasa,
+        casa: null,
+        construida: false,
+      });
+    }
+
+    // Planeja Acampamentos de Bandidos (4 barracas, 3 gaiolas sendo 1 com animal preso, 6 bandidos)
+    this.limparAcampamentosBandidos();
+    const spawnMundoX = spawnSX - this.offsetCenaX;
+    const spawnMundoZ = spawnSZ - this.offsetCenaZ;
+    const pontosEvitarBandidos = [
+      ...pontosEvitarNecromante,
+      ...casasPlanejadas.map((c) => ({ x: c.mundoX, z: c.mundoZ })),
+    ];
+    const acampamentosPlanejados = planejarAcampamentosBandidosNoMundo(
+      m.parametros,
+      pontosEvitarBandidos,
+      { x: spawnMundoX, z: spawnMundoZ },
+    );
+    for (const infoCamp of acampamentosPlanejados) {
+      this.acampamentosBandidos.set(infoCamp.acampamentoId, {
+        info: infoCamp,
+        estrutura: null,
+        construida: false,
+      });
+    }
+
+    // Planeja ~100 Vilarejos em Ruínas pelo mundo (cada um com 4 casas, baú escondido e guardas variados)
+    this.limparVilarejoRuinas();
+    const pontosEvitarRuinas = [
+      ...pontosEvitarBandidos.map((p) => ({ x: p.x, z: p.z, distMin: 75 })),
+      ...acampamentosPlanejados.map((a) => ({ x: a.mundoX, z: a.mundoZ, distMin: 75 })),
+    ];
+    const ruinasPlanejadas = planejarVilarejosRuinasNoMundo(m.parametros, pontosEvitarRuinas);
+    for (const r of ruinasPlanejadas) {
+      this.vilarejosRuinas.set(r.ruinasId, {
+        info: r,
+        estrutura: null,
+        construida: false,
+      });
+      this.bauRuinaParaRuinaId.set(r.bau.bauId, r.ruinasId);
+    }
+
+    const amostrar = (x: number, z: number) => this.amostrarMundoCriatura(x, z);
+    const resolverColisao = (x: number, z: number, footY: number, alt: number, raio: number) =>
+      this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio);
+    this.criaturas.popularAldeia(this.vila, amostrar, usarSombras);
+    this.criaturas.prePopularArredores({
+      dt: 0.016,
+      tempo: this.tempoAcumulado,
+      hora: this.hora,
+      jogadorX: spawnSX,
+      jogadorY: this.cameraFP.posicao.y,
+      jogadorZ: spawnSZ,
+      jogadorMorto: this.jogadorMorto,
+      modoAtivo: true,
+      isSoftwareGl: this.isSoftwareGl,
+      usarSombras,
+      vila: this.vila,
+      amostrarMundo: amostrar,
+      resolverColisao,
+      onDanoJogador: (d, f) => this.aplicarDanoJogadorSeNaoImune(d, f),
+    });
+  }
+
+  private resetarEstadoMergulho(): void {
+    this.estadoMergulho = criarEstadoMergulhoInicial();
+    if (this.fogSubmersoAtivo && this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = this.fogNearAntesSubmerso;
+      this.scene.fog.far = this.fogFarAntesSubmerso;
+    }
+    this.fogSubmersoAtivo = false;
+    const cheioDecimos = Math.round(AR_MAX_SUBMERSO_SEG * 10);
+    if (this.ultimoEmitSubmerso || this.ultimoEmitArDecimos !== cheioDecimos) {
+      this.ultimoEmitSubmerso = false;
+      this.ultimoEmitArDecimos = cheioDecimos;
+      this.callbacks.onMergulhoChange?.(false, AR_MAX_SUBMERSO_SEG);
+    }
+  }
+
+  definirJogadorMorto(morto: boolean): void {
+    this.jogadorMorto = morto;
+    if (morto) {
+      this.resetarEstadoMergulho();
+      this.ataquesCorpoACorpoPendentes = [];
+      this.cameraFP.sairPointerLock();
+      this.cameraFP.definirAtivo(false);
+    } else if (this.modoJogo) {
+      this.cameraFP.definirAtivo(true);
+    }
+  }
+
+  renascerJogador(): void {
+    this.jogadorMorto = false;
+    this.resetarEstadoMergulho();
+    this.combatePorAcertoAteMs = 0;
+    this.cameraFP.cancelarGancho();
+    this.grupoCordaGancho.visible = false;
+    if (this.ultimoSpawnTile) {
+      this.cameraFP.posicionarNoTile(this.ultimoSpawnTile[0], this.ultimoSpawnTile[1]);
+    }
+    if (this.modoJogo) {
+      this.cameraFP.definirAtivo(true);
+    }
+    if (this.petEquipadoAtual) {
+      this.sincronizarPetEquipado(this.petEquipadoAtual);
+    }
+  }
+
+  private restaurarAcampamentoSalvo(saved: EstadoAcampamentoSave): [number, number] {
+    const campX = saved.centroX + this.offsetCenaX;
+    const campZ = saved.centroZ + this.offsetCenaZ;
+    const yaw = saved.yaw;
+    const am = this.amostrarMundoCriatura(campX, campZ);
+    const altCamp =
+      typeof saved.alturaBase === 'number' &&
+      Number.isFinite(saved.alturaBase) &&
+      saved.alturaBase >= 0.25
+        ? alturaNaLaje(saved.alturaBase)
+        : alturaNaLaje(Math.max(0.5, am?.altura ?? 1.0));
+
+    this.aplicarZonaAplanamentoGlobal({
+      mundoX: saved.centroX,
+      mundoZ: saved.centroZ,
+      alturaAlvo: altCamp,
+      raioPlano: RAIO_PLANO_ACAMPAMENTO,
+      raioTransicao: 5.0,
+    });
+
+    this.acampamento.construir(campX, campZ, yaw, () => altCamp);
+    this.acampamento.definirSacoInicialVisivel(saved.sacoInicialVisivel !== false);
+    this.acampamento.definirBauInicialVisivel(saved.bauInicialVisivel !== false);
+    this.estadoFogueira = {
+      acesa: Boolean(saved.fogueiraAcesa) && (saved.fogueiraHorasRestantes ?? 0) > 0,
+      horasRestantes: Math.max(0, Math.min(DURACAO_FOGUEIRA_HORAS, saved.fogueiraHorasRestantes ?? 0)),
+    };
+    this.acampamento.definirFogueiraAcesa(this.estadoFogueira.acesa);
+    this.callbacks.onEstadoFogueiraChange?.('inicial', { ...this.estadoFogueira });
+
+    if (Array.isArray(saved.sacosColocados)) {
+      for (const s of saved.sacosColocados) {
+        this.acampamento.adicionarSacoColocado(
+          s.id,
+          s.mundoX + this.offsetCenaX,
+          s.y,
+          s.mundoZ + this.offsetCenaZ,
+          s.yaw,
+        );
+      }
+    }
+
+    this.fogueirasColocadasEstado.clear();
+    if (Array.isArray(saved.fogueirasColocadas)) {
+      for (const f of saved.fogueirasColocadas) {
+        const fx = f.mundoX + this.offsetCenaX;
+        const fz = f.mundoZ + this.offsetCenaZ;
+        const acesaF = Boolean(f.acesa) && (f.horasRestantes ?? 0) > 0;
+        const horasF = Math.max(0, Math.min(DURACAO_FOGUEIRA_HORAS, f.horasRestantes ?? 0));
+        this.acampamento.adicionarFogueiraColocada(f.id, fx, f.y, fz, f.yaw, acesaF);
+        this.fogueirasColocadasEstado.set(f.id, { acesa: acesaF, horasRestantes: horasF });
+        this.colisaoProps.registrarCilindros(`fogueira_${f.id}`, [
+          { x: fx, z: fz, yBase: f.y - 0.1, altura: 0.85, raio: 0.52 },
+        ]);
+      }
+    }
+
+    if (Array.isArray(saved.bausColocados)) {
+      for (const b of saved.bausColocados) {
+        const bx = b.mundoX + this.offsetCenaX;
+        const bz = b.mundoZ + this.offsetCenaZ;
+        this.acampamento.adicionarBauColocado(b.id, bx, b.y, bz, b.yaw);
+        this.colisaoProps.registrarCilindros(`bau_${b.id}`, [
+          { x: bx, z: bz, yBase: b.y, altura: 0.72, raio: 0.56 },
+        ]);
+      }
+    }
+
+    if (Array.isArray(saved.casasColocadas)) {
+      for (const c of saved.casasColocadas) {
+        const cx = c.mundoX + this.offsetCenaX;
+        const cz = c.mundoZ + this.offsetCenaZ;
+        this.acampamento.adicionarCasaColocada(c.id, cx, c.y, cz, c.yaw);
+        this.colisaoProps.registrarCilindros(`casa_${c.id}`, [
+          { x: cx, z: cz, yBase: c.y - 1.2, altura: 5.5, raio: 2.38 },
+        ]);
+      }
+    }
+
+    if (Array.isArray(saved.tendasColocadas)) {
+      for (const t of saved.tendasColocadas) {
+        const tx = t.mundoX + this.offsetCenaX;
+        const tz = t.mundoZ + this.offsetCenaZ;
+        this.acampamento.adicionarTendaColocada(t.id, tx, t.y, tz, t.yaw);
+      }
+    }
+
+    this.gaiolasEstado.clear();
+    this.gaiolasCooldownOffscreenMs.clear();
+    this.gaiolasEstavamDentroRaio.clear();
+    if (Array.isArray(saved.gaiolasColocadas)) {
+      for (const g of saved.gaiolasColocadas) {
+        const gx = g.mundoX + this.offsetCenaX;
+        const gz = g.mundoZ + this.offsetCenaZ;
+        const estG: EstadoGaiolaDados = {
+          id: g.id,
+          x: gx,
+          y: g.y,
+          z: gz,
+          yaw: g.yaw,
+          estado: g.estado === 'capturada' && g.animalTipo ? 'capturada' : 'aberta',
+          animalTipo: g.estado === 'capturada' ? (g.animalTipo ?? null) : null,
+          diasAlimentado: Math.max(0, Math.min(3, g.diasAlimentado ?? 0)),
+          ultimoDiaAlimentado: g.ultimoDiaAlimentado ?? null,
+          domado: Boolean(g.domado),
+        };
+        this.gaiolasEstado.set(estG.id, estG);
+        this.acampamento.adicionarGaiolaColocada(
+          estG.id,
+          estG.x,
+          estG.y,
+          estG.z,
+          estG.yaw,
+          estG.estado === 'aberta',
+          estG.animalTipo,
+        );
+      }
+    }
+
+    const posBau = this.acampamento.obterPosicaoBau();
+    this.colisaoProps.registrarCilindros('acampamento_fogueira', [
+      { x: campX, z: campZ, yBase: altCamp - 0.1, altura: 0.85, raio: 0.52 },
+    ]);
+    if (this.acampamento.estaBauInicialVisivel()) {
+      this.colisaoProps.registrarCilindros('acampamento_bau', [
+        { x: posBau.x, z: posBau.z, yBase: posBau.y, altura: 0.72, raio: 0.56 },
+      ]);
+    } else {
+      this.colisaoProps.removerGrupo('acampamento_bau');
+    }
+    this.registrarZonasAcampamento(campX, campZ, yaw);
+
+    return [
+      Math.round(saved.centroX - this.origemJanelaX - 0.5),
+      Math.round(saved.centroZ - this.origemJanelaZ - 0.5),
+    ];
+  }
+
+  private registrarZonasAcampamento(campX: number, campZ: number, yaw: number): void {
+    const posBau = this.acampamento.obterPosicaoBau();
+    const zonas: ZonaExclusaoConstrucao[] = [
+      criarZonaCirculo(campX, campZ, 1.4, 'camp_fogueira'),
+    ];
+    if (this.acampamento.estaBauInicialVisivel()) {
+      zonas.push(criarZonaCaixaRotacionada(posBau.x, posBau.z, 0.68, 0.52, yaw + 0.45, 'camp_bau'));
+    }
+    if (this.acampamento.estaSacoInicialVisivel()) {
+      const posSaco = this.acampamento.obterPosicaoSaco();
+      zonas.push(
+        criarZonaCaixaRotacionada(
+          posSaco.x,
+          posSaco.z,
+          0.62,
+          1.08,
+          yaw - 0.6,
+          'camp_saco_inicial',
+        ),
+      );
+    }
+    for (const s of this.acampamento.listarSacosColocados()) {
+      zonas.push(criarZonaEstacaoConstrucao('saco_dormir', s.id, s.x, s.z, s.yaw));
+    }
+    for (const f of this.acampamento.listarFogueirasColocadas()) {
+      zonas.push(criarZonaEstacaoConstrucao('fogueira', f.id, f.x, f.z, f.yaw));
+    }
+    for (const b of this.acampamento.listarBausColocados()) {
+      zonas.push(criarZonaEstacaoConstrucao('bau_madeira', b.id, b.x, b.z, b.yaw));
+    }
+    for (const c of this.acampamento.listarCasasColocadas()) {
+      zonas.push(criarZonaEstacaoConstrucao('casa_pequena_madeira', c.id, c.x, c.z, c.yaw));
+    }
+    for (const t of this.acampamento.listarTendasColocadas()) {
+      zonas.push(criarZonaEstacaoConstrucao('tenda_grande', t.id, t.x, t.z, t.yaw));
+    }
+    for (const g of this.acampamento.listarGaiolasColocadas()) {
+      zonas.push(criarZonaEstacaoConstrucao('gaiola_grande', g.id, g.x, g.z, g.yaw));
+    }
+    this.registrarZonasConstrucao(zonas);
+  }
+
+  private posicionarAcampamentoNoSpawn(spawnGx: number, spawnGz: number): [number, number] {
+    const m = this.mapaAtual;
+    if (!m) return [spawnGx, spawnGz];
+    const yaw = this.cameraFP.yaw;
+
+    // Escolhe local 100% seco e suave em todo o raio do acampamento (13 tiles) antes de aplanar
+    const localCamp = escolherLocalAcampamento(m, spawnGx, spawnGz, yaw);
+    const campX = localCamp.cenaX;
+    const campZ = localCamp.cenaZ;
+    const altCamp = Math.max(0.5, localCamp.alturaBase);
+
+    // Aplana o terreno do acampamento inicial (spawn + fogueira + baú) no streaming E no mapa inicial
+    this.aplicarZonaAplanamentoGlobal({
+      mundoX: campX - this.offsetCenaX,
+      mundoZ: campZ - this.offsetCenaZ,
+      alturaAlvo: altCamp,
+      // Cobre fogueira, terra batida, baú, cama/saco de dormir e margem plana ao redor
+      raioPlano: RAIO_PLANO_ACAMPAMENTO,
+      raioTransicao: 5.0,
+    });
+
+    this.acampamento.construir(
+      campX,
+      campZ,
+      yaw,
+      () => altCamp,
+    );
+    this.estadoFogueira = criarEstadoFogueiraInicial();
+    this.acampamento.definirFogueiraAcesa(this.estadoFogueira.acesa);
+    this.callbacks.onEstadoFogueiraChange?.('inicial', { ...this.estadoFogueira });
+    const posBau = this.acampamento.obterPosicaoBau();
+    this.colisaoProps.registrarCilindros('acampamento_fogueira', [
+      { x: campX, z: campZ, yBase: altCamp - 0.1, altura: 0.85, raio: 0.52 },
+    ]);
+    this.colisaoProps.registrarCilindros('acampamento_bau', [
+      { x: posBau.x, z: posBau.z, yBase: posBau.y, altura: 0.72, raio: 0.56 },
+    ]);
+    this.registrarZonasAcampamento(campX, campZ, yaw);
+    return [localCamp.gx, localCamp.gz];
+  }
+
+  sincronizarPosicaoPrimeiraPessoa(gx: number, gz: number, yawOpcional?: number): void {
+    this.ultimoSpawnTile = [gx, gz];
+    this.jogadorMorto = false;
+    let yawAlvo = yawOpcional;
+    if (
+      yawAlvo === undefined &&
+      this.modoJogo &&
+      !this.acampamento.ativo &&
+      !this.acampamentoSavePendente &&
+      this.mapaAtual?.parametros.iniciarPertoCidadeCosteira
+    ) {
+      const costa = obterCandidatosCidadeCosteiraMundo(
+        obterOuCriarContextoMundo(this.mapaAtual.parametros.seed, this.mapaAtual.parametros),
+        this.mapaAtual.parametros,
+      ).melhor;
+      if (costa) {
+        const spawnMundoX = gx + this.origemJanelaX + 0.5;
+        const spawnMundoZ = gz + this.origemJanelaZ + 0.5;
+        yawAlvo = Math.atan2(-(costa.x - spawnMundoX), -(costa.z - spawnMundoZ));
+      }
+    }
+    this.cameraFP.posicionarNoTile(gx, gz, yawAlvo);
+    let campGx = this.fallbackSpawnAcampamento?.gx ?? gx;
+    let campGz = this.fallbackSpawnAcampamento?.gz ?? gz;
+    let aplanou = false;
+    if (this.modoJogo && !this.acampamento.ativo) {
+      if (this.acampamentoSavePendente) {
+        const salvo = this.acampamentoSavePendente;
+        this.acampamentoSavePendente = null;
+        this.fallbackSpawnAcampamento = null;
+        [campGx, campGz] = this.restaurarAcampamentoSalvo(salvo);
+      } else {
+        const baseGx = this.fallbackSpawnAcampamento?.gx ?? gx;
+        const baseGz = this.fallbackSpawnAcampamento?.gz ?? gz;
+        this.fallbackSpawnAcampamento = null;
+        [campGx, campGz] = this.posicionarAcampamentoNoSpawn(baseGx, baseGz);
+      }
+      aplanou = true;
+    }
+    if (this.modoJogo && !this.vila.ativa) {
+      this.posicionarVilaPertoSpawn(campGx, campGz, campGx, campGz);
+      aplanou = true;
+    }
+    // Re-sincroniza os pés do jogador após o aplanamento do acampamento/vila para a altura exata do platô
+    if (aplanou) {
+      this.cameraFP.posicionarNoTile(gx, gz, this.cameraFP.yaw);
+    }
+    if (this.modoJogo && this.petEquipadoAtual) {
+      this.sincronizarPetEquipado(this.petEquipadoAtual);
+    }
+  }
+
+  definirEnergiaTravadaSobrevivencia(travada: boolean): void {
+    this.cameraFP.definirEnergiaTravadaSobrevivencia(travada);
+  }
+
+  solicitarPointerLock(): void {
+    this.cameraFP.solicitarPointerLock();
+  }
+
+  definirModoJogo(ativo: boolean): void {
+    this.modoJogo = ativo;
+    this.cameraCtrl.modoJogo = ativo;
+    this.cameraCtrl.ativo = !ativo;
+    this.cameraFP.definirAtivo(ativo);
+
+    const tam = this.mapaAtual?.tamanho ?? 256;
+    const cameraAtiva = ativo ? this.cameraFP.camera : this.cameraCtrl.camera;
+    this.posProc?.definirCamera(cameraAtiva);
+    this.ceu.definirModoPrimeiraPessoa(ativo, tam);
+
+    if (ativo) {
+      this.uniformsAgua.uFogNear.value = 90.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, this.raioRenderAtual + 2);
+      this.tileFixo = null;
+      this.destaqueFixo.visible = false;
+      if (this.ultimoSpawnTile && !this.acampamento.ativo) {
+        this.posicionarAcampamentoNoSpawn(this.ultimoSpawnTile[0], this.ultimoSpawnTile[1]);
+      }
+    } else {
+      this.resetarEstadoMergulho();
+      this.cameraFP.cancelarGancho();
+      this.grupoCordaGancho.visible = false;
+      this.uniformsAgua.uFogNear.value = 1900.0;
+      this.uniformsAgua.uFogFar.value = 4200.0;
+      this.cameraFP.sairPointerLock();
+      this.aplicarOtimizacaoVoo(false);
+    }
+  }
+
+  definirZonasChuva(zonas: ZonaChuva[]): void {
+    const tam = this.mapaAtual?.tamanho ?? 256;
+    const metade = tam * 0.5;
+    const n = Math.min(MAX_ZONAS_CHUVA, zonas.length);
+    this.uniformsTerreno.uNumZonasChuva.value = n;
+    for (let i = 0; i < MAX_ZONAS_CHUVA; i++) {
+      if (i < n) {
+        const z = zonas[i];
+        this.uniformsTerreno.uZonasChuva.value[i].set(
+          z.x - metade + 0.5,
+          z.y - metade + 0.5,
+          z.raio,
+          z.intensidade,
+        );
+      } else {
+        this.uniformsTerreno.uZonasChuva.value[i].set(0, 0, 0, 0);
+      }
+    }
+    this.chuva.definirZonas(zonas, tam);
+  }
+
+  redimensionar(): void {
+    if (this.destruido) return;
+    const w = Math.max(1, this.container.clientWidth || window.innerWidth);
+    const h = Math.max(1, this.container.clientHeight || window.innerHeight);
+    this.cameraCtrl.redimensionar(w, h);
+    this.cameraFP.redimensionar(w, h);
+    this.armaFP.redimensionar(w, h);
+    this.renderer.setSize(w, h);
+    this.posProc?.redimensionar(w, h, this.renderer.getPixelRatio());
+  }
+
+  private iniciarLoop(): void {
+    this.agendarProximoFrame();
+  }
+
+  private agendarProximoFrame(): void {
+    if (this.destruido || this.contextoPerdido) return;
+    if (this.isSoftwareGl) {
+      this.afterDraw(() => this.tick());
+    } else {
+      this.frameId = requestAnimationFrame(() => this.tick());
+    }
+  }
+
+  /**
+   * Em software WebGL (SwiftShader/llvmpipe), aguarda a conclusão real dos comandos GL
+   * via fenceSync antes de pausar 80 ms para não travar a thread principal.
+   */
+  private afterDraw(cb: () => void): void {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    if (typeof gl.fenceSync !== 'function') {
+      this.frameId = window.setTimeout(cb, 85);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      if (this.destruido) {
+        if (sync) gl.deleteSync(sync);
+        return;
+      }
+      const state = sync ? gl.getSyncParameter(sync, gl.SYNC_STATUS) : gl.SIGNALED;
+      if (state === gl.UNSIGNALED) {
+        this.frameId = window.setTimeout(poll, 5);
+      } else {
+        if (sync) gl.deleteSync(sync);
+        this.frameId = window.setTimeout(cb, 80);
+      }
+    };
+    this.frameId = window.setTimeout(poll, 5);
+  }
+
+  private tick(): void {
+    if (this.destruido || this.contextoPerdido) return;
+    if (this.renderer.getContext().isContextLost()) {
+      this.contextoPerdido = true;
+      this.callbacks.onContextoPerdido(true);
+      return;
+    }
+    if (!this.mapaAtual) {
+      this.agendarProximoFrame();
+      return;
+    }
+
+    const agora = performance.now();
+    const dt = Math.min(0.1, Math.max(0.001, (agora - this.tempoAnteriorMs) / 1000));
+    this.tempoAnteriorMs = agora;
+
+    const animar = !this.reduzMovimento;
+    if (animar) {
+      this.tempoAcumulado += dt;
+    }
+
+    // Efeito especial da 4ª cidade desabitada: ao entrar pelos portões salva a hora atual,
+    // acelera o tempo até meia-noite (00:00) e mantém lá; ao sair restaura a hora exata anterior.
+    let naCidadeDesabitadaAgora = false;
+    if (this.modoJogo && this.cidadesMuradas.size > 0) {
+      const jogMundoX = this.cameraFP.posicao.x - this.offsetCenaX;
+      const jogMundoZ = this.cameraFP.posicao.z - this.offsetCenaZ;
+      for (const entry of this.cidadesMuradas.values()) {
+        if (!entry.info.ehDesabitada) continue;
+        // Histerese leve: entra ao passar da linha da muralha (-1.5), sai ao passar para fora (+2.0)
+        const folga = this.dentroCidadeAmaldicoada ? 2.0 : -1.5;
+        if (estaDentroPoligonoCidade(entry.info, jogMundoX, jogMundoZ, folga)) {
+          naCidadeDesabitadaAgora = true;
+          break;
+        }
+      }
+    }
+    if (naCidadeDesabitadaAgora) {
+      if (!this.dentroCidadeAmaldicoada) {
+        this.dentroCidadeAmaldicoada = true;
+        this.horaAntesCidadeAmaldicoada = this.hora;
+      }
+      this.hora = avancarRelogioParaMeiaNoite(this.hora, dt, 14);
+      if (agora - this.ultimoSyncHoraAmaldicoadaMs > 80) {
+        this.ultimoSyncHoraAmaldicoadaMs = agora;
+        this.callbacks.onHoraAuto?.(this.hora);
+      }
+    } else if (this.dentroCidadeAmaldicoada) {
+      this.dentroCidadeAmaldicoada = false;
+      if (this.horaAntesCidadeAmaldicoada !== null) {
+        this.hora = this.horaAntesCidadeAmaldicoada;
+        this.horaAntesCidadeAmaldicoada = null;
+        this.callbacks.onHoraAuto?.(this.hora);
+      }
+    }
+
+    // Ciclo automático contínuo de dia e noite (10 min de dia / 10 min de noite)
+    if (this.cicloAutomatico && !this.dentroCidadeAmaldicoada) {
+      const horaAntes = this.hora;
+      this.hora = avancarHoraCiclo(this.hora, dt);
+      const deltaHoras = (this.hora - horaAntes + 24) % 24;
+      this.horaTotalJogo += deltaHoras;
+      this.horasDecorridasMundo += deltaHoras;
+      const emitirFogueiras = agora - this.ultimoEmitFogueiraMs > 1500;
+      let emitiuAlguma = false;
+      if (this.estadoFogueira.acesa) {
+        const antesAcesa = this.estadoFogueira.acesa;
+        this.estadoFogueira = avancarFogueira(this.estadoFogueira, deltaHoras);
+        this.acampamento.definirFogueiraAcesa(this.estadoFogueira.acesa);
+        if (antesAcesa !== this.estadoFogueira.acesa || emitirFogueiras) {
+          this.callbacks.onEstadoFogueiraChange?.('inicial', { ...this.estadoFogueira });
+          emitiuAlguma = true;
+        }
+      }
+      for (const [fid, estF] of this.fogueirasColocadasEstado.entries()) {
+        if (!estF.acesa) continue;
+        const antes = estF.acesa;
+        const prox = avancarFogueira(estF, deltaHoras);
+        this.fogueirasColocadasEstado.set(fid, prox);
+        this.acampamento.definirFogueiraColocadaAcesa(fid, prox.acesa);
+        if (antes !== prox.acesa || emitirFogueiras) {
+          this.callbacks.onEstadoFogueiraChange?.(fid, { ...prox });
+          emitiuAlguma = true;
+        }
+      }
+      if (emitiuAlguma) {
+        this.ultimoEmitFogueiraMs = agora;
+      }
+      if (agora - this.ultimoSyncHoraMs > 1000) {
+        this.ultimoSyncHoraMs = agora;
+        this.callbacks.onHoraAuto?.(this.hora);
+      }
+    }
+
+    // Atualiza câmera ativa (primeira pessoa em tempo real no jogo; isométrica na preparação)
+    const emFP = this.modoJogo;
+    if (emFP) {
+      if (!this.jogadorMorto) {
+        this.cameraFP.atualizar(dt, this.isSoftwareGl);
+      }
+      this.atualizarVisualCordaGancho();
+    } else {
+      this.grupoCordaGancho.visible = false;
+      this.cameraCtrl.atualizar(dt, this.isSoftwareGl);
+    }
+    const emVooAgora = emFP && this.cameraFP.estaVoando();
+    if (emVooAgora !== this.otimizacaoVooAtiva) {
+      this.aplicarOtimizacaoVoo(emVooAgora);
+    }
+    const zoom = emFP ? 4.6 : this.cameraCtrl.zoomAtual;
+    const alvoX = emFP ? this.cameraFP.posicao.x : this.cameraCtrl.alvo.x;
+    const alvoZ = emFP ? this.cameraFP.posicao.z : this.cameraCtrl.alvo.z;
+    const dirVisao = emFP ? this.cameraFP.dirParaCamera : this.cameraCtrl.dirParaCamera;
+    const modoNormal = this.modo === ModoVisualizacao.TilesFinais;
+
+    // Atualiza iluminação e neblina (mantém frustum de sombra nítido perto do jogador em FP)
+    let sombraX = alvoX;
+    let sombraZ = alvoZ;
+    let raioSombra = (FRUSTUM_BASE / Math.max(0.25, zoom)) * 1.15;
+    if (emFP) {
+      this.cameraFP.obterFrenteHorizontal(this.frenteFPTemp);
+      sombraX = alvoX + this.frenteFPTemp.x * 16;
+      sombraZ = alvoZ + this.frenteFPTemp.z * 16;
+      raioSombra = 42;
+    }
+    this.ceu.atualizarHora(this.hora, sombraX, sombraZ, raioSombra);
+    this.criaturas.definirBonusCombateHabilidades({
+      ehNoite: this.hora < 6 || this.hora >= 18,
+    });
+    if (emFP && this.habVelForaCombateMult !== 1) {
+      const emCombateAgora = this.estaEmCombateComInimigoProximo();
+      if (emCombateAgora !== this.estavaEmCombatePassoLeve) {
+        this.atualizarMultiplicadorVelocidadeTotal();
+      }
+    }
+    const camCeu = emFP ? this.cameraFP.camera : this.cameraCtrl.camera;
+    this.ceu.atualizarVisual(this.tempoAcumulado, camCeu.position, emFP && modoNormal);
+    this.renderer.toneMappingExposure = this.ceu.estado.exposicao;
+
+    // Sistema de mergulho: filtro azul subaquático + 10s de ar + afogamento
+    if (emFP && !this.jogadorMorto) {
+      const camPos = this.cameraFP.camera.position;
+      const amCam = this.amostrarMundoCriatura(camPos.x, camPos.z);
+      const ehGeloCam = amCam?.tileId === 'rio_congelado';
+      const ehLavaCam = Boolean(amCam?.tileId?.includes('lava'));
+      const voandoAgora = this.cameraFP.estaVoando();
+      const naAguaCam = Boolean(
+        amCam?.ehAgua &&
+          !ehGeloCam &&
+          !ehLavaCam &&
+          (this.cameraFP.estaNaAgua() ||
+            (typeof amCam.alturaAgua === 'number' && camPos.y < amCam.alturaAgua && !voandoAgora)),
+      );
+      const submerso = estaCameraSubmersa({
+        naAgua: naAguaCam,
+        ehGelo: ehGeloCam,
+        voando: voandoAgora,
+        eyeY: camPos.y,
+        nivelAgua: amCam?.alturaAgua,
+        jaSubmerso: this.estadoMergulho.submerso,
+      });
+      const resMergulho = atualizarEstadoMergulho(this.estadoMergulho, submerso, dt);
+      this.estadoMergulho = resMergulho.estado;
+      if (resMergulho.danoAfogamento > 0) {
+        this.callbacks.onDanoJogador?.(resMergulho.danoAfogamento, 'Afogamento');
+      }
+      const arDecimos = Math.round(this.estadoMergulho.arSeg * 10);
+      if (
+        this.estadoMergulho.submerso !== this.ultimoEmitSubmerso ||
+        arDecimos !== this.ultimoEmitArDecimos
+      ) {
+        this.ultimoEmitSubmerso = this.estadoMergulho.submerso;
+        this.ultimoEmitArDecimos = arDecimos;
+        this.callbacks.onMergulhoChange?.(this.estadoMergulho.submerso, this.estadoMergulho.arSeg);
+      }
+    } else if (this.estadoMergulho.submerso || this.estadoMergulho.arSeg < AR_MAX_SUBMERSO_SEG) {
+      this.resetarEstadoMergulho();
+    }
+
+    if (this.scene.fog instanceof THREE.Fog) {
+      if (emFP && this.estadoMergulho.submerso) {
+        if (!this.fogSubmersoAtivo) {
+          this.fogNearAntesSubmerso = this.scene.fog.near;
+          this.fogFarAntesSubmerso = this.scene.fog.far;
+          this.fogSubmersoAtivo = true;
+        }
+        this.scene.fog.color.copy(this.corNeblinaSubmerso);
+        this.scene.fog.near = 1.5;
+        this.scene.fog.far = 24;
+      } else if (this.fogSubmersoAtivo) {
+        this.scene.fog.near = this.fogNearAntesSubmerso;
+        this.scene.fog.far = this.fogFarAntesSubmerso;
+        this.fogSubmersoAtivo = false;
+      }
+    }
+
+    // Sincroniza uniforms de água e terreno
+    this.uniformsAgua.uTempo.value = this.tempoAcumulado;
+    this.uniformsAgua.uAnimar.value = animar ? 1 : 0;
+    this.uniformsAgua.uDirSol.value.copy(this.ceu.dirSol);
+    this.uniformsAgua.uDirVisao.value.copy(dirVisao);
+    this.uniformsAgua.uCorSol.value.copy(this.ceu.estado.corSol);
+    this.uniformsAgua.uCorCeu.value.copy(this.ceu.estado.corCeu);
+    this.uniformsAgua.uCorNeblina.value.copy(
+      this.fogSubmersoAtivo ? this.corNeblinaSubmerso : this.ceu.estado.corNeblina,
+    );
+    this.uniformsAgua.uBrilhoSol.value = this.ceu.estado.brilhoAgua;
+
+    // LOD distante no terreno (nunca ativado em primeira pessoa)
+    this.uniformsTerreno.uLodDistante.value = emFP ? 0 : clamp((0.18 - zoom) / 0.08, 0, 1);
+
+    // Atualiza vento, cristais e LOD dos props
+    this.props.atualizar(
+      this.tempoAcumulado,
+      this.ventoX,
+      this.ventoZ,
+      this.ceu.estado.fatorNoite,
+      zoom,
+      modoNormal,
+      animar,
+    );
+
+    // Atualiza streaming infinito de chunks 16×16 + horizonte macro com prioridade na frente da câmera
+    const cameraParaFwd = emFP ? this.cameraFP.camera : this.cameraCtrl.camera;
+    cameraParaFwd.getWorldDirection(this.fwdTempStreaming);
+    this.streaming.atualizar(alvoX, alvoZ, this.fwdTempStreaming.x, this.fwdTempStreaming.z);
+    // Mantém o plano do oceano infinito sempre centralizado sob a câmera (encaixe de 32 tiles evita cintilação)
+    this.oceanoInfinito.position.set(Math.floor(alvoX / 32) * 32, 0, Math.floor(alvoZ / 32) * 32);
+
+    // LOD e carregamento por proximidade dos chunks 16×16 (recalcula apenas quando câmera se desloca > 2 tiles ou muda modo)
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    const dVisX = alvoX - this.ultimoVisChunkX;
+    const dVisZ = alvoZ - this.ultimoVisChunkZ;
+    if (emFP !== this.ultimoVisChunkEmFP || Number.isNaN(dVisX) || dVisX * dVisX + dVisZ * dVisZ > 4) {
+      this.ultimoVisChunkX = alvoX;
+      this.ultimoVisChunkZ = alvoZ;
+      this.ultimoVisChunkEmFP = emFP;
+      const raioPertoSq = (TAMANHO_CHUNK * 4.5) ** 2;
+      const raioVisChunks = this.otimizacaoVooAtiva
+        ? Math.max(calcularRaioRenderEfetivo(this.raioRenderAtual, true) + 2.5, 32)
+        : Math.max(this.raioRenderAtual + 2.5, 13.5);
+      const raioMedioSq = (TAMANHO_CHUNK * raioVisChunks) ** 2;
+      for (let i = 0; i < this.grupoTerreno.children.length; i++) {
+        const m = this.grupoTerreno.children[i] as THREE.Mesh;
+        const dx = (m.userData.cx as number) - alvoX;
+        const dz = (m.userData.cz as number) - alvoZ;
+        const d2 = dx * dx + dz * dz;
+        if (emFP) {
+          m.visible = d2 <= raioMedioSq;
+          m.castShadow = usarSombras && d2 <= raioPertoSq;
+        } else {
+          m.visible = true;
+          m.castShadow = usarSombras && d2 <= (TAMANHO_CHUNK * 9) ** 2;
+        }
+      }
+      for (let i = 0; i < this.grupoAgua.children.length; i++) {
+        const m = this.grupoAgua.children[i] as THREE.Mesh;
+        if (emFP) {
+          const dx = (m.userData.cx as number) - alvoX;
+          const dz = (m.userData.cz as number) - alvoZ;
+          m.visible = dx * dx + dz * dz <= raioMedioSq;
+        } else {
+          m.visible = true;
+        }
+      }
+    }
+
+    if (!this.otimizacaoVooAtiva) {
+      this.coberturaGrama.atualizar(
+        this.tempoAcumulado,
+        this.ventoX,
+        this.ventoZ,
+        modoNormal && (emFP || zoom >= 0.56),
+        animar,
+        alvoX,
+        alvoZ,
+        emFP,
+      );
+    }
+
+    const camXFrame = this.cameraFP.posicao.x;
+    const camZFrame = this.cameraFP.posicao.z;
+    this.vila.atualizarNoite(this.ceu.estado.fatorNoite, this.tempoAcumulado);
+    this.vila.atualizarVentoCulturas(this.tempoAcumulado, camXFrame, camZFrame);
+    if (emFP) {
+      this.atualizarConstrucaoVilasRemotas(camXFrame, camZFrame);
+      this.atualizarConstrucaoCidadesMuradas(camXFrame, camZFrame);
+      this.atualizarConstrucaoCasasNecromante(camXFrame, camZFrame);
+      this.atualizarConstrucaoAcampamentosBandidos(camXFrame, camZFrame);
+      this.atualizarConstrucaoVilarejosRuinas(camXFrame, camZFrame);
+    }
+    for (const entry of this.vilasRemotas.values()) {
+      if (entry.vila.ativa) {
+        entry.vila.atualizarNoite(this.ceu.estado.fatorNoite, this.tempoAcumulado);
+        entry.vila.atualizarVentoCulturas(this.tempoAcumulado, camXFrame, camZFrame);
+      }
+    }
+    for (const entry of this.cidadesMuradas.values()) {
+      if (entry.cidade.ativa) {
+        entry.cidade.atualizarNoite(
+          this.ceu.estado.fatorNoite,
+          this.tempoAcumulado,
+          camXFrame,
+          camZFrame,
+          animar,
+        );
+      }
+    }
+    for (const entry of this.casasNecromante.values()) {
+      if (entry.construida && entry.casa) {
+        entry.casa.atualizarDistancia(camXFrame, camZFrame);
+        entry.casa.atualizarNoite(this.ceu.estado.fatorNoite, this.tempoAcumulado);
+      }
+    }
+    for (const entry of this.acampamentosBandidos.values()) {
+      if (entry.construida && entry.estrutura) {
+        entry.estrutura.atualizarDistancia(camXFrame, camZFrame);
+        entry.estrutura.atualizarNoite(
+          this.ceu.estado.fatorNoite,
+          this.tempoAcumulado,
+          camXFrame,
+          camZFrame,
+        );
+      }
+    }
+    for (const entry of this.vilarejosRuinas.values()) {
+      if (entry.construida && entry.estrutura) {
+        entry.estrutura.atualizarDistancia(camXFrame, camZFrame);
+        entry.estrutura.atualizarAnimacao(camXFrame, camZFrame);
+      }
+    }
+    if (!this.vilasRemotas.has('outra') && this.outraVila.ativa) {
+      this.outraVila.atualizarNoite(this.ceu.estado.fatorNoite, this.tempoAcumulado);
+      this.outraVila.atualizarVentoCulturas(this.tempoAcumulado, camXFrame, camZFrame);
+    }
+    this.acampamento.atualizar(
+      this.tempoAcumulado,
+      this.ceu.estado.fatorNoite,
+      animar,
+      camXFrame,
+      camZFrame,
+    );
+    this.fornos.atualizar(this.tempoAcumulado, animar);
+    if (animar) this.forjas.atualizar(this.tempoAcumulado);
+    if (this.golpesPendentes.length > 0) {
+      for (let i = this.golpesPendentes.length - 1; i >= 0; i--) {
+        const g = this.golpesPendentes[i];
+        g.decorrido += dt;
+
+        // 1. Momento exato do impacto: dano, rachadura e som de batida
+        if (!g.impactoFeito && g.decorrido >= g.tempoImpacto) {
+          g.impactoFeito = true;
+          const resHit = this.nodosColeta.atingirNodo(g.nodoId, g.danoAoNodo, this.horaTotalJogo, {
+            adiarOcultacao: true,
+          });
+          g.esgotou = resHit.esgotou;
+          if (resHit.nodo) {
+            const info = obterInfoNodoColeta(g.tipo);
+            if (info?.categoria === 'arvore' || info?.categoria === 'arvore_nobre') {
+              tocarSomBatidaMadeira(resHit.esgotou);
+            } else if (
+              info?.categoria === 'rocha' ||
+              info?.categoria === 'carvao' ||
+              info?.categoria === 'cobre' ||
+              info?.categoria === 'ferro' ||
+              info?.categoria === 'prata' ||
+              info?.categoria === 'ouro'
+            ) {
+              const matRocha =
+                info.categoria === 'rocha' ? 'pedra' : info.categoria;
+              tocarSomBatidaRocha(matRocha, resHit.esgotou);
+            }
+          }
+        }
+
+        // 2. Faíscas de impacto logo após a colisão da ferramenta com a rocha/minério
+        if (!g.faiscaFeita && g.decorrido >= g.tempoFaisca) {
+          g.faiscaFeita = true;
+          this.projeteis.emitirImpacto(g.x, g.y, g.z, g.corPart, g.esgotou ? 14 : 7);
+          if (g.ehMetal) {
+            // Faíscas quentes branco-douradas para ressaltar o impacto metálico no minério
+            this.projeteis.emitirImpacto(g.x, g.y + 0.08, g.z, 0xfff3b0, g.esgotou ? 10 : 5);
+          }
+        }
+
+        // 3. Final da animação: oculta o nodo esgotado e entrega os recursos coletados
+        if (g.decorrido >= g.tempoFim) {
+          this.golpesPendentes.splice(i, 1);
+          if (g.esgotou) {
+            const finalizado = this.nodosColeta.finalizarEsgotamento(g.nodoId, this.horaTotalJogo);
+            if (finalizado) {
+              this.colisaoProps.removerCilindroProximo(finalizado.x, finalizado.z, 0.9);
+              const extrasArv = obterExtrasVisuaisArvore(
+                finalizado.tipo,
+                finalizado.x - finalizado.offsetX,
+                finalizado.z - finalizado.offsetZ,
+              );
+              const drops = calcularDropsColetaNodo(finalizado.tipo, g.arma, Math.random(), extrasArv);
+              const infoNodo = obterInfoNodoColeta(finalizado.tipo);
+              this.callbacks.onColetarDropsNodo?.(drops, infoNodo?.nome ?? 'Recurso');
+              this.ultimoCheckMiraMs = 0;
+            }
+          }
+        }
+      }
+    }
+    if (emFP && modoNormal) {
+      this.verificarEspinhosAoAtravessar(agora);
+    }
+    if (emFP) {
+      this.atualizarAlvoMira(agora);
+    }
+    if (emFP && this.construcao.ativo && this.mapaAtual) {
+      if (this.itemModoConstrucao === null || ehEstacaoPosicionavel(this.itemModoConstrucao)) {
+        this.atualizarPreviewEstacao();
+      } else if (this.construcao.tipoAtual === 'escada_madeira_amarrada') {
+        this.atualizarPreviewEscadaNaTela(0, 0, true);
+      } else {
+        const metade = this.mapaAtual.tamanho * 0.5;
+        // Posiciona o marcador acompanhando tanto o movimento (WASD) quanto o giro da câmera sobre o terreno
+        const [gx, gz] = this.obterTileConstrucao(0, 0, true);
+        this.construcao.atualizarPreview(
+          gx,
+          gz,
+          metade,
+          (sx, sz) => this.amostrarMundoCriatura(sx, sz)?.altura ?? 0,
+        );
+        const comp = this.construcao.obterComprimentoAtual();
+        const ancorado = this.construcao.ancora !== null;
+        const modo = this.construcao.modo;
+        const custo = this.construcao.obterCustoAtual();
+        const disp =
+          ancorado && this.callbacks.onVerificarDisponivelConstrucao
+            ? this.callbacks.onVerificarDisponivelConstrucao(this.construcao.tipoAtual, custo)
+            : true;
+        this.construcao.definirPreviewInsuficiente(ancorado && !disp);
+        if (
+          comp !== this.ultimoCompConstrucao ||
+          ancorado !== this.ultimaAncoraConstrucao ||
+          modo !== this.ultimoModoConstrucao ||
+          custo !== this.ultimoCustoConstrucao
+        ) {
+          this.emitirEstadoConstrucao();
+        }
+      }
+    }
+    if (emFP && animar) {
+      this.criaturas.atualizar({
+        dt,
+        tempo: this.tempoAcumulado,
+        hora: this.hora,
+        horasNoMundo: this.horasDecorridasMundo,
+        jogadorX: this.cameraFP.posicao.x,
+        jogadorY: this.cameraFP.posicao.y - 1.65,
+        jogadorZ: this.cameraFP.posicao.z,
+        jogadorYaw: this.cameraFP.yaw,
+        jogadorMorto: this.jogadorMorto,
+        furtividadeJogador: this.adornoEfeitos.furtividade || this.invisivelJogador,
+        modoAtivo: true,
+        isSoftwareGl: this.isSoftwareGl,
+        usarSombras,
+        vila: this.vila,
+        outraVila: this.outraVila,
+        vilasExtras: Array.from(this.vilasRemotas.entries())
+          .filter(([, entry]) => entry.vila.ativa)
+          .map(([id, entry]) => ({ id, vila: entry.vila })),
+        acampamento: {
+          ativo: this.acampamento.ativo,
+          centroX: this.acampamento.centroX,
+          centroZ: this.acampamento.centroZ,
+        },
+        amostrarMundo: (x, z) => this.amostrarMundoCriatura(x, z),
+        resolverColisao: (x, z, footY, alt, raio) =>
+          this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio),
+        onDanoJogador: (d, f) => this.aplicarDanoJogadorSeNaoImune(d, f),
+        buscarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.buscarTufoProximo(cx, cz, raio),
+        arrancarGramaNaVila: (id) => this.coberturaGrama.coletarGrama(id),
+        listarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.listarTufosVivos(cx, cz, raio),
+        obterGramaPorId: (id) => this.coberturaGrama.obterTufoVivoPorId(id),
+        buscarRecursoChaoProximo: (cx, cz, raio, subtipo) =>
+          this.recursosChao.buscarRecursoProximo(cx, cz, raio, subtipo),
+        ocultarRecursoChaoVisual: (id) => this.recursosChao.ocultarRecursoVisual(id),
+        emitirParticulasSementes: (x, y, z) => this.projeteis.emitirImpacto(x, y, z, 0xd8c36a, 8),
+        onFimCombateVila: () => this.callbacks.onFimCombateVila?.(),
+        onAldeaoMortoVila: (ev) => this.callbacks.onAldeaoMortoVila?.(ev),
+        cristaisSombrios: this.nodosColeta.listarCristaisSombriosAtivos(),
+        onSomCriatura: (ev) => this.callbacks.onSomCriatura?.(ev),
+        onExplosaoMorte: (ev) => {
+          this.projeteis.emitirExplosao(ev.x, ev.y + 0.15, ev.z, ev.escala);
+          if (ev.mortoPeloJogador) {
+            const drops = obterDropsCriatura(ev.tipo);
+            for (let d = 0; d < drops.length; d++) {
+              const drop = drops[d];
+              const ang = (d / Math.max(1, drops.length)) * Math.PI * 2 + Math.random() * 0.6;
+              const dist = drops.length > 1 ? 0.45 + Math.random() * 0.35 : 0;
+              const dx = ev.x + Math.cos(ang) * dist;
+              const dz = ev.z + Math.sin(ang) * dist;
+              const ySolo = this.amostrarMundoCriatura(dx, dz)?.altura ?? ev.y;
+              this.recursosChao.adicionarDrop(drop.itemId, drop.quantidade, dx, ySolo, dz);
+            }
+          }
+        },
+        onDisparoMagiaNecromante: (ev) => {
+          const orig = new THREE.Vector3(ev.origemX, ev.origemY, ev.origemZ);
+          const dir = new THREE.Vector3(
+            ev.alvoX - ev.origemX,
+            ev.alvoY - ev.origemY,
+            ev.alvoZ - ev.origemZ,
+          );
+          if (dir.lengthSq() > 1e-4) {
+            this.projeteis.dispararMagia(orig, dir, 13.5, ev.dano);
+            this.projeteis.emitirImpacto(ev.origemX, ev.origemY, ev.origemZ, 0xa855f7, 6);
+          }
+        },
+        onInvocacaoNecromante: (x, y, z) => {
+          this.projeteis.emitirImpacto(x, y, z, 0x9333ea, 10);
+        },
+        onNecromanteHostil: (casaId) => {
+          this.callbacks.onNecromanteHostil?.(casaId);
+        },
+      });
+      this.sincronizarCulturasSelvagens();
+      const jogadorNaAgua = this.jogadorEstaNaAgua();
+      this.peixes.atualizar(
+        dt,
+        this.tempoAcumulado,
+        this.cameraFP.posicao.x,
+        this.cameraFP.posicao.z,
+        (x, z) => this.amostrarMundoCriatura(x, z),
+        jogadorNaAgua,
+        (sx, syMin, syMax, sz, r) => this.colisaoProps.temObstaculoNoPonto(sx, syMin, syMax, sz, r),
+      );
+      if (this.pescaAtiva) {
+        const p = this.pescaAtiva;
+        const moveu = Math.hypot(this.cameraFP.posicao.x - p.origemX, this.cameraFP.posicao.z - p.origemZ) > 0.12;
+        if (
+          this.armaEquipadaAtual !== 'vara_pesca_simples' ||
+          this.inputBloqueadoUI ||
+          this.jogadorMorto ||
+          this.construcao.ativo ||
+          !this.mapaAtual
+        ) {
+          this.cancelarPesca();
+        } else if (moveu) {
+          this.cancelarPesca('Você se mexeu e cancelou a pesca.');
+        } else {
+          const metade = this.mapaAtual.tamanho * 0.5;
+          this.peixes.atrairPeixeParaBoia(p.gx, p.gz, metade);
+          this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+          this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+          // Calcula posição aproximada da ponta da vara à frente/direita da câmera
+          const dirX = this.tmpDirCombate.x;
+          const dirZ = this.tmpDirCombate.z;
+          const rightX = -dirZ;
+          const rightZ = dirX;
+          const rLen = Math.hypot(rightX, rightZ) || 1;
+          this.tmpPontaVara.set(
+            this.tmpOrigCombate.x + dirX * 1.15 + (rightX / rLen) * 0.36,
+            this.tmpOrigCombate.y + this.tmpDirCombate.y * 0.85 + 0.12,
+            this.tmpOrigCombate.z + dirZ * 1.15 + (rightZ / rLen) * 0.36,
+          );
+          this.boiaPesca.atualizar(this.tempoAcumulado, this.tmpPontaVara);
+
+          p.timerSeg += dt;
+          if (p.timerSeg >= INTERVALO_TENTATIVA_PESCA_SEG) {
+            p.timerSeg -= INTERVALO_TENTATIVA_PESCA_SEG;
+            if (Math.random() * 100 < p.chance) {
+              const capturado = this.peixes.capturarPeixePorPesca(p.gx, p.gz, metade);
+              const qtd = capturado?.quantidadePeixe ?? 1;
+              tocarSomFisgadaPeixe();
+              this.projeteis.emitirImpacto(p.cx, p.nivelAgua + 0.05, p.cz, 0x9bdaf5, 16);
+              this.callbacks.onAtaqueArma?.();
+              this.callbacks.onPeixePescado?.(qtd);
+              this.cancelarPesca();
+            } else {
+              p.chance = avancarChancePesca(p.chance);
+              this.callbacks.onEstadoPescaChange?.({
+                ativo: true,
+                chance: p.chance,
+                comMinhoca: p.comMinhoca,
+              });
+            }
+          }
+        }
+      }
+      this.processarAtaquesCorpoACorpoPendentes(dt, emFP);
+      this.atualizarProjeteis(dt);
+      this.atualizarArmadilhasGaiola(agora);
+      this.recursosChao.atualizarDrops(this.tempoAcumulado, camXFrame, camZFrame);
+      this.construcao.atualizarVisibilidadeDistancia(camXFrame, camZFrame);
+    }
+
+    // Névoa baixa do pântano, partículas e chuva localizada (desligadas na qualidade Baixa ou modos 2–8)
+    const mostrarEfeitos = modoNormal && this.qualidade !== 'baixa';
+    this.neblinaPantano.atualizar(
+      this.tempoAcumulado,
+      this.ventoX,
+      this.ventoZ,
+      this.ceu.estado.fatorNoite,
+      mostrarEfeitos,
+    );
+    this.particulas.atualizar(
+      this.tempoAcumulado,
+      alvoX,
+      alvoZ,
+      this.ventoX,
+      this.ventoZ,
+      dirVisao,
+      this.ceu.estado.fatorNoite,
+      zoom,
+      this.renderer.getPixelRatio(),
+      mostrarEfeitos && animar,
+    );
+    let intensidadeChuvaFrame = 0;
+    const nZonasFrame = this.uniformsTerreno.uNumZonasChuva.value;
+    const zonasVecFrame = this.uniformsTerreno.uZonasChuva.value;
+    for (let zi = 0; zi < nZonasFrame; zi++) {
+      const z = zonasVecFrame[zi];
+      if (z.z <= 0.5 || z.w <= 0.01) continue;
+      const d = Math.hypot(alvoX - z.x, alvoZ - z.y);
+      if (d < z.z + 8) {
+        const borda = Math.min(1, (z.z + 8 - d) / (z.z * 0.28 + 8));
+        intensidadeChuvaFrame = Math.max(intensidadeChuvaFrame, borda * z.w);
+      }
+    }
+    const alvoYChuva = emFP ? this.cameraFP.posicao.y : 4.0;
+    this.chuva.atualizar(
+      this.tempoAcumulado,
+      this.ventoX,
+      this.ventoZ,
+      zoom,
+      this.renderer.getPixelRatio(),
+      modoNormal && animar,
+      alvoX,
+      alvoYChuva,
+      alvoZ,
+      intensidadeChuvaFrame,
+    );
+
+    if (this.callbacks.onAmbienteAudio && agora - this.ultimoSyncAudioMs > 450) {
+      this.ultimoSyncAudioMs = agora;
+      const amostraAudio = this.amostrarMundoCriatura(alvoX, alvoZ);
+      let intensidadeChuva = 0;
+      const nZonas = this.uniformsTerreno.uNumZonasChuva.value;
+      const zonasVec = this.uniformsTerreno.uZonasChuva.value;
+      for (let zi = 0; zi < nZonas; zi++) {
+        const z = zonasVec[zi];
+        if (z.z <= 0.5 || z.w <= 0.01) continue;
+        const d = Math.hypot(alvoX - z.x, alvoZ - z.y);
+        if (d < z.z) {
+          const borda = Math.min(1, (z.z - d) / (z.z * 0.25));
+          intensidadeChuva = Math.max(intensidadeChuva, borda * z.w);
+        }
+      }
+      this.callbacks.onAmbienteAudio({
+        biomaId: amostraAudio?.biomaId ?? 'planicie',
+        tileId: amostraAudio?.tileId,
+        ehAgua: Boolean(amostraAudio?.ehAgua),
+        intensidadeChuva,
+        intensidadeChuvaVisual: Math.max(intensidadeChuva, intensidadeChuvaFrame),
+      });
+    }
+
+    if (this.callbacks.onAmeacaAudio && agora - this.ultimoSyncAmeacaMs > 240) {
+      this.ultimoSyncAmeacaMs = agora;
+      const jx = this.cameraFP.posicao.x;
+      const jz = this.cameraFP.posicao.z;
+      const resumo = emFP
+        ? this.criaturas.obterResumoAmeacaHostil(jx, jz)
+        : { distMaisProximo: Infinity, temMonstroPerseguindo: false };
+      const eMat = this.cameraFP.camera.matrixWorld.elements;
+      this.callbacks.onAmeacaAudio({
+        distMonstroMaisProximo: resumo.distMaisProximo,
+        temMonstroPerseguindo: resumo.temMonstroPerseguindo,
+        combateRecenteAtivo: agora < this.combatePorAcertoAteMs,
+        pausado: this.inputBloqueadoUI || !emFP || !animar,
+        camX: jx,
+        camZ: jz,
+        rightX: eMat[0] ?? 1,
+        rightZ: eMat[2] ?? 0,
+      });
+    }
+
+    // Correção de cor sutil pelo bioma no centro da câmera (usa chunks em streaming fora da janela inicial)
+    let tintBioma: [number, number, number] = [1, 1, 1];
+    const infoCentroStream = this.streaming.obterInfoTileGlobal(Math.floor(alvoX), Math.floor(alvoZ));
+    if (infoCentroStream) {
+      if (infoCentroStream.tipoAgua !== 1) {
+        const defBiomaCentro = BIOMAS[infoCentroStream.biomaId];
+        if (defBiomaCentro) tintBioma = defBiomaCentro.corCorrecao;
+      }
+    } else if (this.mapaAtual) {
+      const m = this.mapaAtual;
+      const cx = clamp(Math.floor(alvoX + m.tamanho * 0.5), 0, m.tamanho - 1);
+      const cz = clamp(Math.floor(alvoZ + m.tamanho * 0.5), 0, m.tamanho - 1);
+      const idx = cz * m.tamanho + cx;
+      if (m.tipoAgua[idx] !== 1) {
+        tintBioma = LISTA_BIOMAS[m.bioma[idx]].corCorrecao;
+      }
+    }
+    if (this.mapaAtual) {
+      // Spawn e respawn silencioso a cada 1 minuto dos monstros na área da missão ativa (sem UI)
+      if (emFP && this.spawnMissaoPendente && this.spawnMissaoPendente.quantidade > 0) {
+        const sp = this.spawnMissaoPendente;
+        if (sp.spawnado) {
+          sp.timerRespawnSeg += dt;
+        }
+        const jMx = this.cameraFP.posicao.x - this.offsetCenaX;
+        const jMz = this.cameraFP.posicao.z - this.offsetCenaZ;
+        const distArea = Math.hypot(jMx - sp.mundoX, jMz - sp.mundoZ);
+        const horaRespawn = sp.spawnado && sp.timerRespawnSeg >= INTERVALO_RESPAWN_MISSAO_COMBATE_SEG;
+        if ((!sp.spawnado && distArea <= 108) || (horaRespawn && distArea <= 116)) {
+          const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+          const sx = sp.mundoX + this.offsetCenaX;
+          const sz = sp.mundoZ + this.offsetCenaZ;
+          const resSpawn = this.criaturas.spawnarGrupoMissao(
+            sp.tipo,
+            sp.quantidade,
+            sx,
+            sz,
+            (x, z) => this.amostrarMundoCriatura(x, z),
+            usarSombras,
+            sp.missaoId,
+          );
+          if (resSpawn.terrenoCarregado || resSpawn.criados > 0) {
+            sp.spawnado = true;
+            sp.timerRespawnSeg = 0;
+          }
+        }
+      }
+      if (this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
+        this.grupoItemPerdido.rotation.y = this.tempoAcumulado * 1.3;
+        const amIp = this.amostrarMundoCriatura(this.itemPerdidoAtivo.sx, this.itemPerdidoAtivo.sz);
+        const yBaseIp = amIp ? amIp.altura : this.itemPerdidoAtivo.y;
+        this.grupoItemPerdido.position.set(
+          this.itemPerdidoAtivo.sx,
+          yBaseIp + 0.55 + Math.sin(this.tempoAcumulado * 3.0) * 0.14,
+          this.itemPerdidoAtivo.sz,
+        );
+      }
+
+      // Atualiza quadrilátero / cone de visão no minimapa (limitado a ~13 Hz ou movimento/rotação real)
+      if (emFP && this.callbacks.onViewportMinimap) {
+        const mx = this.cameraFP.posicao.x - this.offsetCenaX;
+        const mz = this.cameraFP.posicao.z - this.offsetCenaZ;
+        const yaw = this.cameraFP.yaw;
+        const versaoChunks = this.streaming.obterVersaoChunks();
+        const dmmX = mx - this.ultimoMinimapX;
+        const dmmZ = mz - this.ultimoMinimapZ;
+        if (
+          agora - this.ultimoMinimapMs >= 75 ||
+          versaoChunks !== this.ultimoMinimapVersao ||
+          Number.isNaN(dmmX) ||
+          dmmX * dmmX + dmmZ * dmmZ > 0.12 ||
+          Math.abs(yaw - this.ultimoMinimapYaw) > 0.04
+        ) {
+          this.ultimoMinimapMs = agora;
+          this.ultimoMinimapX = mx;
+          this.ultimoMinimapZ = mz;
+          this.ultimoMinimapVersao = versaoChunks;
+          this.ultimoMinimapYaw = yaw;
+          const cantosCena = this.cameraFP.obterCantosVisiveisCena();
+          for (let k = 0; k < 4; k++) {
+            this.cantosMundoTemp[k][0] = cantosCena[k][0] - this.offsetCenaX;
+            this.cantosMundoTemp[k][1] = cantosCena[k][1] - this.offsetCenaZ;
+          }
+          this.callbacks.onViewportMinimap({
+            mundoX: mx,
+            mundoZ: mz,
+            cantosMundo: this.cantosMundoTemp,
+            versaoChunks,
+            seedKey: `${this.mapaAtual.parametros.seed}#${this.mapaVersao}`,
+            acampamento: this.acampamento.ativo
+              ? {
+                  mundoX: this.acampamento.centroX - this.offsetCenaX,
+                  mundoZ: this.acampamento.centroZ - this.offsetCenaZ,
+                }
+              : null,
+            areaMissao: this.areaMissaoAtiva,
+            outraVila: this.outraVilaInfo,
+            vilas: this.obterTodasVilasMapa(),
+            cidades: this.obterTodasCidadesMapa(),
+            acampamentosBandidos: this.obterTodosAcampamentosBandidosMapa(),
+            vilarejoRuinas: null,
+            monstros:
+              this.adornoEfeitos.mostraMonstrosMapa || this.luzGuiaAtiva || this.habSentidoPerigo
+                ? this.criaturas.listarMonstrosProximos(
+                    mx,
+                    mz,
+                    Math.round(RAIO_RADAR_MONSTROS_BRINCOS * this.habSentidoPerigoMult),
+                  )
+                : undefined,
+          });
+        }
+      } else if (agora - this.ultimoMinimapMs >= 75) {
+        this.ultimoMinimapMs = agora;
+        this.callbacks.onCantosMinimap(
+          emFP ? this.cameraFP.obterCantosVisiveis() : this.cameraCtrl.obterCantosVisiveis(),
+        );
+      }
+    }
+
+    // Atualiza primeiro a mão coletando: quando ativa, oculta imediatamente ferramenta e itens da mão esquerda
+    const mostrarMaoColetando =
+      emFP &&
+      !this.jogadorMorto &&
+      !this.inputBloqueadoUI &&
+      (this.maoColetandoFP?.atualizar(dt, this.armaFP.camera.aspect) ?? false);
+
+    // Atualiza arma/mão em primeira pessoa (não renderiza quando em modo construção, coleta com a mão ou UI/morte)
+    const mostrarArmaFP =
+      emFP &&
+      !this.jogadorMorto &&
+      !this.inputBloqueadoUI &&
+      !this.construcao.ativo &&
+      !mostrarMaoColetando &&
+      (this.armaEquipadaAtual !== null || this.armaFP.emAnimacaoColetaMao());
+    const arcoAtivoFP =
+      this.armaEquipadaAtual === 'arco_simples' || this.armaEquipadaAtual === 'arco_ferro';
+    const mostrarTochaFP =
+      emFP &&
+      !this.jogadorMorto &&
+      !this.inputBloqueadoUI &&
+      !this.construcao.ativo &&
+      !mostrarMaoColetando &&
+      !arcoAtivoFP &&
+      this.tochaMaoEsquerdaAtiva;
+    const mostrarEscudoFP =
+      emFP &&
+      !this.jogadorMorto &&
+      !this.inputBloqueadoUI &&
+      !this.construcao.ativo &&
+      !mostrarMaoColetando &&
+      !arcoAtivoFP &&
+      this.escudoMaoEsquerdaAtivo &&
+      !mostrarTochaFP;
+    if (emFP && (this.tochaFP || this.escudoFP)) {
+      const pxT = this.cameraFP.posicao.x;
+      const pzT = this.cameraFP.posicao.z;
+      const dxT = Number.isNaN(this.ultimaPosFPTochaX) ? 0 : pxT - this.ultimaPosFPTochaX;
+      const dzT = Number.isNaN(this.ultimaPosFPTochaZ) ? 0 : pzT - this.ultimaPosFPTochaZ;
+      this.ultimaPosFPTochaX = pxT;
+      this.ultimaPosFPTochaZ = pzT;
+      const andandoT = dxT * dxT + dzT * dzT > 0.00012;
+      if (this.tochaFP) {
+        const tremulacao = this.tochaFP.atualizar(dt, andandoT, mostrarTochaFP, this.armaFP.camera.aspect);
+        if (this.tochaMaoEsquerdaAtiva && !arcoAtivoFP) {
+          this.cameraFP.camera.getWorldPosition(this.luzTochaMundo.position);
+          this.luzTochaMundo.position.y -= 0.12;
+          this.luzTochaMundo.color.setHex(0xffa248);
+          this.luzTochaMundo.visible = true;
+          this.luzTochaMundo.intensity = INTENSIDADE_LUZ_TOCHA_MUNDO * tremulacao;
+        } else if (
+          (this.adornoEfeitos.luzSuaveAoRedor ||
+            this.luzGuiaAtiva ||
+            this.encantoArmaAtiva === 'encantamento_luminoso') &&
+          !this.jogadorMorto
+        ) {
+          this.cameraFP.camera.getWorldPosition(this.luzTochaMundo.position);
+          this.luzTochaMundo.position.y -= 0.05;
+          this.luzTochaMundo.color.setHex(
+            this.luzGuiaAtiva ? 0xfde047 : this.encantoArmaAtiva === 'encantamento_luminoso' ? 0xffb347 : 0xfef08a,
+          );
+          this.luzTochaMundo.visible = true;
+          this.luzTochaMundo.intensity =
+            INTENSIDADE_LUZ_TOCHA_MUNDO * (this.luzGuiaAtiva ? 0.95 : 0.72);
+        } else if (arcoAtivoFP || !this.tochaMaoEsquerdaAtiva) {
+          this.luzTochaMundo.intensity = 0;
+          this.luzTochaMundo.visible = false;
+        }
+      }
+      if (this.escudoFP) {
+        this.escudoFP.atualizar(dt, andandoT, mostrarEscudoFP, this.armaFP.camera.aspect);
+      }
+    }
+    if (emFP) {
+      const px = this.cameraFP.posicao.x;
+      const pz = this.cameraFP.posicao.z;
+      const movDx = Number.isNaN(this.ultimaPosFPArmaX) ? 0 : px - this.ultimaPosFPArmaX;
+      const movDz = Number.isNaN(this.ultimaPosFPArmaZ) ? 0 : pz - this.ultimaPosFPArmaZ;
+      this.ultimaPosFPArmaX = px;
+      this.ultimaPosFPArmaZ = pz;
+      const andando = movDx * movDx + movDz * movDz > 0.00012;
+      if (this.estadoArco.puxando) {
+        if (!this.cameraFP.pointerLockAtivo || this.inputBloqueadoUI) {
+          this.cancelarArcoAtivo();
+        } else {
+          this.estadoArco = atualizarPuxadaArco(this.estadoArco, dt);
+          this.armaFP.definirTensaoArco(this.estadoArco.tensao);
+          if (Math.abs(this.estadoArco.tensao - this.ultimaTensaoArcoEmitida) >= 0.02) {
+            this.ultimaTensaoArcoEmitida = this.estadoArco.tensao;
+            this.callbacks.onTensaoArcoChange?.(this.estadoArco.tensao);
+          }
+        }
+      }
+      this.armaFP.atualizar(dt, andando, mostrarArmaFP);
+    }
+
+    // Renderização (pós-processamento apenas em GPU real e qualidade Alta)
+    const gl = this.renderer.getContext();
+    if (this.contextoPerdido || gl.isContextLost()) {
+      this.contextoPerdido = true;
+      this.callbacks.onContextoPerdido(true);
+      return;
+    }
+    const cameraAtiva = emFP ? this.cameraFP.camera : this.cameraCtrl.camera;
+    const usarComposer = !this.isSoftwareGl && this.qualidade === 'alta';
+    if (usarComposer) {
+      const posProc = this.garantirPosProc(cameraAtiva);
+      posProc.atualizarTintBioma(tintBioma, dt, this.ceu.estado.fatorNoite, modoNormal);
+      posProc.render();
+    } else {
+      this.renderer.render(this.scene, cameraAtiva);
+    }
+    if ((mostrarArmaFP || mostrarTochaFP || mostrarEscudoFP || mostrarMaoColetando) && !this.contextoPerdido && !gl.isContextLost()) {
+      const autoClearAntes = this.renderer.autoClear;
+      this.renderer.autoClear = false;
+      this.renderer.clearDepth();
+      this.renderer.render(this.armaFP.cena, this.armaFP.camera);
+      this.renderer.autoClear = autoClearAntes;
+    }
+
+    // Telemetria (FPS e coordenadas da câmera atualizados a cada 350 ms)
+    this.framesJanela++;
+    if (agora - this.inicioJanelaFps >= 350) {
+      const fps = Math.round((this.framesJanela * 1000) / (agora - this.inicioJanelaFps));
+      const metade = this.mapaAtual ? this.mapaAtual.tamanho * 0.5 : 128;
+      this.callbacks.onTelemetria(
+        fps,
+        Math.round(alvoX + metade),
+        Math.round(alvoZ + metade),
+        zoom,
+      );
+      this.framesJanela = 0;
+      this.inicioJanelaFps = agora;
+    }
+
+    void this.tileFixo;
+    this.agendarProximoFrame();
+  }
+
+  /** Remove itens soltos no chão ao dormir para manter o mundo leve em partidas longas. */
+  limparDropsAoDormir(): number {
+    return this.recursosChao.limparDropsAoDormir();
+  }
+
+  dispose(): void {
+    if (this.destruido) return;
+    this.destruido = true;
+    this.resetarEstadoMergulho();
+    this.cameraFP.sairPointerLock();
+    cancelAnimationFrame(this.frameId);
+    clearTimeout(this.frameId);
+    this.resizeObserver.disconnect();
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.onContextLost);
+    this.renderer.domElement.removeEventListener('webglcontextrestored', this.onContextRestored);
+
+    this.cameraCtrl.dispose();
+    this.cameraFP.dispose();
+    this.limparGrupo(this.grupoTerreno);
+    this.limparGrupo(this.grupoAgua);
+    this.streaming.dispose();
+    this.colisaoProps.limparTudo();
+    this.oceanoInfinito.geometry.dispose();
+    this.props.dispose();
+    this.coberturaGrama.dispose();
+    this.recursosChao.dispose();
+    this.vila.dispose();
+    this.limparVilasRemotas();
+    this.limparCidadesMuradas();
+    this.limparCasasNecromante();
+    this.limparAcampamentosBandidos();
+    this.limparVilarejoRuinas();
+    this.outraVila.dispose();
+    this.acampamento.dispose();
+    this.construcao.dispose();
+    this.fornos.dispose();
+    this.forjas.dispose();
+    this.nodosColeta.dispose();
+    this.scene.remove(this.grupoCordaGancho);
+    for (const g of this.geosGanchoDisposables) g.dispose();
+    this.matCordaGancho?.dispose();
+    this.matPontaGancho?.dispose();
+    this.golpesPendentes = [];
+    this.ataquesCorpoACorpoPendentes = [];
+    this.tochaFP?.dispose();
+    this.escudoFP?.dispose();
+    this.maoColetandoFP?.dispose();
+    for (const [k] of Array.from(this.culturasSelvagens.entries())) {
+      this.removerCulturaSelvagem(k, false);
+    }
+    this.geoHitCulturaSelvagem.dispose();
+    this.matHitCulturaSelvagem.dispose();
+    this.armaFP.dispose();
+    this.criaturas.dispose();
+    this.peixes.dispose();
+    this.boiaPesca.dispose();
+    this.projeteis.dispose();
+    this.particulas.dispose();
+    this.chuva.dispose();
+    this.neblinaPantano.dispose();
+    this.posProc?.dispose();
+    this.posProc = null;
+    this.destaqueHover.geometry.dispose();
+    (this.destaqueHover.material as THREE.Material).dispose();
+    this.destaqueFixo.geometry.dispose();
+    (this.destaqueFixo.material as THREE.Material).dispose();
+    this.atlas.dispose();
+    this.atlasBump.dispose();
+    this.mapaDebugTex.dispose();
+    this.mapaMetaTex.dispose();
+    this.matTerreno.dispose();
+    this.matAgua.dispose();
+    this.envRT?.dispose();
+    this.envRT = null;
+    this.ceu.dispose();
+    const gl = this.renderer.getContext();
+    this.renderer.dispose();
+    liberarContextoWebGL(gl);
+
+    if (this.renderer.domElement.parentElement === this.container) {
+      this.container.removeChild(this.renderer.domElement);
+    }
+  }
+}

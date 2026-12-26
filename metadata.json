@@ -1,0 +1,8 @@
+{
+  "name": "Build e craft 1.1.3",
+  "description": "habilidades e ruinas",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

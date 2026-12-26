@@ -1,0 +1,223 @@
+import React, { useEffect, useState } from 'react';
+import { X } from 'lucide-react';
+import {
+  CATALOGO_ITENS,
+  ITENS_LEGUMES,
+  type EstadoInventario,
+  type TipoItemId,
+} from '../jogo/inventarioLogica';
+import {
+  descreverTempoRestantePlantacao,
+  type EstadoPlantacaoVila,
+} from '../jogo/plantacaoVilaLogica';
+import {
+  GradeItensPadrao,
+  PainelDetalhesItemPadrao,
+  SlotItemPadrao,
+} from './GradeItensPadrao';
+import { IconeItem } from './IconeItem';
+
+interface DialogoAgricultorProps {
+  nomeVila: string;
+  plantacoes: readonly EstadoPlantacaoVila[];
+  inventario: EstadoInventario;
+  onEntregarVegetal: (plantacaoId: string, itemId: TipoItemId) => { sucesso: boolean; mensagem: string };
+  onFechar: () => void;
+}
+
+function nomeEstagio(estagio: 0 | 1 | 2): { texto: string; cor: string } {
+  if (estagio === 2) return { texto: 'Pronta para colheita', cor: 'text-emerald-300' };
+  if (estagio === 1) return { texto: 'Crescendo', cor: 'text-lime-300' };
+  return { texto: 'Iniciando', cor: 'text-amber-300' };
+}
+
+export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
+  nomeVila,
+  plantacoes,
+  inventario,
+  onEntregarVegetal,
+  onFechar,
+}) => {
+  const [selecionadaId, setSelecionadaId] = useState<string>(plantacoes[0]?.id ?? 'horta_0');
+  const [itemSel, setItemSel] = useState<TipoItemId | null>(null);
+  const [feedback, setFeedback] = useState<string>('');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.code === 'Escape' || e.code === 'KeyE') {
+        e.preventDefault();
+        onFechar();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onFechar]);
+
+  const contagemPorLegume = new Map<TipoItemId, number>();
+  for (const slot of inventario.mochila) {
+    if (slot && ITENS_LEGUMES.includes(slot.itemId)) {
+      contagemPorLegume.set(slot.itemId, (contagemPorLegume.get(slot.itemId) ?? 0) + slot.quantidade);
+    }
+  }
+  const legumesDisponiveis = ITENS_LEGUMES.filter((id) => (contagemPorLegume.get(id) ?? 0) > 0);
+  const ativa = plantacoes.find((p) => p.id === selecionadaId) ?? plantacoes[0];
+  const itemAtivo: TipoItemId | null =
+    itemSel && legumesDisponiveis.includes(itemSel) ? itemSel : (legumesDisponiveis[0] ?? null);
+  const totalSlots = Math.max(6, Math.ceil(legumesDisponiveis.length / 6) * 6);
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onFechar();
+      }}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onFechar();
+      }}
+    >
+      <div className="w-full max-w-xl overflow-hidden rounded-2xl border border-lime-400/35 bg-[#0e161e]/96 text-slate-100 shadow-2xl">
+        <div className="flex items-center justify-between border-b border-white/10 bg-[#0b1219]/90 px-5 py-3.5">
+          <div>
+            <h2 className="font-display text-lg font-semibold text-lime-300">
+              Agricultor · {nomeVila}
+            </h2>
+            <p className="text-xs text-slate-400">
+              Entregue 1 vegetal para plantar no próximo ciclo da horta.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onFechar}
+            aria-label="Fechar"
+            className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-300 transition hover:border-[#f4c668]/50 hover:text-white"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        <div className="space-y-3.5 p-4">
+          {/* Seleção da horta alvo */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {plantacoes.map((p, idx) => {
+              const est = nomeEstagio(p.estagio);
+              const ehSel = ativa?.id === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelecionadaId(p.id)}
+                  className={`flex flex-col gap-1 rounded-xl border p-3 text-left transition ${
+                    ehSel
+                      ? 'border-[#f4c668] bg-[#223142]/80'
+                      : 'border-white/12 bg-[#121c26]/90 hover:border-white/30'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px]">
+                    <span className="font-semibold uppercase tracking-wide text-slate-200">
+                      Horta {idx + 1}
+                    </span>
+                    <span className={`font-semibold ${est.cor}`}>{est.texto}</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <IconeItem itemId={p.cultura} className="h-6 w-6 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="truncate text-sm font-semibold text-slate-100">
+                        {CATALOGO_ITENS[p.cultura].nome}
+                      </div>
+                      <div className="truncate text-[11px] text-slate-400">
+                        {descreverTempoRestantePlantacao(p)}
+                        {p.proximaCultura
+                          ? ` · Próximo: ${CATALOGO_ITENS[p.proximaCultura].nome}`
+                          : ''}
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Grade Y×Y somente com ícone dos vegetais na mochila */}
+          <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
+            <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+              Seus vegetais para o próximo ciclo
+            </div>
+            <GradeItensPadrao colunas={6}>
+              {Array.from({ length: totalSlots }, (_, i) => {
+                const id = legumesDisponiveis[i] ?? null;
+                return (
+                  <SlotItemPadrao
+                    key={id ?? `vazio-${i}`}
+                    itemId={id}
+                    quantidade={id ? (contagemPorLegume.get(id) ?? 0) : null}
+                    selecionado={id !== null && itemAtivo === id}
+                    tamanhoIconeClassName="h-9 w-9"
+                    onClick={() => {
+                      if (id) {
+                        setItemSel(id);
+                        setFeedback('');
+                      }
+                    }}
+                  />
+                );
+              })}
+            </GradeItensPadrao>
+          </div>
+
+          {/* Painel inferior obrigatório: detalhes e botão de entrega */}
+          <PainelDetalhesItemPadrao alturaClassName="min-h-[142px]">
+            {itemAtivo ? (() => {
+              const def = CATALOGO_ITENS[itemAtivo];
+              const qtd = contagemPorLegume.get(itemAtivo) ?? 0;
+              return (
+                <div className="flex h-full flex-col justify-between gap-2.5">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f4c668]/30 bg-[#16222e]">
+                      <IconeItem itemId={def.id} className="h-9 w-9" />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-base font-semibold text-slate-100">{def.nome}</span>
+                        <span className="text-xs text-slate-400 tabular-nums">
+                          Na mochila: {qtd} un.
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-xs text-slate-300">{def.descricao}</p>
+                      {feedback && (
+                        <p className="mt-1 text-xs font-medium text-lime-300">{feedback}</p>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                    <span className="text-xs text-slate-400">
+                      {ativa
+                        ? `Destino: Horta ${plantacoes.findIndex((p) => p.id === ativa.id) + 1}`
+                        : 'Selecione uma horta'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={!ativa}
+                      onClick={() => {
+                        if (!ativa) return;
+                        const res = onEntregarVegetal(ativa.id, itemAtivo);
+                        setFeedback(res.mensagem);
+                      }}
+                      className="rounded-lg border border-lime-400/55 bg-lime-500/20 px-4 py-1.5 text-xs font-semibold text-lime-200 transition hover:bg-lime-500/30 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                    >
+                      Entregar 1 para plantio
+                    </button>
+                  </div>
+                </div>
+              );
+            })() : (
+              <div className="py-6 text-center text-xs text-slate-400">
+                {feedback || 'Você não tem vegetais na mochila. Colha em terrenos férteis ou compre na loja da vila.'}
+              </div>
+            )}
+          </PainelDetalhesItemPadrao>
+        </div>
+      </div>
+    </div>
+  );
+};

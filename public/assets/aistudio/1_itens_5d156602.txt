@@ -1,0 +1,93 @@
+============================================================
+CATEGORIAS
+============================================================
+Categoria | Itens | O que é | Campos que importam
+Recurso | 32 | Materiais brutos e processados, munição e moeda | Stack, valor, onde obter, onde é usado
+Consumível | 21 | Alimentos, legumes e iscas | Efeito (fome, energia, vida, buff)
+Arma | 10 | Combate corpo a corpo e arcos | Dano+, durabilidade, energia e cooldown
+Ferramenta | 15 | Coleta, forja, fogo, tosquia e pesca | Tier, multiplicador, dano+, durabilidade
+Equipamento | 0 | Armaduras, escudos, bolsas, adorno e luz | Slot, proteção ou espaço, durabilidade
+Construção | 0 | Blocos, estações e itens posicionáveis | O que produz, stack
+
+============================================================
+ITENS
+============================================================
+ID | Nome | Categoria | Efeito / Uso | Como obter | Peso | Stack | Valor base | Dano+ | Durab. | Proteção | Venda
+madeira | Madeira | Recurso | Base de ferramentas, armas, arcos, flechas, fogueira, escada, tigela, mesa, bancada, forja de cobre, tábua e combustível | Gravetos; árvores comuns (10/13/18) e nobres (3/5); ladra (2); Loja 1+ | 0.2 | 99 | 3
+madeira_nobre | Madeira nobre | Recurso | Ferramentas e armas de ferro, arco reforçado, escudo de ferro | Árvore nobre (machado T2: 10, T3: 14) | 0.35 | 99 | 8
+resina | Resina de árvore | Recurso | tocha_improvisada | Árvores comuns (45%: 1/2/3) e nobres (100%) | 0.15 | 99 | 6
+muda_arvore | Muda de árvore | Recurso | Sem receita | Grama (22%); derrubar árvore (1) | 0.2 | 99 | 1
+pedra | Pedra | Recurso | Ferramentas de pedra, pederneira, fornos, forjas, mesa, bancada, fogueira, tijolo de pedra, casa | Chão; rochas e veios (10/13/18); goblins (1–2), troll (2); Loja 1+ | 0.2 | 99 | 2
+silex | Sílex | Recurso | Sem receita | Rochas comuns (55%: 1/2/3) | 0.2 | 99 | 5
+terra_seca | Terra seca | Recurso | tijolo_argila, tijolo_barro | Cavar com pa_madeira (1/uso); Loja 4+ | 0.5 | 99 | 1
+fibra_grama | Fibra de grama | Recurso | Corda, ferramentas e armas iniciais, escada, tocha, bolsas, armaduras de couro, amuleto, odre | Grama (1); moitas e espinheiros (2×); cacto (2–3), monstro_pantano (2); Loja 1+ | 0.2 | 99 | 1
+corda | Corda | Recurso | vara_pesca_simples, arco_simples, arco_ferro, casa_pequena_madeira | Receita manual | 0.15 | 99 | 1
+semente | Sementes | Recurso | Sem receita | Grama (35%); moitas e espinheiros; cacto (1) | 0.1 | 99 | 1
+carvao | Carvão mineral | Recurso | barra_cobre, barra_ferro, lote de tijolo_argila | Veio de carvão (4/7/10); Forno Profissional; Loja 6+ | 0.25 | 99 | 7
+minerio_cobre | Minério de cobre | Recurso | barra_cobre | Veio de cobre (3/6/9); Loja 6+ | 0.45 | 99 | 10
+barra_cobre | Barra de cobre | Recurso | Ferramentas, armas e escudo de cobre, tesoura, forja_ferro, mochila_aventureiro, casa | Forja de Cobre ou de Ferro | 0.55 | 99 | 22
+minerio_ferro | Minério de ferro | Recurso | barra_ferro | Veio de ferro (T2: 4, T3: 7); Loja 6+ | 0.6 | 99 | 18
+barra_ferro | Barra de ferro | Recurso | Ferramentas, armas e escudo de ferro, arco_ferro, mochila_expedicao, bau | Forja de Ferro | 0.75 | 99 | 40
+minerio_prata | Minério de prata | Recurso | Sem fundição ainda | Veio de prata (T2: 3, T3: 6); Loja 6+ | 0.75 | 99 | 16
+barra_prata | Barra de prata | Recurso | mochila_expedicao | Loja 6+ | 0.65 | 99 | 38
+minerio_ouro | Minério de ouro | Recurso | Sem fundição ainda | Veio de ouro (T2: 2, T3: 5); Loja 6+ | 0.9 | 99 | 26
+barra_ouro | Barra de ouro | Recurso | amuleto | Loja 6+ | 0.85 | 99 | 68
+couro | Couro | Recurso | Set de couro, bolsas, mochilas, cinto, saco de dormir, odre, escudos, armas de ferro, tesoura | Animais e monstros (aba Drops); Loja 4+ | 0.3 | 99 | 9
+la | Lã | Recurso | saco_dormir | Tosquiar ovelha (2–3); matar ovelha (1); Loja 4+ | 0.2 | 99 | 7
+pena | Pena | Recurso | Comércio | pombo, galinha (1–2), harpia (2–3); Loja 4+ | 0.05 | 99 | 4
+osso | Osso | Recurso | Comércio | esqueleto, troll, bruxa, lobo, lobisomens; Loja 4+ | 0.25 | 99 | 5
+essencia_sombria | Essência sombria | Recurso | Material místico, sem receita | Monstros (aba Drops) | 0.2 | 99 | 35
+fragmento_sombrio | Fragmento Sombrio | Recurso | Material raro, sem receita | Cristal Sombrio com picareta_ferro (2–3) | 0.35 | 99 | 65
+carne_crua | Carne vermelha crua | Recurso | Assar → carne_assada | ovelha, coelho, vaca, cavalo, raposa, crocodilo, javali; Loja 4+ | 0.4 | 99 | 8
+carne_ave_crua | Carne de ave crua | Recurso | Assar → carne_ave_assada | galinha (1), pombo (55%); Loja 4+ | 0.3 | 99 | 7
+peixe_cru | Peixe cru | Recurso | Assar → peixe_assado | Pesca ou peixe morto (P/M: 1, G: 2); Loja 4+ | 0.35 | 99 | 8
+tigela_madeira | Tigela de madeira | Recurso | Recipiente de sopa e geleia | Receita manual | 0.3 | 20 | 6
+odre_couro | Odre de couro | Recurso | Recipiente para líquidos, sem receita | Receita manual | 0.4 | 10 | 14
+flecha | Flecha | Recurso | Munição dos arcos | Manual (4×) ou Mesa (10×) | 0.06 | 99 | 1
+moeda | Moeda | Recurso | Moeda da Loja da Vila | Vendas e missões | 0 | 999 | 1
+pao | Pão | Consumível | Fome -35; Energia +20; Vida +3 px | Inicial (3×); Loja 1+ | 0.3 | 20 | 6
+erva_medicinal | Erva medicinal | Consumível | Vida +8 px; Energia +14 | Moitas (mão 40%, foice 100%); espinheiros; Loja 4+ | 0.1 | 20 | 9
+cogumelo | Cogumelo | Consumível | Fome -8; usado na sopa | Cogumelos (1, 35% de +1); Loja 4+ | 0.1 | 20 | 4
+amora_roxa | Amora roxa | Consumível | Fome -12; Energia +6; usada na sopa | Espinheiro com foice (2×); Loja 4+ | 0.1 | 20 | 5
+amora_vermelha | Amora vermelha | Consumível | Fome -10; Energia +5; usada na geleia | Arbusto de amora (1); Loja 4+ | 0.1 | 20 | 4
+sopa_cogumelo_roxa | Sopa de Cogumelo Roxa | Consumível | Fome -40; Energia +15; 5 min: -50% energia ao cortar e minerar | Bancada Culinária | 0.5 | 20 | 24
+geleia_amora | Geleia de amora | Consumível | Fome -25; 1 min: 2× regeneração de energia | Bancada Culinária | 0.4 | 20 | 16
+carne_assada | Carne vermelha assada | Consumível | Fome -38; Energia +24 | Fogueira | 0.35 | 20 | 16
+carne_ave_assada | Carne de ave assada | Consumível | Fome -30; Energia +20 | Fogueira | 0.25 | 20 | 14
+peixe_assado | Peixe assado | Consumível | Fome -34; Energia +22 | Fogueira | 0.3 | 20 | 16
+minhoca | Minhoca | Consumível | 1 min: chance inicial de pesca 1% → 20% (+1%/s até 50%) | Cavar com pa_madeira (30%) | 0.05 | 20 | 3
+cenoura | Cenoura | Consumível | Fome -14; Energia +5 | Horta/Loja; selvagem: floresta, planície, pradaria, savana, taiga | 0.15 | 20 | 6
+batata | Batata | Consumível | Fome -16; Energia +4 | Horta/Loja; selvagem: floresta, planície, pradaria, savana, taiga | 0.2 | 20 | 6
+beterraba | Beterraba | Consumível | Fome -14; Energia +7 | Horta/Loja; selvagem: floresta, planície, pradaria | 0.2 | 20 | 7
+abobora | Abóbora | Consumível | Fome -26 | Horta/Loja; selvagem: pântano, mangue, tropical, bambu, floresta, planície | 0.6 | 20 | 12
+pepino | Pepino | Consumível | Fome -11; Energia +6 | Horta/Loja; selvagem: pântano, mangue, tropical, bambu | 0.15 | 20 | 5
+tomate | Tomate | Consumível | Fome -12; Energia +5 | Horta/Loja; selvagem: pântano, mangue, tropical, bambu, floresta, planície | 0.15 | 20 | 6
+brocolis | Brócolis | Consumível | Fome -15; Energia +8 | Horta/Loja; selvagem: pântano, mangue, tropical, bambu | 0.2 | 20 | 8
+arroz | Arroz | Consumível | Fome -18 | Horta/Loja; selvagem: pântano, mangue, tropical, bambu | 0.15 | 20 | 7
+feijao | Feijão | Consumível | Fome -18; Energia +6 | Horta/Loja; selvagem: pântano, mangue, tropical, bambu, floresta, planície | 0.15 | 20 | 7
+trigo | Trigo | Consumível | Fome -6 | Horta/Loja; selvagem: floresta, planície, pradaria, savana, taiga | 0.15 | 20 | 5
+adaga | Adaga | Arma | Ferro; energia 14; cooldown 0,44s | Sem receita/drop (legado) | 1 | 1 | 18 | 4 | 160
+adaga_ferro | Adaga de ferro | Arma | Ferro; energia 14; cooldown 0,44s | Forja de Ferro | 1 | 1 | 68 | 6 | 180
+espada | Espada | Arma | Ferro; energia 17; cooldown 0,52s | Sem receita/drop (legado) | 3 | 1 | 24 | 8 | 180
+espada_cobre | Espada de cobre | Arma | Cobre; energia 17; cooldown 0,52s | Forja de Cobre | 1.65 | 1 | 58 | 10 | 175
+espada_ferro | Espada de ferro | Arma | Ferro; energia 17; cooldown 0,52s | Forja de Ferro | 5 | 1 | 110 | 14 | 200
+lanca_madeira | Lança de madeira | Arma | Madeira; energia 19; cooldown 0,64s | Manual | 2 | 1 | 16 | 6 | 45
+lanca_cobre | Lança de cobre | Arma | Cobre e madeira; energia 19; cooldown 0,64s | Forja de Cobre | 1.75 | 1 | 56 | 11 | 170
+lanca_militar | Lança militar | Arma | Ferro; energia 19; cooldown 0,64s | Forja de Ferro | 4.5 | 1 | 115 | 15 | 220
+arco_simples | Arco simples | Arma | Usa flecha; puxada 1,7s; energia 16; cooldown 0,55s | Manual ou Mesa | 1.5 | 1 | 20 | 5 | 50
+arco_ferro | Arco reforçado | Arma | Usa flecha; puxada 1,7s; energia 16; cooldown 0,55s | Forja de Ferro | 2.2 | 1 | 98 | 11 | 140
+machado_pedra | Machado de pedra | Ferramenta | Machado T1 ×1: árvore comum em 10 golpes | Manual | 3 | 1 | 16 | 3 | 100
+machado_cobre | Machado de cobre | Ferramenta | Machado T2 ×2: comum 7, nobre 10 golpes | Forja de Cobre | 1.6 | 1 | 46 | 6 | 155
+machado_ferro | Machado de ferro | Ferramenta | Machado T3 ×3: comum 5, nobre 7 golpes | Forja de Ferro | 1.9 | 1 | 92 | 9 | 270
+picareta_cobre | Picareta de cobre | Ferramenta | Picareta T2 ×2: rocha/carvão/cobre 7, ferro/prata/ouro 10 golpes | Forja de Cobre | 1.7 | 1 | 48 | 5 | 160
+picareta_ferro | Picareta de ferro | Ferramenta | Picareta T3 ×3: minera tudo; única que quebra Cristal Sombrio (5 golpes) | Forja de Ferro | 2 | 1 | 95 | 7 | 280
+martelo_pedra | Martelo simples | Ferramenta | Martelo T1 ×1: minera e permite forjar | Manual | 3 | 1 | 18 | 2 | 100
+martelo_cobre | Martelo de cobre | Ferramenta | Martelo T2 ×2: minera e permite forjar | Forja de Cobre | 2 | 1 | 50 | 5 | 170
+martelo_ferro | Martelo de ferro | Ferramenta | Martelo T3 ×3: minera e permite forjar | Forja de Ferro | 4 | 1 | 96 | 7 | 200
+foice_pedra | Foice de pedra | Ferramenta | Foice T1 ×1: colhe espinheiros sem dano | Manual | 1 | 1 | 16 | 3 | 80
+foice_cobre | Foice de cobre | Ferramenta | Foice T2 ×2: colheita em dobro | Forja de Cobre | 1.15 | 1 | 44 | 5 | 150
+foice_ferro | Foice de ferro | Ferramenta | Foice T3 ×3: colheita em triplo | Forja de Ferro | 2.5 | 1 | 88 | 8 | 180
+pa_madeira | Pá de madeira | Ferramenta | Pá T1: terra seca (1/uso), 30% minhoca | Manual | 1.5 | 1 | 12 | 2 | 45
+pederneira_pedra | Pederneira de pedra | Ferramenta | Acende fogueira, forno simples e tocha | Manual | 0.5 | 1 | 10 | 1 | 60
+tesoura_la | Tesoura de lã | Ferramenta | T2: tosquia ovelha viva (2–3 lã) | Forja de Cobre | 0.65 | 1 | 36 | 1 | 100
+vara_pesca_simples | Vara de pesca simples | Ferramenta | Pesca até 3 tiles; mover cancela | Manual | 1.2 | 1 | 10 | 1 | 60

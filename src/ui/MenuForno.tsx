@@ -1,0 +1,329 @@
+import { useState } from 'react';
+import { Minus, Plus, X } from 'lucide-react';
+import {
+  CATALOGO_ITENS,
+  RECEITAS_FORNO_SIMPLES,
+  contarItemNaMochila,
+  jogadorPossuiItem,
+  maxFabricavelReceita,
+  type EstadoInventario,
+} from '../jogo/inventarioLogica';
+import { TEMPO_PRODUCAO_ESTACAO_MS } from '../jogo/recursosForjasLogica';
+import {
+  GradeItensPadrao,
+  PainelDetalhesItemPadrao,
+  SlotItemPadrao,
+} from './GradeItensPadrao';
+import { IconeItem } from './IconeItem';
+import { PainelSaidaEstacao, type ItemSaidaEstacao } from './PainelSaidaEstacao';
+
+export type ReceitaFornoSimplesId =
+  | 'tijolo_argila'
+  | 'tijolo_barro'
+  | 'bloco_pedra'
+  | 'frasco_vidro'
+  | 'pao_nozes'
+  | 'torta_veu_sombrio'
+  | 'torta_maca_noz'
+  | 'torta_tres_amoras';
+
+export interface EstadoFornoDados {
+  id: string;
+  filaRestante: number;
+  progressoMs: number;
+  prontos: number;
+  /** Receita atualmente queimando na fila (padrão tijolo_argila para saves antigos). */
+  receitaId?: ReceitaFornoSimplesId;
+  /** Prontos acumulados por tipo de tijolo. */
+  prontosPorTipo?: Partial<Record<ReceitaFornoSimplesId, number>>;
+}
+
+interface MenuFornoProps {
+  forno: EstadoFornoDados;
+  inventario: EstadoInventario;
+  onFechar: () => void;
+  onIniciarFabricacao: (
+    fornoId: string,
+    quantidade: number,
+    receitaId?: ReceitaFornoSimplesId,
+  ) => void;
+  onColetarProntos: (fornoId: string) => void;
+  custoZero?: boolean;
+}
+
+export function MenuForno({
+  forno,
+  inventario,
+  onFechar,
+  onIniciarFabricacao,
+  onColetarProntos,
+  custoZero = false,
+}: MenuFornoProps) {
+  const [qtd, setQtd] = useState(1);
+  const [selecao, setSelecao] = useState<
+    | { tipo: 'receita'; receitaId: ReceitaFornoSimplesId }
+    | { tipo: 'saida'; itemId: ReceitaFornoSimplesId }
+  >({
+    tipo: 'receita',
+    receitaId: 'tijolo_argila',
+  });
+
+  const receitaAtiva =
+    selecao.tipo === 'receita'
+      ? (RECEITAS_FORNO_SIMPLES.find((r) => r.id === selecao.receitaId) ?? RECEITAS_FORNO_SIMPLES[0])
+      : RECEITAS_FORNO_SIMPLES[0];
+
+  const receitaNaFilaId: ReceitaFornoSimplesId = forno.receitaId ?? 'tijolo_argila';
+  const prontosMapa: Partial<Record<ReceitaFornoSimplesId, number>> =
+    forno.prontosPorTipo ?? (forno.prontos > 0 ? { tijolo_argila: forno.prontos } : {});
+  const prontosLista: ItemSaidaEstacao[] = (
+    [
+      'tijolo_argila',
+      'tijolo_barro',
+      'bloco_pedra',
+      'frasco_vidro',
+      'pao_nozes',
+      'torta_veu_sombrio',
+      'torta_maca_noz',
+      'torta_tres_amoras',
+    ] as const
+  )
+    .filter((id) => (prontosMapa[id] ?? 0) > 0)
+    .map((id) => ({ itemId: id, quantidade: prontosMapa[id] ?? 0 }));
+  const totalProntos = prontosLista.reduce((acc, item) => acc + item.quantidade, 0);
+  const saidaSel =
+    selecao.tipo === 'saida'
+      ? prontosLista.find((item) => item.itemId === selecao.itemId) ?? null
+      : null;
+
+  const tempoMs = (receitaAtiva.tempoSegundos ?? 2) * 1000;
+  const tempoBaseMs = TEMPO_PRODUCAO_ESTACAO_MS;
+  const temPederneira = jogadorPossuiItem(inventario, 'pederneira_pedra');
+  const maxQtd = maxFabricavelReceita(inventario, receitaAtiva, { custoZero });
+  const qtdEfetiva = maxQtd > 0 ? Math.min(Math.max(1, qtd), maxQtd) : 1;
+  const filaComOutraReceita = forno.filaRestante > 0 && receitaNaFilaId !== receitaAtiva.id;
+  const progressoFrac = Math.max(0, Math.min(1, forno.progressoMs / tempoBaseMs));
+  const segRestantes = Math.max(0, (tempoBaseMs - forno.progressoMs) / 1000).toFixed(1);
+
+  return (
+    <div
+      className="fixed inset-0 z-40 flex items-center justify-center bg-black/55 px-3"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        onFechar();
+      }}
+    >
+      <div className="flex w-full max-w-[580px] flex-row items-stretch justify-center gap-3">
+        <div className="flex min-w-0 flex-1 flex-col rounded-2xl border border-amber-300/30 bg-[#0e161e]/96 p-5 text-slate-100 shadow-2xl">
+          <div className="mb-4 flex items-center justify-between border-b border-white/10 pb-3">
+            <div className="flex items-center gap-2.5">
+              <div className="flex h-10 w-10 items-center justify-center rounded-lg border border-amber-300/35 bg-[#1b242e]">
+                <IconeItem itemId="forno_tijolos" className="h-9 w-9" />
+              </div>
+              <div>
+                <h2 className="font-display text-lg font-semibold tracking-wide text-[#f4c668]">
+                  Forno de tijolos simples
+                </h2>
+                <p className="text-[11px] text-slate-400">
+                  {forno.filaRestante > 0
+                    ? `Queimando ${CATALOGO_ITENS[receitaNaFilaId].nome} · ${forno.filaRestante} na fila · ${segRestantes}s`
+                    : 'Forno ocioso · 2s por tijolo'}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onFechar}
+              aria-label="Fechar forno"
+              className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-300 transition hover:border-[#f4c668]/50 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          {/* Barra de progresso da queima */}
+          <div className="mb-3 h-2 w-full overflow-hidden rounded-full bg-black/60">
+            <div
+              className="h-full bg-gradient-to-r from-orange-600 to-amber-400 transition-[width] duration-100"
+              style={{ width: `${forno.filaRestante > 0 ? progressoFrac * 100 : 0}%` }}
+            />
+          </div>
+
+          {/* Grade padrão somente-ícone (receitas de tijolos) */}
+          <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
+            <GradeItensPadrao colunas={4}>
+              {RECEITAS_FORNO_SIMPLES.map((rec) => {
+                const recMax = maxFabricavelReceita(inventario, rec, { custoZero });
+                const recId = rec.id as ReceitaFornoSimplesId;
+                return (
+                  <SlotItemPadrao
+                    key={rec.id}
+                    itemId={rec.resultadoId}
+                    quantidade={contarItemNaMochila(inventario, rec.resultadoId)}
+                    selecionado={selecao.tipo === 'receita' && selecao.receitaId === recId}
+                    semRecursos={recMax <= 0}
+                    ariaLabel={`Receita: ${CATALOGO_ITENS[rec.resultadoId].nome}`}
+                    onClick={() => {
+                      setSelecao({ tipo: 'receita', receitaId: recId });
+                      setQtd(1);
+                    }}
+                  />
+                );
+              })}
+            </GradeItensPadrao>
+          </div>
+
+          {/* Painel inferior obrigatório: detalhes, ingredientes e botão */}
+          <PainelDetalhesItemPadrao className="mt-3" alturaClassName="min-h-[198px]">
+            {saidaSel ? (
+              <div className="flex h-full flex-col justify-between gap-3">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f4c668]/30 bg-[#16222e]">
+                    <IconeItem itemId={saidaSel.itemId} className="h-9 w-9" />
+                  </div>
+                  <div>
+                    <div className="text-sm font-semibold text-slate-100">
+                      {CATALOGO_ITENS[saidaSel.itemId].nome}
+                    </div>
+                    <p className="mt-1 text-xs text-slate-300 tabular-nums">
+                      Pronto na saída do forno:{' '}
+                      <strong className="text-[#f4c668]">{saidaSel.quantidade} un.</strong>
+                    </p>
+                    <p className="mt-1 text-[11px] text-slate-400">
+                      {CATALOGO_ITENS[saidaSel.itemId].descricao}
+                    </p>
+                  </div>
+                </div>
+                <div className="border-t border-white/10 pt-2.5 text-xs text-slate-400">
+                  Clique em Pegar na janela lateral para recolher para a mochila.
+                </div>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f4c668]/30 bg-[#16222e]">
+                    <IconeItem itemId={receitaAtiva.resultadoId} className="h-9 w-9" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-semibold text-slate-100">
+                      {CATALOGO_ITENS[receitaAtiva.resultadoId].nome}
+                    </div>
+                    <div className="text-xs text-slate-400 tabular-nums">
+                      Tempo de fabricação: {Math.round(tempoMs / 1000)}s por unidade · Prontos no forno:{' '}
+                      {totalProntos} un.
+                    </div>
+                    {receitaAtiva.nota && (
+                      <div className="mt-0.5 text-[11px] text-slate-300">{receitaAtiva.nota}</div>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                  {receitaAtiva.ingredientes.map((ing) => {
+                    const tem = contarItemNaMochila(inventario, ing.itemId);
+                    const req = ing.quantidade * qtdEfetiva;
+                    const ok = custoZero || tem >= req;
+                    return (
+                      <span
+                        key={ing.itemId}
+                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium ${
+                          ok
+                            ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                            : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
+                        }`}
+                      >
+                        <IconeItem itemId={ing.itemId} className="h-4 w-4" />
+                        {custoZero
+                          ? `${CATALOGO_ITENS[ing.itemId].nome} (grátis)`
+                          : `${CATALOGO_ITENS[ing.itemId].nome} (${tem}/${req})`}
+                      </span>
+                    );
+                  })}
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium ${
+                      custoZero || temPederneira
+                        ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                        : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
+                    }`}
+                  >
+                    <IconeItem itemId="pederneira_pedra" className="h-4 w-4" />
+                    {custoZero ? 'Pederneira (grátis)' : `Pederneira (${temPederneira ? 'OK' : 'Faltando'})`}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                  <div className="flex items-center gap-1 rounded-lg border border-white/15 bg-[#121c26] p-1">
+                    <button
+                      type="button"
+                      onClick={() => setQtd((v) => Math.max(1, v - 1))}
+                      className="rounded p-1 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                      aria-label="Diminuir quantidade"
+                    >
+                      <Minus className="h-3.5 w-3.5" />
+                    </button>
+                    <span className="min-w-[2rem] text-center text-xs font-bold text-[#f4c668] tabular-nums">
+                      {qtdEfetiva}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setQtd((v) => Math.min(Math.max(1, maxQtd), v + 1))}
+                      className="rounded p-1 text-slate-300 transition hover:bg-white/10 hover:text-white"
+                      aria-label="Aumentar quantidade"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                    </button>
+                    {maxQtd > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => setQtd(maxQtd)}
+                        className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] font-semibold text-slate-200 hover:bg-white/20"
+                      >
+                        Máx
+                      </button>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={maxQtd <= 0 || filaComOutraReceita}
+                    onClick={() =>
+                      onIniciarFabricacao(forno.id, qtdEfetiva, receitaAtiva.id as ReceitaFornoSimplesId)
+                    }
+                    className={`flex-1 rounded-lg border px-3 py-2 text-xs font-semibold transition whitespace-nowrap ${
+                      maxQtd > 0 && !filaComOutraReceita
+                        ? 'border-amber-300/60 bg-amber-500/25 text-amber-100 hover:bg-amber-500/35'
+                        : 'cursor-not-allowed border-white/10 bg-white/5 text-slate-500'
+                    }`}
+                  >
+                    {filaComOutraReceita
+                      ? `Aguarde fila de ${CATALOGO_ITENS[receitaNaFilaId].nome}`
+                      : maxQtd > 0
+                        ? `Fabricar ${qtdEfetiva} (${qtdEfetiva * 2}s)`
+                        : !temPederneira
+                          ? 'Requer pederneira'
+                          : 'Recursos insuficientes'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </PainelDetalhesItemPadrao>
+        </div>
+
+        <PainelSaidaEstacao
+          itens={prontosLista}
+          totalProntos={totalProntos}
+          itemSelecionado={saidaSel?.itemId ?? null}
+          onSelecionarItem={(itemId) =>
+            setSelecao({ tipo: 'saida', itemId: itemId as ReceitaFornoSimplesId })
+          }
+          onPegar={() => {
+            onColetarProntos(forno.id);
+            if (selecao.tipo === 'saida') {
+              setSelecao({ tipo: 'receita', receitaId: 'tijolo_argila' });
+            }
+          }}
+        />
+      </div>
+    </div>
+  );
+}

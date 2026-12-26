@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Escudo de ferro</title>
+<meta name="claude:search" content="Modelo 3D interativo em primeira pessoa de um escudo de ferro em formato de brasão, com aro e nervuras de ferro, tiras de couro no antebraço e pegador de madeira, segurado pela mão esquerda no lado esquerdo da tela, feito com formas facetadas e texturas de 32x32 pixels. Poses de parado, andar, defender e inspecionar.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#efe3cf;--fg:#2c2012;--pn:#dccfb5;--ac:#c4620f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#1d1710;--fg:#f0e2c8;--pn:#33281b;--ac:#f08a2a}}
+:root[data-theme="dark"]{--bg:#1d1710;--fg:#f0e2c8;--pn:#33281b;--ac:#f08a2a}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 "Trebuchet MS",Verdana,sans-serif;overflow:hidden;position:relative}
+#stage{position:absolute;inset:0}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.ui{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:0 12px}
+button{font:inherit;color:var(--fg);background:var(--pn);border:2px solid transparent;padding:8px 16px;cursor:pointer;clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)}
+button[aria-pressed="true"]{background:var(--ac);color:#10170b;font-weight:bold}
+button:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+label{display:flex;gap:6px;align-items:center;margin-left:8px}
+h1{position:absolute;left:16px;top:calc(12px + env(safe-area-inset-top,0px));margin:0;font-size:22px}
+p.h{position:absolute;left:16px;top:calc(44px + env(safe-area-inset-top,0px));margin:0;font-size:13px;opacity:.75;max-width:60ch}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<h1>Escudo de ferro</h1>
+<p class="h">Clique na cena para defender. Em “Inspecionar”, arraste para girar. O console expõe <code>shield.bones</code> para animar à mão.</p>
+<div class="ui">
+<button data-m="idle" aria-pressed="true">Parado</button>
+<button data-m="walk" aria-pressed="false">Andar</button>
+<button data-m="atk" aria-pressed="false">Defender</button>
+<button data-m="look" aria-pressed="false">Inspecionar</button>
+<label><input type="checkbox" id="ax"> Mostrar ossos</label>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE;
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const n=a=>(rnd()-.5)*2*a;
+
+// ---------- texturas 32x32 com ruído ----------
+function tex(fn,rep){
+  const c=document.createElement('canvas');c.width=c.height=32;
+  const x=c.getContext('2d'),im=x.createImageData(32,32);
+  for(let j=0;j<32;j++)for(let i=0;i<32;i++){const p=fn(i,j),k=(j*32+i)*4;im.data[k]=p[0];im.data[k+1]=p[1];im.data[k+2]=p[2];im.data[k+3]=255}
+  x.putImageData(im,0,0);
+  const t=new T.CanvasTexture(c);
+  t.magFilter=t.minFilter=T.NearestFilter;t.wrapS=t.wrapT=T.RepeatWrapping;
+  t.repeat.set(rep||6,1);t.encoding=T.sRGBEncoding;return t;
+}
+const M=(fn,rep,o)=>new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));
+const iron=M((x,y)=>{let v=n(10)+(x%6==0?-8:0);if(rnd()<.05)v+=34;if(rnd()<.03)v-=28;return[120+v,124+v,134+v]},1);
+const rimM=M((x,y)=>{const v=n(10);return[86+v,90+v,100+v]},2);
+const rivet=M((x,y)=>{const v=n(12);return[176+v,180+v,190+v]},1);
+const batten=M((x,y)=>{const v=n(8)+(x%8<1?-18:0);return[102+v,68+v*.8,40+v*.5]},3);
+const strap=M((x,y)=>{const v=n(10)+((x+y*2)%8<3?-20:0);return[92+v,58+v*.8,34+v*.5]},3);
+const skin=M((x,y)=>{const v=n(9);return[214+v,160+v,122+v*.9]},3);
+const sleeve=M((x,y)=>{const v=n(8)+((x+y)%2?5:-5);return[128+v,90+v*.8,58+v*.6]});
+
+const scene=new T.Scene(),axes=[],B={},V=(x,y,z)=>new T.Vector3(x,y,z);
+function J(name,parent,x,y,z){const g=new T.Group();g.name=name;g.position.set(x||0,y||0,z||0);parent.add(g);B[name]=g;
+  const a=new T.AxesHelper(.08);a.visible=false;a.material.depthTest=false;a.renderOrder=10;g.add(a);axes.push(a);return g}
+function bar(p,a,b,ra,rb,m){const d=b.clone().sub(a),q=new T.Mesh(new T.CylinderGeometry(rb,ra,d.length(),6),m);
+  q.position.copy(a).addScaledVector(d,.5);q.quaternion.setFromUnitVectors(V(0,1,0),d.normalize());p.add(q);return q}
+
+// view = posição na tela; hold = mão + arma
+const view=J('view',scene),hold=J('hold',view),tool=J('tool',hold);
+// escudo em brasão: a frente (fora) aponta para -Z e o verso (o que o jogador vê) para +Z
+const outline=[[-.36,.44],[.36,.44],[.36,.12],[.33,-.08],[.24,-.28],[.12,-.43],[0,-.52],[-.12,-.43],[-.24,-.28],[-.33,-.08],[-.36,.12]];
+{const sh=new T.Shape();outline.forEach(([x,y],i)=>i?sh.lineTo(x,y):sh.moveTo(x,y));
+const g=new T.ExtrudeGeometry(sh,{depth:.035,bevelEnabled:false});g.translate(0,0,-.0175);tool.add(new T.Mesh(g,iron))}
+// aro, nervuras e rebites de ferro
+outline.forEach(([x,y],i)=>{const [x2,y2]=outline[(i+1)%outline.length];bar(tool,V(x,y,0),V(x2,y2,0),.02,.02,rimM).scale.z=1.8});
+bar(tool,V(0,.43,-.03),V(0,-.5,-.03),.024,.024,rimM).scale.z=.7;
+bar(tool,V(-.35,.2,-.03),V(.35,.2,-.03),.024,.024,rimM).scale.z=.7;
+for(const [x,y] of[[-.29,.36],[.29,.36],[-.29,.1],[.29,.1],[-.16,-.2],[.16,-.2],[0,.2]])bar(tool,V(x,y,-.03),V(x,y,-.055),.02,.014,rivet);
+// verso: pegador de madeira e duas tiras de couro
+bar(tool,V(-.11,-.02,.07),V(.11,-.02,.07),.027,.027,batten);
+for(const x of[-.11,.11]){bar(tool,V(x,-.02,.02),V(x,-.02,.07),.036,.03,batten);bar(tool,V(x,-.02,.0175),V(x,-.02,.03),.04,.04,rivet)}
+for(const [y,hw] of[[.2,.3],[-.2,.22]]){bar(tool,V(-hw,y,.03),V(hw,y,.03),.03,.03,strap).scale.y=.4;
+  for(const x of[-hw,hw])bar(tool,V(x,y,.0175),V(x,y,.045),.026,.022,rivet)}
+// mão fechada e antebraço
+const hand=J('hand',tool,0,-.025,.12);
+bar(hand,V(.035,-.06,.02),V(.035,.06,.02),.047,.047,skin);
+for(let k=0;k<4;k++){const y=-.045+k*.03;
+  bar(hand,V(.045,y,-.005),V(.005,y,-.048),.017,.016,skin);bar(hand,V(.005,y,-.048),V(-.038,y,-.018),.016,.014,skin)}
+bar(hand,V(.02,.05,.045),V(-.036,.062,.01),.022,.017,skin);
+
+// braço: o ombro fica atrás da câmera, à direita e abaixo, e o resto acompanha a mão
+const arm=new T.Group();scene.add(arm);
+const link=(ra,rb,m)=>{const q=new T.Mesh(new T.CylinderGeometry(rb,ra,1,6),m);arm.add(q);return q};
+const upper=link(.08,.058,sleeve),fore=link(.064,.044,skin);
+const elbowM=link(.07,.07,sleeve);
+const bands=[0,1].map(()=>{const m=new T.Mesh(new T.CylinderGeometry(1,1,1,6),strap);arm.add(m);return m});
+function stretch(q,a,b){const d=b.clone().sub(a);q.position.copy(a).addScaledVector(d,.5);q.scale.y=d.length();q.quaternion.setFromUnitVectors(V(0,1,0),d.normalize())}
+function placeArm(){
+  arm.visible=mode!='look';if(!arm.visible)return;
+  view.updateMatrixWorld(true);
+  const wrist=hand.localToWorld(V(.045,-.015,.045));
+  const shoulder=V(-halfW*.7,-.5,.25);
+  const elbow=shoulder.clone().lerp(wrist,.5).add(V(-.07,-.07,0));
+  stretch(upper,shoulder,elbow);stretch(fore,elbow,wrist);
+  [.3,.68].forEach((f,i)=>{const b=bands[i],q=.064-.02*f+.012;b.position.copy(elbow).lerp(wrist,f);b.quaternion.copy(fore.quaternion);b.scale.set(q,.055,q)});
+  elbowM.position.copy(elbow);elbowM.scale.y=.08;elbowM.quaternion.copy(fore.quaternion);
+}
+
+// ---------- cena (sem base) ----------
+scene.add(new T.HemisphereLight(0xffffff,0x445533,.85));
+const sun=new T.DirectionalLight(0xfff0d0,.75);sun.position.set(-1,2,2);scene.add(sun);
+const rim=new T.DirectionalLight(0x88aaff,.3);rim.position.set(2,1,-2);scene.add(rim);
+const stage=document.getElementById('stage');
+const R=new T.WebGLRenderer({antialias:true,alpha:true});
+R.outputEncoding=T.sRGBEncoding;R.setClearColor(0,0);stage.appendChild(R.domElement);
+const cam=new T.PerspectiveCamera(60,1,.05,20); // olhos do personagem
+let halfW=1;
+function size(){const w=stage.clientWidth,h=stage.clientHeight;R.setSize(w,h,false);R.setPixelRatio(Math.min(devicePixelRatio,2));cam.aspect=w/h;cam.updateProjectionMatrix();halfW=.577*w/h}
+addEventListener('resize',size);size();
+
+let mode='idle',hitStart=-9,now=0,drag=null,spin=0,tilt=0;const cv=R.domElement;
+cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];if(mode!='look'&&now-hitStart>1)hitStart=now});
+cv.addEventListener('pointermove',e=>{if(!drag||mode!='look')return;spin+=(e.clientX-drag[0])*.01;tilt+=(e.clientY-drag[1])*.01;drag=[e.clientX,e.clientY]});
+cv.addEventListener('pointerup',()=>drag=null);
+
+const ez=x=>x*x*(3-2*x);
+function key(p,k){for(let i=1;i<k.length;i++)if(p<=k[i][0]){const a=k[i-1],b=k[i],u=ez((p-a[0])/(b[0]-a[0]));return a[1]+(b[1]-a[1])*u}return k[k.length-1][1]}
+let low=0; // 0 = posição normal, 1 = abaixado para andar
+function tick(t){
+  now=t;
+  hold.position.set(0,0,0);hold.rotation.set(0,0,0);tool.position.set(0,0,0);hand.visible=true;
+  // o verso do escudo fica virado para o jogador, girado um pouco para o centro
+  tool.rotation.set(-.12,-.5,.06);hand.rotation.set(0,0,Math.PI/2);
+  if(mode=='look'){
+    hand.visible=false;view.scale.x=1;view.position.set(0,0,-1.25);hold.rotation.set(tilt,spin+t*.4,0);
+    tool.rotation.set(0,Math.PI,0);return;
+  }
+  view.scale.x=-1; // espelha: mão esquerda
+  low+=((mode=='walk'?1:0)-low)*.1;
+  view.position.set(-Math.min(.5,halfW*.64),-.32-low*.2,-.95);
+  hold.position.y=Math.sin(t*1.8)*.008;hold.rotation.z=Math.sin(t*.9)*.01;
+  if(mode=='walk'){const a=t*7;hold.position.x=Math.sin(a)*.02;hold.position.y=-Math.abs(Math.cos(a))*.035;hold.rotation.z=Math.sin(a)*.03}
+  // defender: desliza para o centro, embaixo, segura e volta
+  const p=mode=='atk'?(t%1.5)/1.5:(t-hitStart)/1;
+  if(p>=0&&p<1){
+    const up=key(p,[[0,0],[.22,1],[.8,1],[1,0]]);
+    hold.position.x-=(.62*halfW/.77)*up;hold.position.y+=.12*up;
+    tool.rotation.y=-.5+.5*up;tool.rotation.x=-.12;hold.rotation.z+=.05*up;
+  }
+}
+const clk=new T.Clock();
+(function loop(){tick(clk.getElapsedTime());placeArm();R.render(scene,cam);requestAnimationFrame(loop)})();
+
+// ---------- UI ----------
+document.querySelectorAll('button[data-m]').forEach(b=>b.addEventListener('click',()=>{
+  mode=b.dataset.m;document.querySelectorAll('button[data-m]').forEach(x=>x.setAttribute('aria-pressed',x==b));
+}));
+document.getElementById('ax').addEventListener('change',e=>axes.forEach(a=>a.visible=e.target.checked));
+window.shield={root:view,bones:B};
+</script>
+</body>
+</html>

@@ -1,0 +1,453 @@
+<title>Cidade murada Build-craft</title>
+<meta name="claude:search" content="Modelo 3D de uma cidade grande murada em platôs, no estilo voxel e hexagonal do jogo Build-craft. Dá para girar, aproximar e caminhar em primeira pessoa entre 15 casas, praça, torres e portão.">
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* layout: cena em tela cheia, título no canto, barra de vistas embaixo */
+:root{--ceu:#9fc7e8;--painel:rgba(26,30,36,.82);--texto:#f4ecd8;--ouro:#d4a246;color-scheme:light}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--ceu);color:var(--texto);font:14px system-ui,sans-serif}
+#c{position:absolute;inset:0;touch-action:none}
+#c canvas{display:block;width:100%;height:100%}
+.painel{position:absolute;background:var(--painel);border:2px solid var(--ouro);padding:8px 12px}
+#titulo{top:calc(10px + env(safe-area-inset-top,0px));left:max(16px,env(safe-area-inset-left,0px));max-width:min(340px,80%)}
+h1{font:700 17px serif;margin:0 0 2px}
+#dica{margin:0;font-size:12px;opacity:.85}
+#barra{bottom:calc(12px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);display:flex;gap:6px;flex-wrap:wrap;justify-content:center;width:max-content;max-width:calc(100% - 40px)}
+button{font:600 13px system-ui;background:#5c361a;color:#fff1c1;border:1px solid var(--ouro);padding:8px 12px;cursor:pointer;touch-action:none;user-select:none}
+button[aria-pressed=true]{background:var(--ouro);color:#24170b}
+button:focus-visible{outline:2px solid #fff}
+#pad{right:max(16px,env(safe-area-inset-right,0px));bottom:calc(100px + env(safe-area-inset-bottom,0px));display:grid;grid-template-columns:repeat(3,48px);gap:4px}
+#pad button{height:48px;padding:0}
+[hidden]{display:none!important}
+#erro{position:absolute;inset:40% 16px auto;text-align:center;color:#24170b}
+</style>
+<div id="c"></div>
+<div class="painel" id="titulo"><h1>Cidade murada em platôs</h1><p id="dica">15 casas · 4 níveis. Arraste para girar, role ou pince para aproximar.</p></div>
+<div class="painel" id="pad" hidden>
+<span></span><button data-k="w" aria-label="Frente">▲</button><span></span>
+<button data-k="a" aria-label="Esquerda">◀</button><button data-k="s" aria-label="Trás">▼</button><button data-k="d" aria-label="Direita">▶</button>
+</div>
+<div class="painel" id="barra">
+<button id="bAerea" aria-pressed="true">Vista aérea</button>
+<button id="bPortao">Portão</button>
+<button id="bPlatos">Platôs (lado)</button>
+<button id="bAndar">Caminhar</button>
+<button id="bMuro" aria-pressed="false">Esconder muralha</button>
+<button id="bNoite" aria-pressed="false">Noite</button>
+</div>
+<p id="erro" hidden>Não foi possível carregar o 3D. Verifique a conexão e recarregue a página.</p>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+let THREE, OrbitControls, mergeGeometries;
+try {
+  THREE = await import('three');
+  ({ OrbitControls } = await import('three/addons/controls/OrbitControls.js'));
+  ({ mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js'));
+} catch (e) { document.getElementById('erro').hidden = false; throw e; }
+
+const LAJE = 0.25, LIMITE_RAMPA = 4, T = 96, M = T / 2;
+
+/* ---------- texturas (mesmo método do jogo: ruído em canvas, sem filtro) ---------- */
+let semente = 7;
+const rnd = () => (semente = (semente * 16807) % 2147483647) / 2147483647;
+function tex(cor, variacao, tam = 32, desenho = 'tabua') {
+  const c = document.createElement('canvas'); c.width = c.height = tam;
+  const g = c.getContext('2d'), im = g.createImageData(tam, tam);
+  for (let j = 0; j < tam; j++) for (let i = 0; i < tam; i++) {
+    let v = (rnd() - 0.5) * 2 * variacao, base = cor;
+    if (desenho === 'tabua' && j % 8 === 0) v -= 18;
+    if (desenho === 'pedra') { const f = Math.floor(j / 8); if (j % 8 === 0 || (i + (f % 2) * 8) % 16 === 0) v -= 30; }
+    if (desenho === 'lateral' && j < 4 + ((i * 7) % 3)) base = [108, 154, 80];
+    if (desenho === 'calcada' && ((j % 8 === 0) || ((i + Math.floor(j / 8) * 5) % 11 === 0))) v -= 28;
+    const k = (j * tam + i) * 4;
+    im.data[k] = base[0] + v; im.data[k + 1] = base[1] + v; im.data[k + 2] = base[2] + v; im.data[k + 3] = 255;
+  }
+  g.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter; t.generateMipmaps = false;
+  t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const mat = (map, extra = {}) => new THREE.MeshStandardMaterial({ map, roughness: 1, metalness: 0, flatShading: true, ...extra });
+const M_ = {
+  madeira: mat(tex([138, 96, 62], 12)), parede: mat(tex([214, 198, 166], 10)), telha: mat(tex([154, 68, 52], 14)),
+  telha2: mat(tex([78, 96, 128], 14)), pedra: mat(tex([132, 134, 138], 16)), muro: mat(tex([146, 144, 138], 12, 32, 'pedra')),
+  arrimo: mat(tex([116, 112, 104], 14, 32, 'pedra'), { side: THREE.DoubleSide }),
+  grama: mat(tex([126, 177, 95], 13, 16, 'x'), { side: THREE.DoubleSide }),
+  lateral: mat(tex([108, 86, 63], 18, 16, 'lateral'), { side: THREE.DoubleSide }),
+  rua: mat(tex([156, 148, 132], 12, 16, 'calcada'), { side: THREE.DoubleSide }),
+  trilha: mat(tex([163, 135, 99], 14, 16, 'x'), { side: THREE.DoubleSide }),
+  porta: mat(null, { color: 0x5c3820 }), janela: new THREE.MeshBasicMaterial({ color: 0x6f8fa8 }),
+  chama: new THREE.MeshBasicMaterial({ color: 0xffb347 }), agua: new THREE.MeshBasicMaterial({ color: 0x3b86b8 }),
+  folha: mat(tex([76, 127, 59], 20, 16, 'x')), pano: mat(tex([184, 70, 58], 8)), pano2: mat(tex([214, 170, 70], 8)),
+};
+
+/* ---------- terreno em lajes ---------- */
+// Alturas em lajes: N1 = 4, N2 = 12, N3 = 20, cidadela = 28. Degrau de 8 lajes = barranco (>4).
+const bordaSul = x => Math.abs(x) > 27 ? 11 : 8;       // N1 -> N2
+const bordaNorte = x => Math.abs(x) > 18 ? -6 : -8;    // N2 -> N3
+function platoCidade(x, z) {
+  if (Math.abs(x) < 10 && z < -18) return 28;
+  if (z < bordaNorte(x)) return 20;
+  if (z < bordaSul(x)) return 12;
+  return 4;
+}
+const dentro = (x, z, folga = 0) => Math.abs(x) <= 30 + folga && Math.abs(z) <= 30 + folga && Math.abs(x) + Math.abs(z) <= 48 + folga * 1.4;
+function alturaTile(x, z) { // centro do tile
+  if (dentro(x, z, 2.5)) return platoCidade(x, z);
+  const d = Math.max(Math.abs(x) - 30, Math.abs(z) - 30, (Math.abs(x) + Math.abs(z) - 48) / 1.4, 0);
+  const onda = Math.sin(x * 0.13) * 3 + Math.cos(z * 0.11 + x * 0.05) * 3 + Math.sin((x + z) * 0.07) * 2;
+  const natural = 5 + Math.max(0, -z) * 0.34 + onda;
+  const k = Math.min(1, (d - 2.5) / 9);
+  let h = platoCidade(Math.max(-30, Math.min(30, x)), Math.max(-30, Math.min(30, z))) * (1 - k) + natural * k;
+  if (z > 29 && Math.abs(x) < 4) h = 4;
+  return Math.max(1, Math.round(h));
+}
+const H = [];
+for (let j = 0; j < T; j++) { H[j] = []; for (let i = 0; i < T; i++) H[j][i] = alturaTile(i - M + 0.5, j - M + 0.5); }
+
+// Rampas internas: {x0,x1, z0 (topo, norte), z1 (base, sul), alto, baixo}
+const RAMPAS = [
+  { x0: -3, x1: 3, z0: 8, z1: 13, alto: 12, baixo: 4 },
+  { x0: -3, x1: 3, z0: -8, z1: -3, alto: 20, baixo: 12 },
+  { x0: -3, x1: 3, z0: -18, z1: -13, alto: 28, baixo: 20 },
+  { x0: 19, x1: 23, z0: 8, z1: 13, alto: 12, baixo: 4 },
+  { x0: -23, x1: -19, z0: 8, z1: 13, alto: 12, baixo: 4 },
+];
+const rampaEm = (x, z) => RAMPAS.find(r => x > r.x0 && x < r.x1 && z > r.z0 && z < r.z1);
+
+// Cantos (NO, NE, SE, SO): média dos vizinhos conectados, como na regra de rampa do jogo
+function canto(i, j, vi, vj) {
+  const meu = H[j][i]; let s = 0, n = 0;
+  for (const dj of [-1, 0]) for (const di of [-1, 0]) {
+    const v = H[vj + dj]?.[vi + di];
+    if (v !== undefined && Math.abs(v - meu) <= LIMITE_RAMPA) { s += v; n++; }
+  }
+  return s / n;
+}
+const C = [];
+for (let j = 0; j < T; j++) {
+  C[j] = [];
+  for (let i = 0; i < T; i++) {
+    const x = i - M, z = j - M, r = rampaEm(x + 0.5, z + 0.5);
+    let q;
+    if (r) { const f = zz => r.alto + (r.baixo - r.alto) * (zz - r.z0) / (r.z1 - r.z0); q = [f(z), f(z), f(z + 1), f(z + 1)]; }
+    else q = [canto(i, j, i, j), canto(i, j, i + 1, j), canto(i, j, i + 1, j + 1), canto(i, j, i, j + 1)];
+    C[j][i] = q.map(v => v * LAJE);
+  }
+}
+function alturaEm(x, z) {
+  const i = Math.max(0, Math.min(T - 1, Math.floor(x + M))), j = Math.max(0, Math.min(T - 1, Math.floor(z + M)));
+  const fx = x + M - i, fz = z + M - j, [no, ne, se, so] = C[j][i];
+  return (no * (1 - fx) + ne * fx) * (1 - fz) + (so * (1 - fx) + se * fx) * fz;
+}
+function ehRua(x, z) {
+  if (!dentro(x, z)) return false;
+  if (Math.abs(x) < 3) return true;
+  if (Math.abs(z - 19) < 1.5 && Math.abs(x) < 24) return true;
+  if (Math.abs(z - 4) < 1.5 && Math.abs(x) < 27) return true;
+  if (Math.abs(z + 10) < 1 && Math.abs(x) < 24) return true;
+  if (Math.abs(Math.abs(x) - 21) < 2 && z > 3 && z < 20) return true;
+  return Math.hypot(x - 10, z - 0.5) < 5.5 || (Math.abs(x) < 8 && z < -18 && z > -21);
+}
+
+const lotes = new Map();
+function quad(m, p, uv) {
+  let l = lotes.get(m); if (!l) lotes.set(m, l = { p: [], u: [] });
+  for (const k of [0, 2, 1, 0, 3, 2]) { l.p.push(...p[k]); l.u.push(...uv[k]); }
+}
+const soTerreno = [];
+for (let j = 0; j < T; j++) for (let i = 0; i < T; i++) {
+  const x = i - M, z = j - M, [no, ne, se, so] = C[j][i], cx = x + 0.5, cz = z + 0.5;
+  const rua = ehRua(cx, cz), trilha = !rua && cz > 30 && Math.abs(cx) < 3;
+  quad(rua ? M_.rua : trilha ? M_.trilha : M_.grama, [[x, no, z], [x + 1, ne, z], [x + 1, se, z + 1], [x, so, z + 1]], [[0, 0], [1, 0], [1, 1], [0, 1]]);
+  // faces laterais nos barrancos e na borda do mapa
+  const lados = [
+    [i, j - 1, [x, z, no], [x + 1, z, ne], [3, 2]], [i + 1, j, [x + 1, z, ne], [x + 1, z + 1, se], [0, 3]],
+    [i, j + 1, [x + 1, z + 1, se], [x, z + 1, so], [1, 0]], [i - 1, j, [x, z + 1, so], [x, z, no], [2, 1]],
+  ];
+  for (const [vi, vj, a, b, [qa, qb]] of lados) {
+    const v = C[vj]?.[vi];
+    const ya = v ? v[qa] : -2, yb = v ? v[qb] : -2;
+    if (a[2] - ya < 0.02 && b[2] - yb < 0.02) continue;
+    const cidade = dentro(cx, cz) && v;
+    const fa = Math.min(ya, a[2]), fb = Math.min(yb, b[2]);
+    quad(cidade ? M_.arrimo : M_.lateral, [[a[0], a[2], a[1]], [b[0], b[2], b[1]], [b[0], fb, b[1]], [a[0], fa, a[1]]],
+      cidade ? [[0, a[2]], [1, b[2]], [1, fb], [0, fa]] : [[0, 1], [1, 1], [1, 1 - (b[2] - fb)], [0, 1 - (a[2] - fa)]]);
+  }
+}
+const cena = new THREE.Scene();
+for (const [m, l] of lotes) {
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(l.p, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(l.u, 2));
+  g.computeVertexNormals();
+  const me = new THREE.Mesh(g, m); me.receiveShadow = true; cena.add(me); soTerreno.push(me);
+}
+
+/* ---------- construções: tudo é mesclado por material (poucas draw calls) ---------- */
+const balde = () => new Map();
+const cidade = balde(), muralha = balde();
+function add(b, m, geo, x, y, z, ry = 0) {
+  const g = geo.clone(); g.rotateY(ry); g.translate(x, y, z);
+  if (!b.has(m)) b.set(m, []); b.get(m).push(g); geo.dispose();
+}
+const caixa = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+const hex = (a, b, h, s = 6) => new THREE.CylinderGeometry(a, b, h, s);
+const obstaculos = [];
+
+// Casa: mesmas medidas de adicionarMeshCasaMoradia (vila.ts)
+function casa(x, z, yaw, { alta = false, telha = M_.telha } = {}) {
+  const y = alturaEm(x, z), r = Math.PI / 6, extra = alta ? 2.2 : 0;
+  const local = (lx, lz) => [x + lx * Math.cos(yaw) + lz * Math.sin(yaw), z - lx * Math.sin(yaw) + lz * Math.cos(yaw)];
+  const parte = (m, geo, lx, ly, lz, ry = 0) => { const [px, pz] = local(lx, lz); add(cidade, m, geo, px, y + ly, pz, yaw + ry); };
+  parte(M_.pedra, hex(2.35, 2.55, 0.5), 0, -0.2, 0, r);
+  parte(M_.parede, hex(2.15, 2.25, 2.6), 0, 1.3, 0, r);
+  if (alta) { parte(M_.madeira, hex(2.4, 2.4, 0.22), 0, 2.65, 0, r); parte(M_.parede, hex(2.15, 2.15, 2.2), 0, 3.7, 0, r); }
+  parte(telha, hex(0.18, 2.85, 1.9), 0, 3.45 + extra, 0, r);
+  parte(M_.pedra, hex(0.26, 0.3, 1.25), 0.95, 3.6 + extra, -0.5);
+  parte(M_.porta, caixa(0.85, 1.45, 0.16), 0, 0.72, 1.92);
+  for (const s of [-1, 1]) {
+    const a = s * Math.PI / 3;
+    parte(M_.janela, caixa(0.52, 0.52, 0.12), Math.sin(a) * 1.92, 1.55, Math.cos(a) * 1.92, a);
+    if (alta) parte(M_.janela, caixa(0.52, 0.52, 0.12), Math.sin(a) * 1.88, 3.8, Math.cos(a) * 1.88, a);
+  }
+  obstaculos.push([x, z, 2.3]);
+}
+const S = Math.PI, N = 0, L = Math.PI / 2, O = -Math.PI / 2; // frente da casa: N = +z (sul do mapa)
+// Platô 1 (cidade baixa): 6
+casa(-11, 23.5, S); casa(11, 23.5, S, { alta: true }); casa(-11, 15, N); casa(11, 15, N);
+casa(-16.5, 23.5, S, { telha: M_.telha2 }); casa(16.5, 23.5, S);
+// Platô 2 (mercado): 4 casas + loja
+casa(-17, -0.5, N, { alta: true }); casa(-24.5, -0.5, N, { telha: M_.telha2 }); casa(19, -0.5, N, { telha: M_.telha2 }); casa(25.5, -0.5, N);
+// Platô 3: 3
+casa(-9, -14, N); casa(-18, -13, N, { alta: true }); casa(15, -13, N);
+
+// Loja oca com balcão e placa
+{
+  const x = -9.5, z = -0.5, y = alturaEm(x, z);
+  const p = (m, g, lx, ly, lz) => add(cidade, m, g, x + lx, y + ly, z + lz);
+  p(M_.madeira, caixa(4.4, 0.14, 3.8), 0, 0.06, 0);
+  p(M_.parede, caixa(4.4, 2.65, 0.24), 0, 1.35, -1.8);
+  for (const s of [-1, 1]) { p(M_.parede, caixa(0.24, 2.65, 3.6), s * 2.08, 1.35, 0); p(M_.madeira, caixa(0.3, 2.7, 0.3), s * 2.05, 1.35, 1.75); }
+  p(M_.madeira, caixa(3.8, 1, 0.45), 0, 0.55, 1.5);
+  p(M_.parede, caixa(4.4, 0.6, 0.24), 0, 2.4, 1.78);
+  p(M_.telha, hex(0.2, 3.5, 1.8, 4).rotateY(Math.PI / 4), 0, 3.55, 0);
+  const c = document.createElement('canvas'); c.width = 256; c.height = 96;
+  const g = c.getContext('2d'); g.fillStyle = '#5c361a'; g.fillRect(0, 0, 256, 96); g.strokeStyle = '#d4a246'; g.lineWidth = 8; g.strokeRect(6, 6, 244, 84);
+  g.fillStyle = '#fff1c1'; g.font = 'bold 54px serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('Loja', 128, 52);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  p(mat(t), new THREE.PlaneGeometry(1.8, 0.68), 0, 2.5, 1.93);
+  obstaculos.push([x, z, 2.4]);
+}
+// Casarão do senhor (15ª casa) na cidadela
+{
+  const x = 0, z = -25, y = alturaEm(x, z);
+  const p = (m, g, lx, ly, lz) => add(cidade, m, g, x + lx, y + ly, z + lz);
+  p(M_.pedra, caixa(10, 2.6, 6), 0, 1.3, 0);
+  p(M_.parede, caixa(9.6, 2.4, 5.6), 0, 3.8, 0);
+  p(M_.madeira, caixa(10.1, 0.22, 6.1), 0, 2.65, 0);
+  p(M_.telha2, hex(0.2, 4.6, 2.8, 4).rotateY(Math.PI / 4).scale(1.6, 1, 1), 0, 6.35, 0);
+  p(M_.porta, caixa(1.6, 2, 0.16), 0, 1, 3.02);
+  for (const i of [-3.4, -1.7, 1.7, 3.4]) { p(M_.janela, caixa(0.6, 0.7, 0.12), i, 3.9, 2.83); p(M_.janela, caixa(0.5, 0.6, 0.12), i, 1.5, 3.02); }
+  for (const s of [-1, 1]) {
+    p(M_.muro, hex(1.4, 1.5, 7), s * 5.3, 3.5, 1.5); p(M_.telha2, hex(0.05, 1.85, 2.4), s * 5.3, 8.2, 1.5);
+    p(M_.pano, caixa(0.9, 2.2, 0.1), s * 2.6, 3.7, 2.9);
+    obstaculos.push([s * 5.3, -23.5, 1.5]);
+  }
+  for (const s of [-3, 0, 3]) obstaculos.push([s, -25, 3.1]);
+}
+
+// Praça: poço da vila + barracas
+{
+  const x = 10, z = 0.5, y = alturaEm(x, z);
+  const p = (m, g, lx, ly, lz) => add(cidade, m, g, x + lx, y + ly, z + lz);
+  p(M_.pedra, hex(0.95, 1.05, 0.85), 0, 0.42, 0); p(M_.agua, hex(0.75, 0.75, 0.08), 0, 0.83, 0);
+  for (const s of [-1, 1]) p(M_.madeira, hex(0.08, 0.09, 2.2), s * 0.82, 1.1, 0);
+  p(M_.telha, hex(0.25, 1.35, 0.8), 0, 2.45, 0); obstaculos.push([x, z, 1.15]);
+  for (const [bx, bz, m] of [[-3.4, -2.6, M_.pano], [3.4, -2.6, M_.pano2], [0, -4.2, M_.pano]]) {
+    p(M_.madeira, caixa(2, 0.9, 1), bx, 0.45, bz);
+    for (const s of [-1, 1]) p(M_.madeira, caixa(0.12, 2.1, 0.12), bx + s * 0.95, 1.05, bz);
+    p(m, caixa(2.3, 0.16, 1.5), bx, 2.15, bz);
+    obstaculos.push([x + bx, z + bz, 1]);
+  }
+}
+// Lampiões
+const luzes = [];
+for (const [x, z] of [[-3.3, 26], [3.3, 26], [-3.3, 17], [3.3, 17], [-3.3, 6], [3.3, 6], [-3.3, -10], [3.3, -10], [-3.6, -19], [3.6, -19], [14, 4]]) {
+  const y = alturaEm(x, z);
+  add(cidade, M_.madeira, hex(0.08, 0.12, 2.7), x, y + 1.2, z);
+  add(cidade, M_.chama, hex(0.18, 0.16, 0.34), x, y + 2.62, z);
+  add(cidade, M_.pedra, hex(0.05, 0.28, 0.22), x, y + 2.9, z);
+  luzes.push([x, y + 2.6, z]); obstaculos.push([x, z, 0.2]);
+}
+// Parapeito baixo na beira de cima de cada arrimo (aberto nas rampas)
+for (let j = 1; j < T - 1; j++) for (let i = 1; i < T - 1; i++) {
+  const x = i - M + 0.5, z = j - M + 0.5;
+  if (!dentro(x, z, -0.8) || rampaEm(x, z)) continue;
+  for (const [di, dj] of [[0, 1], [0, -1], [1, 0], [-1, 0]]) {
+    if (H[j][i] - H[j + dj][i + di] <= LIMITE_RAMPA || rampaEm(x + di, z + dj)) continue;
+    const px = x + di * 0.38, pz = z + dj * 0.38;
+    add(cidade, M_.muro, caixa(di ? 0.24 : 1, 0.6, di ? 1 : 0.24), px, H[j][i] * LAJE + 0.3, pz);
+  }
+}
+
+/* ---------- muralha: fiadas de 0,42 como a mureta do nível 8, só que alta ---------- */
+const VERT = [[-3.6, 30], [-18, 30], [-30, 18], [-30, -18], [-18, -30], [18, -30], [30, -18], [30, 18], [18, 30], [3.6, 30]];
+const FIADAS = 11, ALT = 0.42;
+function torre(x, z, r = 2.1) {
+  const y = alturaEm(x * 0.97, z * 0.97), h = FIADAS * ALT + 2.2;
+  add(muralha, M_.muro, hex(r, r + 0.25, h + 3), x, y + h / 2 - 1.5, z);
+  add(muralha, M_.pedra, hex(r + 0.35, r + 0.35, 0.4), x, y + h + 0.1, z);
+  add(muralha, M_.telha, hex(0.06, r + 0.6, 3), x, y + h + 1.8, z);
+  add(muralha, M_.janela, caixa(0.35, 0.8, r * 1.9), x, y + h - 1.4, z, Math.atan2(-z, x));
+  obstaculos.push([x, z, r + 0.1]);
+}
+for (let s = 0; s < VERT.length - 1; s++) {
+  const [ax, az] = VERT[s], [bx, bz] = VERT[s + 1];
+  const comp = Math.hypot(bx - ax, bz - az), n = Math.ceil(comp / 1.5), sl = comp / n;
+  const yaw = Math.atan2(-(bz - az), bx - ax);
+  for (let k = 0; k < n; k++) {
+    const t = (k + 0.5) / n, x = ax + (bx - ax) * t, z = az + (bz - az) * t;
+    const y = alturaEm(x * 0.97, z * 0.97), topo = FIADAS * ALT;
+    add(muralha, M_.muro, caixa(sl + 0.12, topo + 3, 1.2), x, y + (topo - 3) / 2, z, yaw);
+    add(muralha, M_.pedra, caixa(sl + 0.14, 0.24, 1.55), x, y + topo + 0.12, z, yaw);
+    add(muralha, M_.muro, caixa(sl * 0.55, 0.7, 1.4), x, y + topo + 0.55, z, yaw);
+    obstaculos.push([x, z, 0.85]);
+  }
+}
+for (const [x, z] of VERT.slice(1, -1)) torre(x, z);
+for (const [x, z] of [[-30, 0], [30, 0], [0, -30]]) torre(x, z, 1.8);
+torre(-5, 30, 2); torre(5, 30, 2);
+{ // portão
+  const y = alturaEm(0, 29);
+  add(muralha, M_.muro, caixa(7.4, 1.8, 1.8), 0, y + 4.9, 30);
+  for (let i = -3; i <= 3; i += 1.5) add(muralha, M_.muro, caixa(0.7, 0.6, 1.9), i, y + 6.1, 30);
+  for (const s of [-1, 1]) add(muralha, M_.madeira, caixa(0.22, 4, 2.8), s * 2.85, y + 2, 28.4);
+}
+// Árvores de fora e dos jardins
+function arvore(x, z, e = 1) {
+  const y = alturaEm(x, z);
+  add(cidade, M_.madeira, hex(0.22 * e, 0.3 * e, 2 * e), x, y + e, z);
+  add(cidade, M_.folha, hex(0.9 * e, 1.5 * e, 1.3 * e), x, y + 2.3 * e, z);
+  add(cidade, M_.folha, hex(0.1, 1.15 * e, 1.3 * e), x, y + 3.5 * e, z);
+  obstaculos.push([x, z, 0.4]);
+}
+for (let k = 0; k < 900; k++) {
+  const x = rnd() * 92 - 46, z = rnd() * 92 - 46;
+  if (dentro(x, z, 4) || (Math.abs(x) < 6 && z > 28)) continue;
+  if (rnd() < 0.4) arvore(x, z, 0.75 + rnd() * 0.5);
+}
+for (const [x, z] of [[-23, 15], [-25, 16], [25, 15], [-16, 14], [17, 16], [23, -11], [-25, -10], [22, -15], [-13, -22], [13, -22]]) arvore(x, z, 0.8);
+
+function mesclar(b) {
+  const grupo = new THREE.Group();
+  for (const [m, gs] of b) {
+    const me = new THREE.Mesh(mergeGeometries(gs), m);
+    me.castShadow = me.receiveShadow = !(m instanceof THREE.MeshBasicMaterial);
+    grupo.add(me); gs.forEach(g => g.dispose());
+  }
+  cena.add(grupo); return grupo;
+}
+mesclar(cidade); const gMuro = mesclar(muralha);
+
+/* ---------- luz, câmera e controles ---------- */
+const host = document.getElementById('c');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+renderer.shadowMap.enabled = true;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+host.appendChild(renderer.domElement);
+cena.background = new THREE.Color(0x9fc7e8);
+cena.fog = new THREE.Fog(0x9fc7e8, 120, 300);
+const hemi = new THREE.HemisphereLight(0xdcecff, 0x6b5a44, 1.5); cena.add(hemi);
+const sol = new THREE.DirectionalLight(0xfff0d0, 2.4); sol.position.set(35, 55, 30); sol.castShadow = true;
+sol.shadow.mapSize.set(2048, 2048);
+Object.assign(sol.shadow.camera, { left: -58, right: 58, top: 58, bottom: -58, near: 1, far: 160 });
+sol.shadow.bias = -0.0006; sol.shadow.normalBias = 0.05; cena.add(sol);
+const lampadas = [[0, 4.5, 23], [10, 6, 1], [0, 8, -11], [0, 10, -20]].map(p => { const l = new THREE.PointLight(0xffb55a, 0, 34, 1.25); l.position.set(...p); cena.add(l); return l; });
+
+const cam = new THREE.PerspectiveCamera(50, 1, 0.1, 500);
+const orbita = new OrbitControls(cam, renderer.domElement);
+orbita.enableDamping = true; orbita.maxPolarAngle = 1.48; orbita.minDistance = 6; orbita.maxDistance = 190;
+let andando = false, yaw = 0, pitch = 0;
+const pos = new THREE.Vector3(0, 0, 37);
+const teclas = {};
+
+const $ = id => document.getElementById(id);
+function vista(botao, p, alvo) {
+  andando = false; orbita.enabled = true; $('pad').hidden = true;
+  const afasta = Math.max(1, 1.2 / cam.aspect);
+  orbita.target.set(...alvo);
+  cam.position.set(...p).sub(orbita.target).multiplyScalar(afasta).add(orbita.target);
+  cam.fov = 50; cam.updateProjectionMatrix(); orbita.update(); marcar(botao);
+  $('dica').textContent = '15 casas · 4 níveis. Arraste para girar, role ou pince para aproximar.';
+}
+function marcar(b) { for (const id of ['bAerea', 'bPortao', 'bPlatos', 'bAndar']) $(id).setAttribute('aria-pressed', id === b); }
+$('bAerea').onclick = () => vista('bAerea', [42, 58, 62], [0, 1, 1]);
+$('bPortao').onclick = () => vista('bPortao', [9, 9, 58], [0, 4, 24]);
+$('bPlatos').onclick = () => { vista('bPlatos', [66, 30, 8], [0, 3, -2]); muro(false); };
+$('bAndar').onclick = () => {
+  andando = true; orbita.enabled = false; pos.set(0, 0, 37); yaw = 0; pitch = 0.05;
+  cam.fov = 70; cam.updateProjectionMatrix(); $('pad').hidden = false; muro(true); marcar('bAndar');
+  $('dica').textContent = 'WASD ou setas para andar, arraste para olhar. Suba pelas rampas.';
+};
+let muroVisivel = true;
+function muro(v) { muroVisivel = gMuro.visible = v; $('bMuro').setAttribute('aria-pressed', !v); $('bMuro').textContent = v ? 'Esconder muralha' : 'Mostrar muralha'; }
+$('bMuro').onclick = () => muro(!muroVisivel);
+let noite = false;
+$('bNoite').onclick = () => {
+  noite = !noite; $('bNoite').setAttribute('aria-pressed', noite); $('bNoite').textContent = noite ? 'Dia' : 'Noite';
+  const c = noite ? 0x121b30 : 0x9fc7e8; cena.background.set(c); cena.fog.color.set(c);
+  hemi.intensity = noite ? 0.45 : 1.5; sol.intensity = noite ? 0.35 : 2.4; sol.color.set(noite ? 0x9db4ff : 0xfff0d0);
+  M_.janela.color.set(noite ? 0xffd27a : 0x6f8fa8);
+  lampadas.forEach(l => l.intensity = noite ? 40 : 0);
+};
+
+addEventListener('keydown', e => { teclas[e.key.toLowerCase()] = true; if (andando && e.key.startsWith('Arrow')) e.preventDefault(); });
+addEventListener('keyup', e => teclas[e.key.toLowerCase()] = false);
+addEventListener('blur', () => { for (const k in teclas) teclas[k] = false; });
+for (const b of document.querySelectorAll('#pad button')) {
+  b.onpointerdown = () => teclas[b.dataset.k] = true;
+  b.onpointerup = b.onpointerleave = b.onpointercancel = () => teclas[b.dataset.k] = false;
+}
+let olhar = null;
+renderer.domElement.addEventListener('pointerdown', e => { if (andando) { olhar = [e.clientX, e.clientY, e.pointerId]; renderer.domElement.setPointerCapture(e.pointerId); } });
+renderer.domElement.addEventListener('pointermove', e => {
+  if (!olhar || e.pointerId !== olhar[2]) return;
+  yaw -= (e.clientX - olhar[0]) * 0.005; pitch = Math.max(-1.2, Math.min(1.2, pitch - (e.clientY - olhar[1]) * 0.005));
+  olhar = [e.clientX, e.clientY, e.pointerId];
+});
+addEventListener('pointerup', () => olhar = null);
+addEventListener('pointercancel', () => olhar = null);
+
+function pode(x, z) {
+  if (Math.abs(x) > 46 || Math.abs(z) > 46) return false;
+  if (alturaEm(x, z) - alturaEm(pos.x, pos.z) > 0.6) return false;   // não sobe barranco
+  if (alturaEm(pos.x, pos.z) - alturaEm(x, z) > 1.2) return false;   // parapeito
+  return !obstaculos.some(([ox, oz, r]) => Math.hypot(x - ox, z - oz) < r + 0.3);
+}
+function ajustar() {
+  const w = host.clientWidth, h = host.clientHeight;
+  renderer.setSize(w, h, false); cam.aspect = w / h; cam.updateProjectionMatrix();
+}
+new ResizeObserver(ajustar).observe(host); ajustar();
+vista('bAerea', [42, 58, 62], [0, 1, 1]);
+
+const relogio = new THREE.Clock(); let olhoY = null;
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(relogio.getDelta(), 0.05);
+  if (andando) {
+    const f = (teclas.w || teclas.arrowup ? 1 : 0) - (teclas.s || teclas.arrowdown ? 1 : 0);
+    const l = (teclas.d || teclas.arrowright ? 1 : 0) - (teclas.a || teclas.arrowleft ? 1 : 0);
+    const v = 6 * dt;
+    const dx = (-Math.sin(yaw) * f + Math.cos(yaw) * l) * v, dz = (-Math.cos(yaw) * f - Math.sin(yaw) * l) * v;
+    if (dx && pode(pos.x + dx, pos.z)) pos.x += dx;
+    if (dz && pode(pos.x, pos.z + dz)) pos.z += dz;
+    const alvo = alturaEm(pos.x, pos.z) + 1.75;
+    olhoY = olhoY === null ? alvo : olhoY + (alvo - olhoY) * Math.min(1, dt * 12);
+    cam.position.set(pos.x, olhoY, pos.z); cam.rotation.set(pitch, yaw, 0, 'YXZ');
+  } else { olhoY = null; orbita.update(); }
+  renderer.render(cena, cam);
+});
+window.__cidade = { cam, orbita };
+</script>
