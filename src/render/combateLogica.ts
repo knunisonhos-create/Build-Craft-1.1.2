@@ -1040,9 +1040,19 @@ export function avaliarMovimentoEnergiaTerreno(params: {
   querCorrer: boolean;
   energia: number;
   dt: number;
+  multCustoGlobal?: number;
+  multCustoNado?: number;
 }): EstadoMovimentoTerreno {
   const dtLim = Math.max(0, params.dt);
   const energiaAtual = Math.max(0, params.energia);
+  const multGlobal =
+    typeof params.multCustoGlobal === 'number' && Number.isFinite(params.multCustoGlobal) && params.multCustoGlobal >= 0
+      ? params.multCustoGlobal
+      : 1;
+  const multNado =
+    typeof params.multCustoNado === 'number' && Number.isFinite(params.multCustoNado) && params.multCustoNado >= 0
+      ? params.multCustoNado
+      : 1;
 
   if (params.naAgua) {
     if (params.tentandoMover) {
@@ -1050,7 +1060,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
         vel: VEL_MOV_MUITO_LENTO,
         correndo: false,
         gastandoEnergia: true,
-        energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim),
+        energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim * multGlobal * multNado),
       };
     }
     return {
@@ -1068,7 +1078,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
           vel: VEL_MOV_MUITO_LENTO,
           correndo: false,
           gastandoEnergia: true,
-          energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_ESCALADA_SEG * dtLim),
+          energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_ESCALADA_SEG * dtLim * multGlobal),
         };
       }
       return {
@@ -1100,7 +1110,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
       vel: VEL_MOV_CORRER,
       correndo: true,
       gastandoEnergia: true,
-      energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim),
+      energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim * multGlobal),
     };
   }
 

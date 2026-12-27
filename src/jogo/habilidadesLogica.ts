@@ -1,7 +1,7 @@
 /**
  * Sistema completo da Árvore de Habilidades Hexagonal:
  * - Hexágono central liberado desde o início (nível 1)
- * - 5 anéis (camadas) com 41 habilidades distribuídas por combate, arco, defesa,
+ * - 6 anéis (camadas) com 47 habilidades distribuídas por combate, arco, defesa,
  *   sobrevivência, coleta, magia, forja, culinária, pesca, construção, exploração e vila
  * - Para comprar uma habilidade é necessário 1 ponto e pelo menos 1 hexágono vizinho comprado
  * - Comprar TODOS os hexágonos vizinhos de uma habilidade potencializa o efeito dela
@@ -9,8 +9,9 @@
  */
 
 import type { TipoCriatura } from '../render/criaturas/catalogo';
+import type { ClimaBioma } from './adornosLogica';
 
-export type AnelHabilidade = 0 | 1 | 2 | 3 | 4 | 5;
+export type AnelHabilidade = 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export type CategoriaHabilidade =
   | 'centro'
@@ -69,7 +70,14 @@ export type HabilidadeId =
   | 'cartografo'
   | 'heroi_vila'
   | 'cacador_chefes'
-  | 'equilibrio';
+  | 'equilibrio'
+  // Anel 6 (Exploração)
+  | 'resistencia_frio'
+  | 'resistencia_calor'
+  | 'salto_longo'
+  | 'alpinista'
+  | 'nadador'
+  | 'domador_feras';
 
 export interface DefinicaoHabilidade {
   id: HabilidadeId;
@@ -149,6 +157,12 @@ export interface BonusHabilidades {
   inquebravelDuracaoSeg: number;
   equilibrio: boolean;
   equilibrioMinPct: number;
+  frioReducaoPenalidade: number;
+  calorReducaoPenalidade: number;
+  saltoDistanciaMult: number;
+  subirEncostasMult: number;
+  nadoCustoEnergiaMult: number;
+  diasParaDomarAnimal: number;
 }
 
 const MONSTROS_FORTES = new Set<string>([
@@ -218,6 +232,7 @@ const RAIO_ANEL: Record<AnelHabilidade, number> = {
   3: 278,
   4: 372,
   5: 464,
+  6: 558,
 };
 
 function posAnel(anel: AnelHabilidade, idx: number, total: number, offsetRad = -Math.PI / 2): { x: number; y: number } {
@@ -296,6 +311,15 @@ const ANEL_5: HabilidadeId[] = [
   'heroi_vila',
   'cacador_chefes',
   'equilibrio',
+];
+
+const ANEL_6: HabilidadeId[] = [
+  'resistencia_frio',
+  'resistencia_calor',
+  'salto_longo',
+  'alpinista',
+  'nadador',
+  'domador_feras',
 ];
 
 const SPECS_BASE: SpecSemVizinhos[] = [
@@ -690,6 +714,62 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     descricao: 'Fome, sono e energia nunca caem abaixo de 15% enquanto em movimento.',
     descricaoPotencializada: 'Potencializado: piso sobe para 22% em movimento.',
   },
+
+  // Anel 6 (6 - Exploração)
+  {
+    id: 'resistencia_frio',
+    nome: 'Sangue Ártico',
+    anel: 6,
+    categoria: 'exploracao',
+    ...posAnel(6, 0, 6),
+    descricao: 'Reduz pela metade a penalidade de +50% de energia do frio em qualquer ação (+25%).',
+    descricaoPotencializada: 'Potencializado: elimina completamente a penalidade de energia do frio.',
+  },
+  {
+    id: 'resistencia_calor',
+    nome: 'Filho do Sol',
+    anel: 6,
+    categoria: 'exploracao',
+    ...posAnel(6, 1, 6),
+    descricao: 'Reduz pela metade a penalidade de +50% de energia do calor em qualquer ação (+25%).',
+    descricaoPotencializada: 'Potencializado: elimina completamente a penalidade de energia do calor.',
+  },
+  {
+    id: 'salto_longo',
+    nome: 'Salto Longo',
+    anel: 6,
+    categoria: 'exploracao',
+    ...posAnel(6, 2, 6),
+    descricao: 'Salta 50% mais longe em qualquer direção.',
+    descricaoPotencializada: 'Potencializado: salta 100% mais longe (dobro da distância).',
+  },
+  {
+    id: 'alpinista',
+    nome: 'Alpinista',
+    anel: 6,
+    categoria: 'exploracao',
+    ...posAnel(6, 3, 6),
+    descricao: 'Permite subir encostas 25% maiores.',
+    descricaoPotencializada: 'Potencializado: permite subir encostas 50% maiores.',
+  },
+  {
+    id: 'nadador',
+    nome: 'Nadador',
+    anel: 6,
+    categoria: 'exploracao',
+    ...posAnel(6, 4, 6),
+    descricao: 'Nadar consome 30% menos energia.',
+    descricaoPotencializada: 'Potencializado: nadar consome 60% menos energia.',
+  },
+  {
+    id: 'domador_feras',
+    nome: 'Domador de Feras',
+    anel: 6,
+    categoria: 'exploracao',
+    ...posAnel(6, 5, 6),
+    descricao: 'Doma animais na gaiola com apenas 2 dias de alimentação.',
+    descricaoPotencializada: 'Potencializado: doma animais com apenas 1 único dia de alimentação.',
+  },
 ];
 
 function montarGrafoHabilidades(): {
@@ -711,7 +791,7 @@ function montarGrafoHabilidades(): {
   for (const id of ANEL_1) ligar('centro', id);
 
   // Ligações laterais dentro de cada anel
-  const aneis: HabilidadeId[][] = [ANEL_1, ANEL_2, ANEL_3, ANEL_4, ANEL_5];
+  const aneis: HabilidadeId[][] = [ANEL_1, ANEL_2, ANEL_3, ANEL_4, ANEL_5, ANEL_6];
   for (const anel of aneis) {
     for (let i = 0; i < anel.length; i++) {
       ligar(anel[i], anel[(i + 1) % anel.length]);
@@ -1088,5 +1168,37 @@ export function calcularBonusHabilidades(estado: EstadoHabilidades): BonusHabili
     inquebravelDuracaoSeg: tem('inquebravel') ? (pot('inquebravel') ? 4 : 2) : 0,
     equilibrio: tem('equilibrio'),
     equilibrioMinPct: tem('equilibrio') ? (pot('equilibrio') ? 22 : 15) : 0,
+    frioReducaoPenalidade: tem('resistencia_frio') ? (pot('resistencia_frio') ? 1 : 0.5) : 0,
+    calorReducaoPenalidade: tem('resistencia_calor') ? (pot('resistencia_calor') ? 1 : 0.5) : 0,
+    saltoDistanciaMult: tem('salto_longo') ? (pot('salto_longo') ? 2.0 : 1.5) : 1,
+    subirEncostasMult: tem('alpinista') ? (pot('alpinista') ? 1.5 : 1.25) : 1,
+    nadoCustoEnergiaMult: tem('nadador') ? (pot('nadador') ? 0.4 : 0.7) : 1,
+    diasParaDomarAnimal: tem('domador_feras') ? (pot('domador_feras') ? 1 : 2) : 3,
   };
+}
+
+export const PENALIDADE_CLIMA_ENERGIA_BASE = 0.5;
+
+/**
+ * Calcula o multiplicador de consumo de energia em qualquer ação de acordo com o clima atual:
+ * - Sem proteção e sem habilidade, frio e calor consomem +50% mais energia (1.5×).
+ * - Nível 1 da habilidade climática reduz a penalidade pela metade (1.25×).
+ * - Potencializada (ou protegido por equipamento/buff/tenda) elimina a penalidade (1.0×).
+ */
+export function calcularMultiplicadorCustoEnergiaClima(params: {
+  clima: ClimaBioma;
+  protegidoFrioItem: boolean;
+  protegidoCalorItem: boolean;
+  frioReducaoPenalidade: number;
+  calorReducaoPenalidade: number;
+}): number {
+  if (params.clima === 'frio' && !params.protegidoFrioItem) {
+    const red = Math.max(0, Math.min(1, params.frioReducaoPenalidade));
+    return 1 + PENALIDADE_CLIMA_ENERGIA_BASE * (1 - red);
+  }
+  if (params.clima === 'calor' && !params.protegidoCalorItem) {
+    const red = Math.max(0, Math.min(1, params.calorReducaoPenalidade));
+    return 1 + PENALIDADE_CLIMA_ENERGIA_BASE * (1 - red);
+  }
+  return 1;
 }

@@ -77,11 +77,11 @@ import {
   consumirCordaEquipadaAtiva,
 } from './jogo/inventarioLogica';
 import {
-  DIAS_CARNE_PARA_DOMAR,
   alimentarAnimalNaGaiola,
   ehAnimalHostilDomavel,
   encontrarCarneDisponivelParaGaiola,
   obterPetDoAnimal,
+  resolverDiasCarneParaDomar,
   type EstadoGaiolaDados,
 } from './jogo/gaiolaLogica';
 import { CATALOGO_CRIATURAS } from './render/criaturas/catalogo';
@@ -276,6 +276,7 @@ import {
 } from './jogo/vilaProgressoLogica';
 import {
   calcularBonusHabilidades,
+  calcularMultiplicadorCustoEnergiaClima,
   calcularXpMonstro,
   comprarHabilidade,
   concederPontoHeroiDaVila,
@@ -842,8 +843,9 @@ export default function App() {
   const [tentativaEngine, setTentativaEngine] = useState(0);
   const [contextoPerdido, setContextoPerdido] = useState(false);
 
-  const [qualidade, setQualidade] = useState<QualidadeGrafica>('alta');
-  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 10);
+  const [qualidade, setQualidade] = useState<QualidadeGrafica>('media');
+  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 15);
+  const [renderChunkDinamico, setRenderChunkDinamico] = useState(true);
   const [hora, setHora] = useState(HORA_INICIAL_JOGO);
   const [cicloAutomatico, setCicloAutomatico] = useState(true);
   const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
@@ -872,6 +874,7 @@ export default function App() {
   const [missoesEvento, setMissoesEvento] = useState<EstadoMissoesEvento | null>(null);
   const [progressoVilas, setProgressoVilas] = useState<EstadoProgressoVilas>({});
   const [inventarioAberto, setInventarioAberto] = useState(false);
+  const [abaInventario, setAbaInventario] = useState<'equipamentos' | 'criar'>('equipamentos');
   const [atalhoInvSel, setAtalhoInvSel] = useState<SelecaoAtalhoEquipado | null>(null);
   useEffect(() => {
     if (!inventarioAberto) setAtalhoInvSel(null);
@@ -1241,6 +1244,8 @@ export default function App() {
   const missoesEventoRef = useRef<EstadoMissoesEvento | null>(missoesEvento);
   const progressoVilasRef = useRef<EstadoProgressoVilas>(progressoVilas);
   const inventarioAbertoRef = useRef(inventarioAberto);
+  const abaInventarioRef = useRef(abaInventario);
+  const habilidadesAbertoRef = useRef(habilidadesAberto);
   const menuPausaAbertoRef = useRef(menuPausaAberto);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
@@ -1268,6 +1273,7 @@ export default function App() {
   const telaRef = useRef(tela);
   const qualidadeRef = useRef(qualidade);
   const raioRenderChunksRef = useRef(raioRenderChunks);
+  const renderChunkDinamicoRef = useRef(renderChunkDinamico);
   const cicloAutomaticoRef = useRef(cicloAutomatico);
   const ambienteAudioRef = useRef<{ biomaId: string; ehAgua: boolean; intensidadeChuva: number }>({
     biomaId: BIOMAS_SELECIONAVEIS[0].id,
@@ -1310,6 +1316,43 @@ export default function App() {
       setEnergiaFP((atual) => Math.min(atual, maxEfetiva));
     }
   }, [inventario, estadoCulinaria.energiaMaxBonusSeg > 0, modoVooAtivo]);
+
+  useEffect(() => {
+    const engine = engineRef.current;
+    if (!engine) return;
+    if (modoVooAtivo || tela !== 'jogando') {
+      engine.definirCustoEnergiaClimaMult(1);
+      return;
+    }
+    const clima = classificarClimaBioma(biomaAtual.id, ehNoiteAgora);
+    const pertoTenda = engine.estaPertoDeTenda();
+    const mult = calcularMultiplicadorCustoEnergiaClima({
+      clima,
+      protegidoFrioItem:
+        efeitosAdorno.protegeFrio ||
+        temMantoNeve ||
+        estadoCulinaria.protegeFrioSeg > 0 ||
+        pertoTenda,
+      protegidoCalorItem:
+        efeitosAdorno.protegeCalor || estadoCulinaria.protegeCalorSeg > 0,
+      frioReducaoPenalidade: bonusHabilidades.frioReducaoPenalidade,
+      calorReducaoPenalidade: bonusHabilidades.calorReducaoPenalidade,
+    });
+    engine.definirCustoEnergiaClimaMult(mult);
+  }, [
+    tela,
+    sessao3DAtiva,
+    modoVooAtivo,
+    biomaAtual.id,
+    ehNoiteAgora,
+    efeitosAdorno.protegeFrio,
+    efeitosAdorno.protegeCalor,
+    temMantoNeve,
+    estadoCulinaria.protegeFrioSeg > 0,
+    estadoCulinaria.protegeCalorSeg > 0,
+    bonusHabilidades.frioReducaoPenalidade,
+    bonusHabilidades.calorReducaoPenalidade,
+  ]);
   useEffect(() => { bauRef.current = bau; }, [bau]);
   useEffect(() => { bausExtrasRef.current = bausExtras; }, [bausExtras]);
   useEffect(() => { bauAtivoIdRef.current = bauAtivoId; }, [bauAtivoId]);
@@ -1356,6 +1399,8 @@ export default function App() {
     }
   }, [missoesEvento, progressoVilas, inventario, hora, fornos, forjas]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
+  useEffect(() => { abaInventarioRef.current = abaInventario; }, [abaInventario]);
+  useEffect(() => { habilidadesAbertoRef.current = habilidadesAberto; }, [habilidadesAberto]);
   useEffect(() => { menuPausaAbertoRef.current = menuPausaAberto; }, [menuPausaAberto]);
   useEffect(() => { fornosRef.current = fornos; }, [fornos]);
   useEffect(() => { fornoAbertoIdRef.current = fornoAbertoId; }, [fornoAbertoId]);
@@ -1389,6 +1434,7 @@ export default function App() {
   useEffect(() => { infoConstrucaoRef.current = infoConstrucao; }, [infoConstrucao]);
   useEffect(() => { qualidadeRef.current = qualidade; }, [qualidade]);
   useEffect(() => { raioRenderChunksRef.current = raioRenderChunks; }, [raioRenderChunks]);
+  useEffect(() => { renderChunkDinamicoRef.current = renderChunkDinamico; }, [renderChunkDinamico]);
   useEffect(() => { cicloAutomaticoRef.current = cicloAutomatico; }, [cicloAutomatico]);
   useEffect(() => {
     telaRef.current = tela;
@@ -2811,10 +2857,15 @@ export default function App() {
             setGaiolaAberta(null);
             return;
           }
+          if (habilidadesAbertoRef.current) {
+            setHabilidadesAberto(false);
+            return;
+          }
           if (modoConstrucaoRef.current && infoConstrucaoRef.current.ancorado) {
             engineRef.current?.cancelarSelecaoConstrucao();
             return;
           }
+          setAbaInventario('equipamentos');
           setInventarioAberto((aberto) => !aberto);
         },
         onEstadoConstrucao: (info) => {
@@ -2896,6 +2947,7 @@ export default function App() {
     engine.definirQualidade(qualidadeRef.current);
     engine.definirCicloAutomatico(cicloAutomaticoRef.current);
     engine.definirParametrosStreaming(raioRenderChunksRef.current, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
+    engine.definirRenderChunkDinamico(renderChunkDinamicoRef.current);
     engine.definirArmaEquipada(obterArmaAtiva(inventarioRef.current).itemId);
     engine.definirEnergiaMax(atributosRef.current.estaminaMax);
     engine.definirJogadorMorto(vidaMortaRef.current);
@@ -3460,19 +3512,26 @@ export default function App() {
           }
         }
       }
-      // Clima por bioma: frio (protegido por Ígneo, Manto da Neve ou Buff) ou calor (protegido por Gélido ou Buff)
+      // Clima por bioma: frio (protegido por Ígneo, Manto da Neve, Tenda, Buff ou Sangue Ártico) ou calor (protegido por Gélido, Buff ou Filho do Sol)
       const ehNoite = horaRef.current < 6 || horaRef.current >= 18;
       const clima = classificarClimaBioma(biomaAtualRef.current.id, ehNoite);
       const mantoNeve = inventarioRef.current.equipados.armadura === 'manto_neve';
       const protFrioCul = estadoCulinariaRef.current.protegeFrioSeg > 0;
       const protCalorCul = estadoCulinariaRef.current.protegeCalorSeg > 0;
       const pertoTenda = engineRef.current?.estaPertoDeTenda() ?? false;
-      if (
-        !modoVooAtivoRef.current &&
-        ((clima === 'frio' && !ef.protegeFrio && !mantoNeve && !protFrioCul && !pertoTenda) ||
-          (clima === 'calor' && !ef.protegeCalor && !protCalorCul))
-      ) {
-        engineRef.current?.adicionarEnergia(-1.2);
+      const multClimaEnergia = modoVooAtivoRef.current
+        ? 1
+        : calcularMultiplicadorCustoEnergiaClima({
+            clima,
+            protegidoFrioItem: ef.protegeFrio || mantoNeve || protFrioCul || pertoTenda,
+            protegidoCalorItem: ef.protegeCalor || protCalorCul,
+            frioReducaoPenalidade: bonusHabilidadesRef.current.frioReducaoPenalidade,
+            calorReducaoPenalidade: bonusHabilidadesRef.current.calorReducaoPenalidade,
+          });
+      engineRef.current?.definirCustoEnergiaClimaMult(multClimaEnergia);
+      if (multClimaEnergia > 1) {
+        const fatorDreno = (multClimaEnergia - 1) / 0.5;
+        engineRef.current?.adicionarEnergia(-1.2 * fatorDreno);
       }
       setVida((atual) => regenerarVidaSegundo(atual, intervalo, ef.vidaMaxBonus));
     }, 1000);
@@ -3636,6 +3695,9 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.definirParametrosStreaming(raioRenderChunks, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
   }, [raioRenderChunks]);
+  useEffect(() => {
+    engineRef.current?.definirRenderChunkDinamico(renderChunkDinamico);
+  }, [renderChunkDinamico]);
 
   const curarVidaJogador = useCallback((quantidade: number) => {
     if (quantidade <= 0) return;
@@ -4303,7 +4365,7 @@ export default function App() {
     );
   }, [mostrarAvisoHud]);
 
-  // Atalhos de teclado: Q (inventário), 1 (A/B), 2 (consumíveis), E (usar), C (construção), 3 (trocar bloco), T (altura), Esc
+  // Atalhos de teclado: Q (inventário), F (criação), H (habilidades), M (mapa), L (tocha), 1 (A/B), 2 (consumíveis), E (usar), C (construção), 3 (trocar bloco), T (altura), V (forma), Esc
   useEffect(() => {
     if (tela !== 'jogando') return;
 
@@ -4321,6 +4383,7 @@ export default function App() {
         setFornoAbertoId(null);
         setForjaAbertoId(null);
         setInventarioAberto(false);
+        setHabilidadesAberto(false);
         setMapaExpandidoAberto((aberto) => !aberto);
         return;
       }
@@ -4334,7 +4397,50 @@ export default function App() {
         setFornoAbertoId(null);
         setForjaAbertoId(null);
         setMapaExpandidoAberto(false);
-        setInventarioAberto((aberto) => !aberto);
+        setHabilidadesAberto(false);
+        if (!inventarioAbertoRef.current) {
+          setAbaInventario('equipamentos');
+          setInventarioAberto(true);
+        } else if (abaInventarioRef.current === 'criar') {
+          setAbaInventario('equipamentos');
+        } else {
+          setInventarioAberto(false);
+        }
+        return;
+      }
+
+      if (ev.code === 'KeyF') {
+        ev.preventDefault();
+        setModalDormirAberto(false);
+        setGaiolaAberta(null);
+        setMenuFogueiraAberto(false);
+        setBauAberto(false);
+        setFornoAbertoId(null);
+        setForjaAbertoId(null);
+        setMapaExpandidoAberto(false);
+        setHabilidadesAberto(false);
+        if (!inventarioAbertoRef.current) {
+          setAbaInventario('criar');
+          setInventarioAberto(true);
+        } else if (abaInventarioRef.current === 'equipamentos') {
+          setAbaInventario('criar');
+        } else {
+          setInventarioAberto(false);
+        }
+        return;
+      }
+
+      if (ev.code === 'KeyH') {
+        ev.preventDefault();
+        setModalDormirAberto(false);
+        setGaiolaAberta(null);
+        setMenuFogueiraAberto(false);
+        setBauAberto(false);
+        setFornoAbertoId(null);
+        setForjaAbertoId(null);
+        setMapaExpandidoAberto(false);
+        setInventarioAberto(false);
+        setHabilidadesAberto((aberto) => !aberto);
         return;
       }
 
@@ -4342,6 +4448,9 @@ export default function App() {
         if (mapaExpandidoRef.current) {
           ev.preventDefault();
           setMapaExpandidoAberto(false);
+        } else if (habilidadesAbertoRef.current) {
+          ev.preventDefault();
+          setHabilidadesAberto(false);
         } else if (forjaAbertoIdRef.current !== null) {
           ev.preventDefault();
           setForjaAbertoId(null);
@@ -4380,6 +4489,7 @@ export default function App() {
 
       if (
         inventarioAbertoRef.current ||
+        habilidadesAbertoRef.current ||
         bauAbertoRef.current ||
         dialogoNecromanteAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
@@ -4443,7 +4553,7 @@ export default function App() {
             });
           }
         }
-      } else if (ev.code === 'KeyF') {
+      } else if (ev.code === 'KeyL') {
         ev.preventDefault();
         if (ehArmaDuasMaos(obterArmaAtiva(inventarioRef.current).itemId)) {
           tocarSfxUi('denied');
@@ -5016,6 +5126,8 @@ export default function App() {
           onMudarQualidade={setQualidade}
           raioRenderChunks={raioRenderChunks}
           onMudarRaioRender={setRaioRenderChunks}
+          renderChunkDinamico={renderChunkDinamico}
+          onAlternarRenderChunkDinamico={() => setRenderChunkDinamico((v) => !v)}
           hora={hora}
           onMudarHora={(h) => {
             setCicloAutomatico(false);
@@ -5162,6 +5274,8 @@ export default function App() {
             onMudarQualidade={setQualidade}
             raioRenderChunks={raioRenderChunks}
             onMudarRaioRender={setRaioRenderChunks}
+            renderChunkDinamico={renderChunkDinamico}
+            onAlternarRenderChunkDinamico={() => setRenderChunkDinamico((v) => !v)}
             hora={hora}
             onMudarHora={(h) => {
               setCicloAutomatico(false);
@@ -5207,7 +5321,7 @@ export default function App() {
                   ? 'border-orange-300/50 bg-[#2a1608]/88 text-orange-100'
                   : 'border-stone-400/40 bg-stone-900/85 text-stone-300')
               }
-              title="Tocha Improvisada na mão esquerda (Tecla F apaga/acende)"
+              title="Tocha Improvisada na mão esquerda (Tecla L apaga/acende)"
             >
               <IconeItem itemId="tocha_improvisada" className="h-6 w-6" />
               <span>Tocha</span>
@@ -5482,6 +5596,31 @@ export default function App() {
             onUsarFeitico={lancarFeitico}
             atalhoSel={atalhoInvSel}
             onSelecionarAtalho={setAtalhoInvSel}
+            habilidadesAberto={habilidadesAberto}
+            pontosHabilidades={habilidades.pontos}
+            onAbrirInventario={() => {
+              setModalDormirAberto(false);
+              setGaiolaAberta(null);
+              setMenuFogueiraAberto(false);
+              setBauAberto(false);
+              setFornoAbertoId(null);
+              setForjaAbertoId(null);
+              setMapaExpandidoAberto(false);
+              setHabilidadesAberto(false);
+              setAbaInventario('equipamentos');
+              setInventarioAberto((aberto) => !aberto);
+            }}
+            onAbrirHabilidades={() => {
+              setModalDormirAberto(false);
+              setGaiolaAberta(null);
+              setMenuFogueiraAberto(false);
+              setBauAberto(false);
+              setFornoAbertoId(null);
+              setForjaAbertoId(null);
+              setMapaExpandidoAberto(false);
+              setInventarioAberto(false);
+              setHabilidadesAberto((aberto) => !aberto);
+            }}
           />
 
           {modoConstrucao && !vida.morto && !dormindo && (
@@ -6050,6 +6189,8 @@ export default function App() {
               onFechar={() => setInventarioAberto(false)}
               onAbrirHabilidades={() => setHabilidadesAberto(true)}
               pontosHabilidades={habilidades.pontos}
+              abaEsquerda={abaInventario}
+              onMudarAbaEsquerda={setAbaInventario}
               onUsarItemSlot={(slotIdx) => {
                 const slot = inventarioRef.current.mochila[slotIdx];
                 if (slot) consumirPorId(slot.itemId, { preferirSlotMochila: slotIdx });
@@ -6425,6 +6566,9 @@ export default function App() {
               ? (CATALOGO_CRIATURAS[gaiolaAberta.animalTipo]?.nome ?? gaiolaAberta.animalTipo)
               : null;
             const domavel = capturada && ehAnimalHostilDomavel(gaiolaAberta.animalTipo);
+            const diasParaDomar = resolverDiasCarneParaDomar(bonusHabilidades.diasParaDomarAnimal);
+            const domadoEfetivo =
+              gaiolaAberta.domado || gaiolaAberta.diasAlimentado >= diasParaDomar;
             const diaAtualGaiola = obterDiaNoMundo(engineRef.current?.obterHorasDecorridasMundo() ?? 0);
             const carneDisp = domavel ? encontrarCarneDisponivelParaGaiola(inventario) : null;
             const jaAlimentouHoje =
@@ -6447,21 +6591,21 @@ export default function App() {
                         Capturado: {animalNome}
                       </p>
                       <p className="text-[11px] text-slate-300">
-                        {gaiolaAberta.domado
+                        {domadoEfetivo
                           ? 'Animal domesticado! Pronto para virar seu Pet.'
-                          : `Doma com carne: ${gaiolaAberta.diasAlimentado}/${DIAS_CARNE_PARA_DOMAR} dias`}
+                          : `Doma com carne: ${gaiolaAberta.diasAlimentado}/${diasParaDomar} ${diasParaDomar === 1 ? 'dia' : 'dias'}`}
                       </p>
-                      {!gaiolaAberta.domado && (
+                      {!domadoEfetivo && (
                         <div className="mx-auto mt-1 h-2 w-full overflow-hidden rounded-full bg-white/10">
                           <div
                             className="h-full rounded-full bg-emerald-400 transition-all"
                             style={{
-                              width: `${Math.min(100, (gaiolaAberta.diasAlimentado / DIAS_CARNE_PARA_DOMAR) * 100)}%`,
+                              width: `${Math.min(100, (gaiolaAberta.diasAlimentado / diasParaDomar) * 100)}%`,
                             }}
                           />
                         </div>
                       )}
-                      {!gaiolaAberta.domado && (
+                      {!domadoEfetivo && (
                         <p className="text-[10px] text-slate-400">
                           {jaAlimentouHoje
                             ? `Já alimentado no dia ${diaAtualGaiola}. Volte amanhã.`
@@ -6481,7 +6625,7 @@ export default function App() {
                   )}
 
                   <div className="mt-4 flex flex-col gap-2">
-                    {domavel && gaiolaAberta.domado && petItemId && (
+                    {domavel && domadoEfetivo && petItemId && (
                       <button
                         type="button"
                         onClick={() => {
@@ -6512,7 +6656,7 @@ export default function App() {
                       </button>
                     )}
 
-                    {domavel && !gaiolaAberta.domado && (
+                    {domavel && !domadoEfetivo && (
                       <button
                         type="button"
                         onClick={() => {
@@ -6520,6 +6664,8 @@ export default function App() {
                             gaiolaAberta,
                             inventarioRef.current,
                             diaAtualGaiola,
+                            undefined,
+                            diasParaDomar,
                           );
                           if (!res.ok) {
                             tocarSfxUi('denied');
@@ -6700,11 +6846,13 @@ export default function App() {
               !efeitosAdorno.protegeFrio &&
               !temMantoNeve &&
               estadoCulinaria.protegeFrioSeg <= 0 &&
-              !pertoTenda
+              !pertoTenda &&
+              bonusHabilidades.frioReducaoPenalidade < 1
                 ? 'frio'
                 : clima === 'calor' &&
                     !efeitosAdorno.protegeCalor &&
-                    estadoCulinaria.protegeCalorSeg <= 0
+                    estadoCulinaria.protegeCalorSeg <= 0 &&
+                    bonusHabilidades.calorReducaoPenalidade < 1
                   ? 'calor'
                   : null;
             return (

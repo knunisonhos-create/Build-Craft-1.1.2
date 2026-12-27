@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   Anchor,
+  ArrowUpRight,
   Compass,
   Crosshair,
   Eye,
@@ -11,17 +12,22 @@ import {
   Lock,
   Minus,
   Moon,
+  Mountain,
+  PawPrint,
   Pickaxe,
   Plus,
   RotateCcw,
   Shield,
+  Snowflake,
   Sparkles,
   Sprout,
   Star,
+  Sun,
   Sword,
   Trees,
   Users,
   Utensils,
+  Waves,
   Wind,
   X,
   Zap,
@@ -120,6 +126,18 @@ function iconePorHabilidade(id: HabilidadeId) {
       return Users;
     case 'arcanista':
       return Sparkles;
+    case 'resistencia_frio':
+      return Snowflake;
+    case 'resistencia_calor':
+      return Sun;
+    case 'salto_longo':
+      return ArrowUpRight;
+    case 'alpinista':
+      return Mountain;
+    case 'nadador':
+      return Waves;
+    case 'domador_feras':
+      return PawPrint;
     default:
       return Zap;
   }
@@ -127,7 +145,7 @@ function iconePorHabilidade(id: HabilidadeId) {
 
 export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidadesProps) {
   const [selecionadaId, setSelecionadaId] = useState<HabilidadeId>('centro');
-  const [zoom, setZoom] = useState(0.72);
+  const [zoom, setZoom] = useState(0.62);
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [msgFeedback, setMsgFeedback] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
 
@@ -219,7 +237,7 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
             <div className="flex items-center gap-1">
               <button
                 type="button"
-                onClick={() => setZoom((z) => Math.max(0.45, Math.round((z - 0.12) * 100) / 100))}
+                onClick={() => setZoom((z) => Math.max(0.4, Math.round((z - 0.12) * 100) / 100))}
                 className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-200 hover:bg-white/10"
                 title="Afastar"
               >
@@ -228,7 +246,7 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
               <button
                 type="button"
                 onClick={() => {
-                  setZoom(0.72);
+                  setZoom(0.62);
                   setPan({ x: 0, y: 0 });
                 }}
                 className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-200 hover:bg-white/10"
@@ -263,7 +281,7 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
           onWheel={(e) => {
             e.preventDefault();
             const d = e.deltaY < 0 ? 0.08 : -0.08;
-            setZoom((z) => Math.max(0.45, Math.min(1.35, Math.round((z + d) * 100) / 100)));
+            setZoom((z) => Math.max(0.4, Math.min(1.35, Math.round((z + d) * 100) / 100)));
           }}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
@@ -287,15 +305,15 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
           }}
         >
           <svg
-            viewBox="-560 -560 1120 1120"
+            viewBox="-640 -640 1280 1280"
             className="h-full w-full select-none"
             style={{
               transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
               transformOrigin: 'center center',
             }}
           >
-            {/* Guias sutis dos 5 anéis */}
-            {[96, 186, 278, 372, 464].map((r, i) => (
+            {/* Guias sutis dos 6 anéis */}
+            {[96, 186, 278, 372, 464, 558].map((r, i) => (
               <circle
                 key={r}
                 cx={0}
@@ -303,8 +321,8 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
                 r={r}
                 fill="none"
                 stroke="rgba(244,198,104,0.08)"
-                strokeWidth={i === 4 ? 1.5 : 1}
-                strokeDasharray={i === 4 ? '6 6' : undefined}
+                strokeWidth={i === 5 ? 1.5 : 1}
+                strokeDasharray={i === 5 ? '6 6' : undefined}
               />
             ))}
 

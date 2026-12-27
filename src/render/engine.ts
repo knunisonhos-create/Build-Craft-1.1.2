@@ -241,6 +241,15 @@ import { SistemaProjeteisEImpactos } from './projeteis';
 import { GerenciadorProps } from './props';
 import { RecursosChao, type SubtipoRecursoChao } from './recursosChao';
 import { StreamingMundo, type TelemetriaStreaming } from './streamingMundo';
+import {
+  atualizarOtimizacaoDinamicaFps,
+  calcularRaioPequenosEColetaveisChunks,
+  criarEstadoOtimizacaoDinamica,
+  definirHabilitadaOtimizacaoDinamica,
+  definirRaioBaseOtimizacao,
+  limitarRaioChunks,
+  type EstadoOtimizacaoDinamica,
+} from './otimizacaoDinamicaLogica';
 import { centroGlobalChunkJanela } from './exclusaoJanelaLogica';
 import {
   adicionarOuSubstituirZonas,
@@ -950,6 +959,7 @@ export class EngineIlha {
   private descontoAtaqueCulinaria = false;
   private bonusHabilidades: BonusHabilidades | null = null;
   private habVelForaCombateMult = 1;
+  private custoEnergiaClimaMult = 1;
   private estavaEmCombatePassoLeve = false;
   private furiaAteMs = 0;
   private furiaBonusPct = 0;
@@ -1048,7 +1058,10 @@ export class EngineIlha {
   private origemJanelaZ = 0;
   private offsetCenaX = 0;
   private offsetCenaZ = 0;
-  private raioRenderAtual = 10;
+  private raioRenderAtual = 15;
+  private uploadsPorFrameBase = 2;
+  private otimizacaoDinamica: EstadoOtimizacaoDinamica = criarEstadoOtimizacaoDinamica(15);
+  private otimizacaoDinamicaAquecerAteMs = 0;
   private readonly fwdTempStreaming = new THREE.Vector3();
 
   private mapaAtual: ResultadoGeracaoWorker | null = null;
@@ -1723,11 +1736,21 @@ export class EngineIlha {
     if (this.modoJogo) {
       // Neblina sincronizada ao raio de carregamento LOD dos chunks 16×16
       this.uniformsAgua.uFogNear.value = 84.0;
-      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, this.raioRenderAtual + 2);
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, this.raioRenderAtual + 2);
     } else {
       this.uniformsAgua.uFogNear.value = 1900.0;
       this.uniformsAgua.uFogFar.value = 4200.0;
     }
+
+    this.otimizacaoDinamica = definirRaioBaseOtimizacao(
+      this.otimizacaoDinamica,
+      this.otimizacaoDinamica.raioBaseChunks,
+      performance.now(),
+    );
+    this.aplicarRaioStreamingEfetivo(this.otimizacaoDinamica.raioAtualChunks, this.uploadsPorFrameBase);
+    this.otimizacaoDinamicaAquecerAteMs = performance.now() + 2000;
+    this.framesJanela = 0;
+    this.inicioJanelaFps = performance.now();
 
     // Pré-aquecimento de shaders em GPU real (ignorado em software WebGL ou contexto perdido)
     if (!this.isSoftwareGl && !this.contextoPerdido && !this.renderer.getContext().isContextLost()) {
@@ -1848,15 +1871,65 @@ export class EngineIlha {
     }
   }
 
-  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number): void {
-    this.raioRenderAtual = Math.max(4, Math.min(14, Math.round(raioRenderChunks)));
+  private aplicarRaioStreamingEfetivo(raioChunks: number, uploadsPorFrame: number): void {
+    this.raioRenderAtual = limitarRaioChunks(raioChunks);
     const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
     this.streaming.definirParametrosStreaming(this.raioRenderAtual, uploadsPorFrame, usarSombras);
     if (this.modoJogo) {
       const raioEfetivo = calcularRaioRenderEfetivo(this.raioRenderAtual, this.otimizacaoVooAtiva);
+      this.ceu.definirAlcanceFogChunks(raioEfetivo, this.otimizacaoVooAtiva);
       this.uniformsAgua.uFogNear.value = this.otimizacaoVooAtiva ? 220.0 : 84.0;
-      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, raioEfetivo + (this.otimizacaoVooAtiva ? 6 : 2));
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, raioEfetivo + (this.otimizacaoVooAtiva ? 6 : 2));
     }
+    this.ultimoVisChunkX = Number.NaN;
+    this.ultimoVisChunkZ = Number.NaN;
+    this.ultimaCelulaSelvagem = '';
+  }
+
+  private atualizarOtimizacaoDinamicaPorFps(fps: number, agoraMs: number, janelaMs: number): void {
+    if (
+      !this.otimizacaoDinamica.habilitada ||
+      !this.modoJogo ||
+      this.otimizacaoVooAtiva ||
+      (typeof document !== 'undefined' && document.hidden) ||
+      agoraMs < this.otimizacaoDinamicaAquecerAteMs ||
+      janelaMs > 2000 ||
+      fps <= 0
+    ) {
+      return;
+    }
+    const res = atualizarOtimizacaoDinamicaFps(this.otimizacaoDinamica, fps, agoraMs);
+    this.otimizacaoDinamica = res.estado;
+    if (res.mudouRaio) {
+      const uploadsEfetivos = res.estado.otimizacaoAtiva ? 1 : this.uploadsPorFrameBase;
+      this.aplicarRaioStreamingEfetivo(res.estado.raioAtualChunks, uploadsEfetivos);
+    }
+  }
+
+  definirRenderChunkDinamico(ativo: boolean): void {
+    const agora = performance.now();
+    const raioAntes = this.otimizacaoDinamica.raioAtualChunks;
+    this.otimizacaoDinamica = definirHabilitadaOtimizacaoDinamica(
+      this.otimizacaoDinamica,
+      ativo,
+      agora,
+    );
+    if (ativo) {
+      this.otimizacaoDinamicaAquecerAteMs = agora + 1500;
+    }
+    if (this.otimizacaoDinamica.raioAtualChunks !== raioAntes || !ativo) {
+      this.aplicarRaioStreamingEfetivo(this.otimizacaoDinamica.raioAtualChunks, this.uploadsPorFrameBase);
+    }
+  }
+
+  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number): void {
+    this.uploadsPorFrameBase = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
+    this.otimizacaoDinamica = definirRaioBaseOtimizacao(
+      this.otimizacaoDinamica,
+      raioRenderChunks,
+      performance.now(),
+    );
+    this.aplicarRaioStreamingEfetivo(this.otimizacaoDinamica.raioAtualChunks, this.uploadsPorFrameBase);
   }
 
   obterTelemetriaStreaming(): TelemetriaStreaming {
@@ -2692,15 +2765,20 @@ export class EngineIlha {
       this.ultimaCelulaSelvagem = '';
     }
     this.streaming.definirModoVoo(ativo);
-    this.ceu.definirAlcanceFogVoo(ativo);
+    const raioEfetivoVoo = calcularRaioRenderEfetivo(this.raioRenderAtual, ativo);
+    this.ceu.definirAlcanceFogChunks(raioEfetivoVoo, ativo);
     this.cameraFP.definirFarVoo(ativo);
     if (this.modoJogo) {
-      const raioEfetivo = calcularRaioRenderEfetivo(this.raioRenderAtual, ativo);
       this.uniformsAgua.uFogNear.value = ativo ? 220.0 : 84.0;
-      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, raioEfetivo + (ativo ? 6 : 2));
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, raioEfetivoVoo + (ativo ? 6 : 2));
     }
     this.ultimoVisChunkX = Number.NaN;
     this.ultimoVisChunkZ = Number.NaN;
+    if (!ativo) {
+      this.otimizacaoDinamicaAquecerAteMs = performance.now() + 2000;
+      this.framesJanela = 0;
+      this.inicioJanelaFps = performance.now();
+    }
   }
 
   zerarEnergia(): void {
@@ -2722,9 +2800,19 @@ export class EngineIlha {
     this.criaturas.definirDomadorMult(bonus.domadorMult);
     this.peixes.definirPescaRaroMult(bonus.pescaRaroMult);
     this.cameraFP.definirEquilibrioMinPct(bonus.equilibrio ? bonus.equilibrioMinPct : 0);
+    this.cameraFP.definirMultiplicadorDistanciaPulo(bonus.saltoDistanciaMult);
+    this.cameraFP.definirMultiplicadorSubirEncostas(bonus.subirEncostasMult);
+    this.cameraFP.definirMultiplicadorCustoNado(bonus.nadoCustoEnergiaMult);
     this.atualizarMultiplicadoresEnergia();
     this.atualizarMultiplicadorVelocidadeTotal();
     this.ultimoCheckMiraMs = 0;
+  }
+
+  definirCustoEnergiaClimaMult(mult: number): void {
+    const val = Number.isFinite(mult) && mult > 0 ? mult : 1;
+    if (this.custoEnergiaClimaMult === val) return;
+    this.custoEnergiaClimaMult = val;
+    this.cameraFP.definirMultiplicadorCustoEnergia(val);
   }
 
   ativarFuriaCombate(duracaoSeg: number, bonusPct: number): void {
@@ -3006,6 +3094,7 @@ export class EngineIlha {
         this.adornoEfeitos.multRegenEnergia *
         (this.bonusHabilidades?.energiaRegenMult ?? 1),
     );
+    this.cameraFP.definirMultiplicadorCustoEnergia(this.custoEnergiaClimaMult);
   }
 
   /** Retorna monstros hostis próximos quando Brincos de prata, Luz Guia ou Sentido do Perigo estão ativos. */
@@ -6255,7 +6344,9 @@ export class EngineIlha {
     if (celulaKey === this.ultimaCelulaSelvagem) return;
     this.ultimaCelulaSelvagem = celulaKey;
 
-    const raioCells = 7; // ~56m ao redor do jogador
+    const raioMetadeBlocos =
+      calcularRaioPequenosEColetaveisChunks(this.raioRenderAtual, this.otimizacaoVooAtiva) * TAMANHO_CHUNK;
+    const raioCells = Math.max(2, Math.min(7, Math.floor(raioMetadeBlocos / passo)));
     const seedStr = String(m.parametros.seed);
     const ativos = new Set<string>();
 
@@ -7045,7 +7136,10 @@ export class EngineIlha {
 
     if (ativo) {
       this.uniformsAgua.uFogNear.value = 90.0;
-      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(12, this.raioRenderAtual + 2);
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, this.raioRenderAtual + 2);
+      this.otimizacaoDinamicaAquecerAteMs = performance.now() + 2000;
+      this.framesJanela = 0;
+      this.inicioJanelaFps = performance.now();
       this.tileFixo = null;
       this.destaqueFixo.visible = false;
       if (this.ultimoSpawnTile && !this.acampamento.ativo) {
@@ -7375,7 +7469,7 @@ export class EngineIlha {
       const raioPertoSq = (TAMANHO_CHUNK * 4.5) ** 2;
       const raioVisChunks = this.otimizacaoVooAtiva
         ? Math.max(calcularRaioRenderEfetivo(this.raioRenderAtual, true) + 2.5, 32)
-        : Math.max(this.raioRenderAtual + 2.5, 13.5);
+        : Math.max(this.raioRenderAtual + 2.5, 6.5);
       const raioMedioSq = (TAMANHO_CHUNK * raioVisChunks) ** 2;
       for (let i = 0; i < this.grupoTerreno.children.length; i++) {
         const m = this.grupoTerreno.children[i] as THREE.Mesh;
@@ -7403,6 +7497,8 @@ export class EngineIlha {
     }
 
     if (!this.otimizacaoVooAtiva) {
+      const raioMetadeBlocosGrama =
+        calcularRaioPequenosEColetaveisChunks(this.raioRenderAtual, false) * TAMANHO_CHUNK;
       this.coberturaGrama.atualizar(
         this.tempoAcumulado,
         this.ventoX,
@@ -7412,6 +7508,7 @@ export class EngineIlha {
         alvoX,
         alvoZ,
         emFP,
+        Math.min(TAMANHO_CHUNK * 6.5, raioMetadeBlocosGrama),
       );
     }
 
@@ -7723,7 +7820,14 @@ export class EngineIlha {
       this.processarAtaquesCorpoACorpoPendentes(dt, emFP);
       this.atualizarProjeteis(dt);
       this.atualizarArmadilhasGaiola(agora);
-      this.recursosChao.atualizarDrops(this.tempoAcumulado, camXFrame, camZFrame);
+      const raioMetadeBlocosDrops =
+        calcularRaioPequenosEColetaveisChunks(this.raioRenderAtual, this.otimizacaoVooAtiva) * TAMANHO_CHUNK;
+      this.recursosChao.atualizarDrops(
+        this.tempoAcumulado,
+        camXFrame,
+        camZFrame,
+        Math.min(55, raioMetadeBlocosDrops),
+      );
       this.construcao.atualizarVisibilidadeDistancia(camXFrame, camZFrame);
     }
 
@@ -8059,8 +8163,10 @@ export class EngineIlha {
 
     // Telemetria (FPS e coordenadas da câmera atualizados a cada 350 ms)
     this.framesJanela++;
-    if (agora - this.inicioJanelaFps >= 350) {
-      const fps = Math.round((this.framesJanela * 1000) / (agora - this.inicioJanelaFps));
+    const janelaMs = agora - this.inicioJanelaFps;
+    if (janelaMs >= 350) {
+      const fps = Math.round((this.framesJanela * 1000) / janelaMs);
+      this.atualizarOtimizacaoDinamicaPorFps(fps, agora, janelaMs);
       const metade = this.mapaAtual ? this.mapaAtual.tamanho * 0.5 : 128;
       this.callbacks.onTelemetria(
         fps,

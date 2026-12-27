@@ -62,3 +62,25 @@ test('MenuInventario posiciona Mochila, Braço esq., Arma 1 e Arma 2 à esquerda
   assert.ok(src.includes('Desequipar'));
   assert.ok(src.includes('verificarPodeDesequipar'));
 });
+
+test('BarraAcoes inclui ícones clicáveis de Inventário e Habilidades (com badge de pontos) e MenuPausa possui tela Atalhos', () => {
+  const barra = readFileSync(new URL('../ui/BarraAcoes.tsx', import.meta.url), 'utf8');
+  const idxConst = barra.indexOf('data-atalhos-construcao="equipados"');
+  const idxInvBtn = barra.indexOf('aria-label="Abrir inventário"');
+  const idxHabBtn = barra.indexOf('aria-label="Abrir habilidades"');
+  assert.ok(idxConst > 0 && idxInvBtn > idxConst && idxHabBtn > idxInvBtn);
+  assert.ok(barra.includes('data-pontos-habilidade-hud={pontosHabilidades}'));
+
+  const menuPausa = readFileSync(new URL('../ui/MenuPausa.tsx', import.meta.url), 'utf8');
+  assert.ok(menuPausa.includes("setSubTela('atalhos')"));
+  assert.ok(menuPausa.includes('Atalhos do Jogo'));
+  for (const tecla of ['W A S D / Setas', 'Shift', 'Espaço', 'Q', 'F', 'H', 'M', 'Esc', '1', '2', '3', '4', 'E', 'L', 'C', 'V', 'T', 'Y', 'G']) {
+    assert.ok(menuPausa.includes(`'${tecla}'`), `tecla ${tecla} deve estar listada em Atalhos`);
+  }
+
+  const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes("ev.code === 'KeyF'"));
+  assert.ok(app.includes("ev.code === 'KeyH'"));
+  assert.ok(app.includes("ev.code === 'KeyL'"));
+  assert.ok(app.includes("setAbaInventario('criar')"));
+});

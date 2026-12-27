@@ -12,6 +12,7 @@ import {
   type TipoItemConstrucao,
   type TipoItemId,
 } from '../jogo/inventarioLogica';
+import { Backpack, Sparkles } from 'lucide-react';
 import { DEFINICOES_FEITICOS } from '../jogo/magiaLogica';
 import type { ModoConstrucao } from '../render/construcao';
 import { IconeItem } from './IconeItem';
@@ -46,6 +47,10 @@ interface BarraAcoesProps {
   onUsarFeitico?: (idx: 0 | 1 | 2) => void;
   atalhoSel?: SelecaoAtalhoEquipado | null;
   onSelecionarAtalho?: (sel: SelecaoAtalhoEquipado) => void;
+  habilidadesAberto?: boolean;
+  pontosHabilidades?: number;
+  onAbrirInventario?: () => void;
+  onAbrirHabilidades?: () => void;
 }
 
 export function BarraAcoes({
@@ -65,6 +70,10 @@ export function BarraAcoes({
   onUsarFeitico,
   atalhoSel = null,
   onSelecionarAtalho,
+  habilidadesAberto = false,
+  pontosHabilidades = 0,
+  onAbrirInventario,
+  onAbrirHabilidades,
 }: BarraAcoesProps) {
   const armaAtivaId = inventario.armasAB[inventario.armaAtivaIdx] ?? inventario.equipados.arma;
   const cajadoAtivo = ehCajadoItem(armaAtivaId);
@@ -476,6 +485,67 @@ export function BarraAcoes({
             );
           })}
         </div>
+
+        {(onAbrirInventario || onAbrirHabilidades) && (
+          <>
+            <div className="h-8 w-px bg-white/15" aria-hidden="true" />
+            <div className="flex items-center gap-1.5" aria-label="Inventário e Habilidades">
+              {onAbrirInventario && (
+                <button
+                  type="button"
+                  data-sfx="menu_open"
+                  onClick={onAbrirInventario}
+                  title="Inventário (Q) · Criar itens (F)"
+                  aria-label="Abrir inventário"
+                  className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
+                    inventarioAberto
+                      ? 'border-[#f4c668] bg-[#223142] text-[#f4c668] shadow-[0_0_10px_rgba(244,198,104,0.28)]'
+                      : 'border-white/15 bg-[#0b1219]/85 text-slate-200 hover:border-[#f4c668]/60 hover:text-[#f4c668]'
+                  }`}
+                >
+                  <Backpack className="h-6 w-6" />
+                  <span className="absolute bottom-0.5 left-1 text-[8px] font-semibold text-slate-400">
+                    Q
+                  </span>
+                </button>
+              )}
+
+              {onAbrirHabilidades && (
+                <button
+                  type="button"
+                  data-sfx="menu_open"
+                  onClick={onAbrirHabilidades}
+                  title={
+                    pontosHabilidades > 0
+                      ? `Habilidades (H) · ${pontosHabilidades} ponto${pontosHabilidades === 1 ? '' : 's'} disponível${pontosHabilidades === 1 ? '' : 'is'}`
+                      : 'Árvore de Habilidades (H)'
+                  }
+                  aria-label="Abrir habilidades"
+                  className={`relative flex h-12 w-12 items-center justify-center rounded-lg border transition ${
+                    habilidadesAberto
+                      ? 'border-[#f4c668] bg-[#2a2315] text-[#fef08a] shadow-[0_0_12px_rgba(244,198,104,0.38)]'
+                      : pontosHabilidades > 0
+                        ? 'border-[#f4c668]/75 bg-[#201c13]/92 text-[#f4c668] shadow-[0_0_10px_rgba(244,198,104,0.24)] hover:border-[#fde047]'
+                        : 'border-white/15 bg-[#0b1219]/85 text-slate-200 hover:border-[#f4c668]/60 hover:text-[#f4c668]'
+                  }`}
+                >
+                  <Sparkles className="h-6 w-6" />
+                  <span className="absolute bottom-0.5 left-1 text-[8px] font-semibold text-slate-400">
+                    H
+                  </span>
+                  {pontosHabilidades > 0 && (
+                    <span
+                      data-pontos-habilidade-hud={pontosHabilidades}
+                      className="absolute -right-1 -top-1 flex min-w-[18px] items-center justify-center rounded-full border border-[#0e161e] bg-[#f4c668] px-1 py-0.5 text-[10px] font-black leading-none text-slate-950 shadow"
+                    >
+                      {pontosHabilidades}
+                    </span>
+                  )}
+                </button>
+              )}
+            </div>
+          </>
+        )}
       </div>
     </div>
   );

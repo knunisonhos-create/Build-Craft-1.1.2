@@ -433,15 +433,16 @@ export class RecursosChao {
     return removidos;
   }
 
-  atualizarDrops(tempo: number, camX?: number, camZ?: number): void {
+  atualizarDrops(tempo: number, camX?: number, camZ?: number, raioMaxBlocos = 55): void {
     if (this.drops.size === 0) return;
     const temCam = camX !== undefined && camZ !== undefined;
+    const limiteSq = Math.min(DIST_ANIM_DROPS_SQ, Math.max(16, raioMaxBlocos) ** 2);
     for (const d of this.drops.values()) {
       if (d.coletado) continue;
       if (temCam) {
         const dx = d.x - camX;
         const dz = d.z - camZ;
-        const perto = dx * dx + dz * dz <= DIST_ANIM_DROPS_SQ;
+        const perto = dx * dx + dz * dz <= limiteSq;
         d.mesh.visible = perto;
         if (!perto) continue;
       }

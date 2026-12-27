@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import { CATALOGO_CRIATURAS, type TipoCriatura } from '../render/criaturas/catalogo';
+import { URLS_TRILHAS } from './sistemaTrilha';
 import {
   DIAGNOSTICO_AUDIOS_ENVIADOS,
   GANHO_MUSICA_COMBATE_BAIXO,
@@ -13,20 +14,28 @@ import {
   type IdArquivoSomMonstro,
 } from './sistemaSomMonstros';
 
-test('todos os 18 arquivos de monstros/combate existem no disco e o 19º está na trilha do pântano', () => {
-  const todosMp3 = readdirSync('public/assets/aistudio').filter((f) => f.endsWith('.mp3'));
-  assert.equal(todosMp3.length, 19);
+test('todos os 18 arquivos de monstros/combate e 4 trilhas ambiente em OGG existem e estão mapeados', () => {
+  const todosAudios = readdirSync('public/assets/aistudio').filter(
+    (f) => f.endsWith('.mp3') || f.endsWith('.ogg'),
+  );
+  assert.equal(todosAudios.length, 22);
 
   const referenciados = new Set<string>(
     Object.values(URLS_ARQUIVOS_MONSTROS).map((u) => u.replace('/assets/aistudio/', '')),
   );
-  referenciados.add('som_para__o_pantano_514d1e14.mp3');
+  for (const url of Object.values(URLS_TRILHAS)) {
+    if (url.startsWith('/assets/aistudio/')) {
+      referenciados.add(url.replace('/assets/aistudio/', ''));
+    }
+  }
 
-  for (const arquivo of todosMp3) {
-    assert.ok(referenciados.has(arquivo), `Arquivo MP3 não mapeado: ${arquivo}`);
+  for (const arquivo of todosAudios) {
+    assert.ok(arquivo.endsWith('.ogg'), `Arquivo não convertido para OGG: ${arquivo}`);
+    assert.ok(referenciados.has(arquivo), `Arquivo de áudio não mapeado: ${arquivo}`);
   }
 
   for (const [id, url] of Object.entries(URLS_ARQUIVOS_MONSTROS)) {
+    assert.ok(url.endsWith('.ogg'), `${id} deveria apontar para .ogg`);
     const pathDisco = `public${url}`;
     assert.ok(existsSync(pathDisco), `Arquivo ausente para ${id}: ${pathDisco}`);
     assert.ok(statSync(pathDisco).size > 1000, `Arquivo vazio ou corrompido: ${pathDisco}`);
@@ -35,7 +44,7 @@ test('todos os 18 arquivos de monstros/combate existem no disco e o 19º está n
 
 test('NENHUM monstro hostil do catálogo fica sem sons de proximidade, combate e morte', () => {
   const tiposCatalogo = Object.keys(CATALOGO_CRIATURAS) as TipoCriatura[];
-  assert.equal(tiposCatalogo.length, 30);
+  assert.equal(tiposCatalogo.length, 32);
 
   for (const tipo of tiposCatalogo) {
     const def = CATALOGO_CRIATURAS[tipo];

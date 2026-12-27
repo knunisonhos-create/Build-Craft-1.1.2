@@ -88,7 +88,7 @@ export function quadHorizonteCobertoPorChunk(
 ): boolean {
   if (chunkStreamingAtivo) return true;
   if (dentroExclusao) {
-    return Math.hypot(quadCx - camCx, quadCz - camCz) <= Math.max(raioRender + 1.5, 12.5);
+    return Math.hypot(quadCx - camCx, quadCz - camCz) <= Math.max(raioRender + 1.5, 5.5);
   }
   return false;
 }

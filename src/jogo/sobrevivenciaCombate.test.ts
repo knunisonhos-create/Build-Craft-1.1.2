@@ -261,6 +261,35 @@ describe('combateLogica — estamina, exaustão, arco, bandos e colisão de arma
     assert.equal(paradoNaAgua.correndo, false);
     assert.equal(paradoNaAgua.gastandoEnergia, false);
     assert.equal(paradoNaAgua.energia, 80);
+
+    // Nadador (-30% e -60%) + penalidade climática (+50%)
+    const nadoNivel1 = avaliarMovimentoEnergiaTerreno({
+      naAgua: true,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: false,
+      energia: 100,
+      dt: 1,
+      multCustoGlobal: 1,
+      multCustoNado: 0.7,
+    });
+    assert.ok(Math.abs(nadoNivel1.energia - (100 - CUSTO_ENERGIA_CORRER_SEG * 0.7)) < 1e-6);
+
+    const nadoPotComFrio = avaliarMovimentoEnergiaTerreno({
+      naAgua: true,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: false,
+      energia: 100,
+      dt: 1,
+      multCustoGlobal: 1.5,
+      multCustoNado: 0.4,
+    });
+    assert.ok(
+      Math.abs(nadoPotComFrio.energia - (100 - CUSTO_ENERGIA_CORRER_SEG * 1.5 * 0.4)) < 1e-6,
+    );
   });
 });
 

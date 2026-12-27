@@ -69,6 +69,8 @@ interface MenuInventarioProps {
   custoZero?: boolean;
   onAbrirHabilidades?: () => void;
   pontosHabilidades?: number;
+  abaEsquerda?: 'equipamentos' | 'criar';
+  onMudarAbaEsquerda?: (aba: 'equipamentos' | 'criar') => void;
 }
 
 interface SlotEquipCardProps {
@@ -178,11 +180,21 @@ export function MenuInventario({
   custoZero = false,
   onAbrirHabilidades,
   pontosHabilidades = 0,
+  abaEsquerda: abaEsquerdaProp,
+  onMudarAbaEsquerda,
 }: MenuInventarioProps) {
   const [slotSel, setSlotSel] = useState<number>(0);
   const [slotHover, setSlotHover] = useState<number | null>(null);
   const [atalhoSelLocal, setAtalhoSelLocal] = useState<SelecaoAtalhoEquipado | null>(null);
-  const [abaEsquerda, setAbaEsquerda] = useState<'equipamentos' | 'criar'>('equipamentos');
+  const [abaEsquerdaLocal, setAbaEsquerdaLocal] = useState<'equipamentos' | 'criar'>('equipamentos');
+  const abaEsquerda = abaEsquerdaProp ?? abaEsquerdaLocal;
+  const definirAbaEsquerda = (
+    proxima: 'equipamentos' | 'criar' | ((atual: 'equipamentos' | 'criar') => 'equipamentos' | 'criar'),
+  ) => {
+    const resolvido = typeof proxima === 'function' ? proxima(abaEsquerda) : proxima;
+    if (onMudarAbaEsquerda) onMudarAbaEsquerda(resolvido);
+    else setAbaEsquerdaLocal(resolvido);
+  };
   const [subAbaCriacao, setSubAbaCriacao] = useState<SubAbaCriacao>('equipamentos');
   const [receitaSelId, setReceitaSelId] = useState<string | null>(null);
   const [msgCraft, setMsgCraft] = useState<{ texto: string; erro: boolean } | null>(null);
@@ -361,7 +373,7 @@ export function MenuInventario({
               type="button"
               onClick={() => {
                 setMsgCraft(null);
-                setAbaEsquerda((a) => (a === 'criar' ? 'equipamentos' : 'criar'));
+                definirAbaEsquerda((a) => (a === 'criar' ? 'equipamentos' : 'criar'));
               }}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
                 abaEsquerda === 'criar'

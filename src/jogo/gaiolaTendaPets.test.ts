@@ -111,6 +111,25 @@ test('alimentarAnimalNaGaiola doma animal hostil após 3 dias distintos de carne
   assert.equal(ehAnimalHostilDomavel('ovelha'), false);
 });
 
+test('alimentarAnimalNaGaiola aceita redução para 2 dias e 1 dia (Domador de Feras)', () => {
+  let inv = criarEstadoInventarioInicial();
+  inv = adicionarItemNaMochila(inv, 'carne_crua', 5).inv;
+
+  const g2 = criarGaiolaBase({ estado: 'capturada', animalTipo: 'lobo' });
+  const d1 = alimentarAnimalNaGaiola(g2, inv, 1, undefined, 2);
+  assert.equal(d1.ok, true);
+  assert.equal(d1.gaiola.domado, false);
+  const d2 = alimentarAnimalNaGaiola(d1.gaiola, d1.inv, 2, undefined, 2);
+  assert.equal(d2.ok, true);
+  assert.equal(d2.gaiola.domado, true);
+
+  const g1 = criarGaiolaBase({ estado: 'capturada', animalTipo: 'crocodilo' });
+  const dUnico = alimentarAnimalNaGaiola(g1, d2.inv, 5, undefined, 1);
+  assert.equal(dUnico.ok, true);
+  assert.equal(dUnico.gaiola.diasAlimentado, 1);
+  assert.equal(dUnico.gaiola.domado, true);
+});
+
 test('corda pode ser equipada nas ferramentas e consumida sem quebrar maxStack 99', () => {
   assert.equal(CATALOGO_ITENS.corda.maxStack, 99);
   let inv = criarEstadoInventarioInicial();

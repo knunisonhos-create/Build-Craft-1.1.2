@@ -6,6 +6,7 @@ import {
   LISTA_HABILIDADES,
   calcularBonusHabilidades,
   calcularMultVelocidadeColeta,
+  calcularMultiplicadorCustoEnergiaClima,
   calcularXpMonstro,
   comprarHabilidade,
   concederPontoHeroiDaVila,
@@ -40,11 +41,11 @@ import {
   gerarOfertasLegumesLoja,
 } from './plantacaoVilaLogica';
 
-test('árvore hexagonal possui centro + 5 anéis (42 nós), grafo simétrico, conectado e sem sobreposição', () => {
-  assert.equal(LISTA_HABILIDADES.length, 42);
-  assert.ok(ARESTAS_HABILIDADES.length >= 60);
+test('árvore hexagonal possui centro + 6 anéis (48 nós), grafo simétrico, conectado e sem sobreposição', () => {
+  assert.equal(LISTA_HABILIDADES.length, 48);
+  assert.ok(ARESTAS_HABILIDADES.length >= 75);
 
-  const contagemPorAnel = [0, 0, 0, 0, 0, 0];
+  const contagemPorAnel = [0, 0, 0, 0, 0, 0, 0];
   for (const h of LISTA_HABILIDADES) {
     contagemPorAnel[h.anel]++;
     assert.ok(h.vizinhos.length >= 2, `${h.id} precisa ter vizinhos`);
@@ -56,7 +57,7 @@ test('árvore hexagonal possui centro + 5 anéis (42 nós), grafo simétrico, co
       );
     }
   }
-  assert.deepEqual(contagemPorAnel, [1, 6, 8, 9, 9, 9]);
+  assert.deepEqual(contagemPorAnel, [1, 6, 8, 9, 9, 9, 6]);
 
   // Conectividade a partir do centro via BFS
   const visitados = new Set<HabilidadeId>(['centro']);
@@ -152,7 +153,7 @@ test('sanitizarEstadoHabilidades protege contra dados inválidos', () => {
   assert.ok(!s.desbloqueadas.includes('invalida' as HabilidadeId));
 });
 
-test('todas as 42 habilidades aplicam efeito base e potencializado em calcularBonusHabilidades', () => {
+test('todas as 48 habilidades aplicam efeito base e potencializado em calcularBonusHabilidades', () => {
   const estZero = criarEstadoHabilidadesInicial();
   const base = calcularBonusHabilidades(estZero);
 
@@ -204,6 +205,12 @@ test('todas as 42 habilidades aplicam efeito base e potencializado em calcularBo
     { id: 'heroi_vila', campo: 'heroiVilaXpMult', normal: 1, potencializada: 1.25 },
     { id: 'cacador_chefes', campo: 'danoChefeMult', normal: 1.2, potencializada: 1.35 },
     { id: 'equilibrio', campo: 'equilibrioMinPct', normal: 15, potencializada: 22 },
+    { id: 'resistencia_frio', campo: 'frioReducaoPenalidade', normal: 0.5, potencializada: 1 },
+    { id: 'resistencia_calor', campo: 'calorReducaoPenalidade', normal: 0.5, potencializada: 1 },
+    { id: 'salto_longo', campo: 'saltoDistanciaMult', normal: 1.5, potencializada: 2.0 },
+    { id: 'alpinista', campo: 'subirEncostasMult', normal: 1.25, potencializada: 1.5 },
+    { id: 'nadador', campo: 'nadoCustoEnergiaMult', normal: 0.7, potencializada: 0.4 },
+    { id: 'domador_feras', campo: 'diasParaDomarAnimal', normal: 2, potencializada: 1 },
   ];
 
   assert.equal(casos.length, LISTA_HABILIDADES.length);
@@ -339,4 +346,76 @@ test('efeitos mecânicos de coleta, combate, forja, encantamento, culinária e p
   const ofertasNorm = gerarOfertasLegumesLoja(plantacoes, {}, 1);
   const ofertasBonus = gerarOfertasLegumesLoja(plantacoes, {}, 1.4);
   assert.ok(ofertasBonus[0].estoqueMax > ofertasNorm[0].estoqueMax);
+
+  // Penalidade climática de energia (+50% base, metade no nível 1, 0 potencializada ou protegido)
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'neutro',
+      protegidoFrioItem: false,
+      protegidoCalorItem: false,
+      frioReducaoPenalidade: 0,
+      calorReducaoPenalidade: 0,
+    }),
+    1,
+  );
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'frio',
+      protegidoFrioItem: false,
+      protegidoCalorItem: false,
+      frioReducaoPenalidade: 0,
+      calorReducaoPenalidade: 0,
+    }),
+    1.5,
+  );
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'frio',
+      protegidoFrioItem: false,
+      protegidoCalorItem: false,
+      frioReducaoPenalidade: 0.5,
+      calorReducaoPenalidade: 0,
+    }),
+    1.25,
+  );
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'frio',
+      protegidoFrioItem: false,
+      protegidoCalorItem: false,
+      frioReducaoPenalidade: 1,
+      calorReducaoPenalidade: 0,
+    }),
+    1,
+  );
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'calor',
+      protegidoFrioItem: false,
+      protegidoCalorItem: false,
+      frioReducaoPenalidade: 0,
+      calorReducaoPenalidade: 0,
+    }),
+    1.5,
+  );
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'calor',
+      protegidoFrioItem: false,
+      protegidoCalorItem: false,
+      frioReducaoPenalidade: 0,
+      calorReducaoPenalidade: 0.5,
+    }),
+    1.25,
+  );
+  assert.equal(
+    calcularMultiplicadorCustoEnergiaClima({
+      clima: 'calor',
+      protegidoFrioItem: false,
+      protegidoCalorItem: true,
+      frioReducaoPenalidade: 0,
+      calorReducaoPenalidade: 0,
+    }),
+    1,
+  );
 });

@@ -7,6 +7,7 @@ import {
   GANHO_BASE_TRILHA,
   ID_TRILHA_CHUVA,
   NOMES_ORIGINAIS_TRILHAS,
+  URLS_TRILHAS,
   type IdTrilhaAmbiente,
 } from './sistemaTrilha';
 
@@ -22,18 +23,15 @@ const BIOMAS = [
 test('toda faixa ambiente configurada existe em public/assets e tem ganho definido', () => {
   assert.equal(IDS_TRILHAS_AMBIENTE.length, 8);
   for (const id of IDS_TRILHAS_AMBIENTE) {
-    const caminho =
-      id === 'pantano_ambiente'
-        ? 'public/assets/aistudio/som_para__o_pantano_514d1e14.mp3'
-        : 'public/assets/audio/' + id + '.mp3';
+    const caminho = 'public' + URLS_TRILHAS[id];
     assert.ok(existsSync(caminho), 'arquivo ausente: ' + caminho);
     assert.ok(GANHO_BASE_TRILHA[id] > 0 && GANHO_BASE_TRILHA[id] <= 1, 'ganho inválido: ' + id);
   }
 });
 
-test('todos os 19 MP3s de /assets/aistudio estão presentes na pasta pública', () => {
-  const arquivos = readdirSync('public/assets/aistudio').filter((f) => f.endsWith('.mp3'));
-  assert.equal(arquivos.length, 19);
+test('todos os 22 arquivos de áudio OGG de /assets/aistudio estão presentes na pasta pública', () => {
+  const arquivos = readdirSync('public/assets/aistudio').filter((f) => f.endsWith('.ogg'));
+  assert.equal(arquivos.length, 22);
 });
 
 test('cada faixa ambiente é alcançável por algum bioma/horário', () => {
@@ -97,13 +95,19 @@ test('chuva abaixa a trilha principal, com mais força na faixa de grilos, e ati
   assert.ok(chuvaDia.pesoPrincipal > secoDia.pesoPrincipal * 0.55);
 });
 
-test('a chuva usa a faixa "chuva .mp3" do Adenilson (chuva com vento e trovão) como camada', () => {
+test('toda trilha ambiente usa OGG e a chuva usa a faixa de chuva com vento e trovão como camada', () => {
   assert.equal(ID_TRILHA_CHUVA, 'chuva_vento_trovao');
   assert.equal(NOMES_ORIGINAIS_TRILHAS[ID_TRILHA_CHUVA], 'chuva .mp3');
-  assert.ok(existsSync('public/assets/audio/chuva_vento_trovao.mp3'));
+  assert.ok(existsSync('public/assets/audio/chuva_vento_trovao.ogg'));
+  assert.ok(!existsSync('public/assets/audio/chuva_vento_trovao.mp3'));
   assert.ok(!existsSync('public/assets/audio/deserto_canion_vento.mp3'));
+  for (const id of IDS_TRILHAS_AMBIENTE) {
+    assert.ok(URLS_TRILHAS[id].endsWith('.ogg'), 'trilha deveria estar em OGG: ' + id);
+  }
+  const mp3Restantes = readdirSync('public/assets/audio').filter((f) => f.endsWith('.mp3'));
+  assert.equal(mp3Restantes.length, 0);
   const fonte = readFileSyncSafe('src/audio/sistemaTrilha.ts');
-  assert.ok(fonte.includes("chuva_vento_trovao: '/assets/audio/chuva_vento_trovao.mp3'"));
+  assert.ok(fonte.includes("chuva_vento_trovao: '/assets/audio/chuva_vento_trovao.ogg'"));
   assert.ok(fonte.includes('this.garantirCanal(ID_TRILHA_CHUVA)'), 'a camada de chuva deve tocar a faixa do usuário');
   assert.ok(!fonte.includes('chuvaProcedural'), 'a chuva procedural não é mais usada na trilha');
   const leve = resolverMixAmbiente({ emJogo: true, biomaId: 'deserto', hora: 12, intensidadeChuva: 0.3 });

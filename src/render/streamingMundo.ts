@@ -34,6 +34,10 @@ import { carregarEdicoesChunk } from '../mundo/edicoesIndexedDB';
 import { avancarOverviewMundoRgba, type EstadoOverviewMundo } from '../ui/mapaTerrenoLogica';
 import { calcularRaioRenderEfetivo } from './vooLogica';
 import {
+  calcularRaioPequenosEColetaveisChunks,
+  limitarRaioChunks,
+} from './otimizacaoDinamicaLogica';
+import {
   avaliarAlturaNaSuperficie,
   calcularGeometriaTopTileHalo,
   criarGeometriaTopTileVazia,
@@ -276,7 +280,7 @@ export class StreamingMundo {
 
   private offsetMundoX = 0;
   private offsetMundoZ = 0;
-  private raioRender = 10;
+  private raioRender = 15;
   private uploadsPorFrame = 2;
   private usarSombras = false;
   private geometriasVivas = 0;
@@ -460,7 +464,7 @@ export class StreamingMundo {
 
     this.parametros = { ...parametros };
     this.seedAtual = parametros.seed;
-    this.raioRender = Math.max(4, Math.min(14, Math.round(parametros.raioRenderChunks ?? 10)));
+    this.raioRender = limitarRaioChunks(parametros.raioRenderChunks ?? 15);
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(parametros.uploadsPorFrame ?? 2)));
     this.usarSombras = usarSombras;
     this.offsetMundoX = offsetCenaX;
@@ -747,8 +751,15 @@ export class StreamingMundo {
     return !this.dentroExclusao(cx, cz);
   }
 
-    definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
-    this.raioRender = Math.max(4, Math.min(14, Math.round(raioRenderChunks)));
+  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
+    const novoRaio = limitarRaioChunks(raioRenderChunks);
+    if (novoRaio !== this.raioRender) {
+      this.raioRender = novoRaio;
+      this.ultimoCamCx = Number.NaN;
+      this.ultimoCamCz = Number.NaN;
+      this.ultimoHorizonteCx = Number.NaN;
+      this.ultimoHorizonteCz = Number.NaN;
+    }
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
     this.usarSombras = usarSombras;
     this.ultimoHorizonteVersaoChunks = -1;
@@ -1159,7 +1170,8 @@ export class StreamingMundo {
     const raioProps = this.modoVooAtivo
       ? Math.min(9, Math.max(3, this.raioRender * 0.62))
       : Math.max(3, raioEfetivo * 0.58);
-    const raioGrama = Math.max(2, this.raioRender * 0.42);
+    const raioPequenos = calcularRaioPequenosEColetaveisChunks(raioEfetivo, this.modoVooAtivo);
+    const raioGrama = Math.min(raioPequenos, 6.5, Math.max(2, this.raioRender * 0.42));
     for (const [chave, entrada] of this.chunks.entries()) {
       const dx = entrada.cx - camCx;
       const dz = entrada.cz - camCz;
@@ -1174,13 +1186,30 @@ export class StreamingMundo {
         this.chunks.delete(chave);
         continue;
       }
-      // Terreno e montanhas sempre renderizam mais longe que objetos e grama
+      // Terreno e montanhas sempre renderizam mais longe que objetos, enquanto arbustos, coletáveis e frutos ficam na metade dos chunks
       const dist = Math.sqrt(d2);
       if (entrada.malhaTerreno) entrada.malhaTerreno.visible = true;
       if (entrada.malhaAgua) entrada.malhaAgua.visible = true;
-      if (entrada.grupoProps) entrada.grupoProps.visible = dist <= raioProps;
-      if (entrada.grupoRecursos) entrada.grupoRecursos.visible = (dist <= raioProps) && !this.modoVooAtivo;
-      if (entrada.malhaGrama) entrada.malhaGrama.visible = (dist <= raioGrama) && !this.modoVooAtivo;
+      if (entrada.grupoProps) {
+        const mostrarGrupoProps = dist <= raioProps;
+        entrada.grupoProps.visible = mostrarGrupoProps;
+        if (mostrarGrupoProps) {
+          const mostrarPequenos = !this.modoVooAtivo && dist <= raioPequenos;
+          const filhos = entrada.grupoProps.children;
+          for (let fi = 0; fi < filhos.length; fi++) {
+            const filho = filhos[fi];
+            if (filho.userData?.ehPequeno || filho.userData?.ehExtraArvore) {
+              filho.visible = mostrarPequenos;
+            }
+          }
+        }
+      }
+      if (entrada.grupoRecursos) {
+        entrada.grupoRecursos.visible = !this.modoVooAtivo && dist <= raioPequenos;
+      }
+      if (entrada.malhaGrama) {
+        entrada.malhaGrama.visible = !this.modoVooAtivo && dist <= raioGrama;
+      }
     }
 
       if (this.fila.length > 1) {
@@ -1333,14 +1362,26 @@ export class StreamingMundo {
 
       const raioPropsUpload = this.modoVooAtivo
         ? Math.min(9, Math.max(3, this.raioRender * 0.62))
-        : Math.max(3, this.raioRender * 0.58);
-      const raioGramaUpload = Math.max(2, this.raioRender * 0.42);
+        : Math.max(3, raioEfetivo * 0.58);
+      const raioPequenosUpload = calcularRaioPequenosEColetaveisChunks(raioEfetivo, this.modoVooAtivo);
+      const raioGramaUpload = Math.min(raioPequenosUpload, 6.5, Math.max(2, this.raioRender * 0.42));
       if (entrada.pendenteProps && entrada.pendenteProps.length > 0) {
         let grupoPropsCriado: THREE.Group | undefined;
         if (this.criarGrupoProps) {
           const resProps = this.criarGrupoProps(entrada.pendenteProps, this.usarSombras, this.modoVooAtivo);
           if (resProps.grupo.children.length > 0) {
-            resProps.grupo.visible = dist <= raioPropsUpload;
+            const mostrarGrupoProps = dist <= raioPropsUpload;
+            resProps.grupo.visible = mostrarGrupoProps;
+            if (mostrarGrupoProps) {
+              const mostrarPequenos = !this.modoVooAtivo && dist <= raioPequenosUpload;
+              const filhos = resProps.grupo.children;
+              for (let fi = 0; fi < filhos.length; fi++) {
+                const filho = filhos[fi];
+                if (filho.userData?.ehPequeno || filho.userData?.ehExtraArvore) {
+                  filho.visible = mostrarPequenos;
+                }
+              }
+            }
             entrada.grupoProps = resProps.grupo;
             entrada.propsDisposables = resProps.disposables;
             this.grupo.add(resProps.grupo);
@@ -1371,7 +1412,7 @@ export class StreamingMundo {
           entrada.pendenteProps ?? undefined,
         );
         if (meshGrama) {
-          meshGrama.visible = dist <= raioGramaUpload;
+          meshGrama.visible = !this.modoVooAtivo && dist <= raioGramaUpload;
           entrada.malhaGrama = meshGrama;
           this.grupo.add(meshGrama);
           this.geometriasVivas++;
@@ -1390,7 +1431,7 @@ export class StreamingMundo {
           this.parametros?.tamanhoPlanicies ?? 0.35,
         );
         if (grupoRec) {
-          grupoRec.visible = dist <= raioPropsUpload;
+          grupoRec.visible = !this.modoVooAtivo && dist <= raioPequenosUpload;
           entrada.grupoRecursos = grupoRec;
           this.grupo.add(grupoRec);
         }
@@ -1670,7 +1711,7 @@ export class StreamingMundo {
       normScratch,
     } = cache;
     const raioEfetivo = this.obterRaioRenderEfetivo();
-    const raioCheck = Math.max(raioEfetivo + 2, 13);
+    const raioCheck = Math.max(raioEfetivo + 2, 6);
 
     let floatCursor = 0;
     for (let q = 0; q < totalQuads; q++) {

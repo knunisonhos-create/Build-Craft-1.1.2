@@ -1,8 +1,7 @@
 /**
  * Sistema de trilha sonora ambiente por bioma, horário (dia/noite) e chuva.
- * Usa as faixas enviadas pelo Adenilson em /assets/audio/ (compactadas para 96 kb/s estéreo),
- * com crossfade suave entre biomas. A chuva usa a faixa "chuva .mp3" do Adenilson
- * (chuva com vento e trovão), como camada sobre a trilha do bioma.
+ * Usa faixas em OGG com crossfade suave entre biomas. A chuva usa a faixa
+ * "chuva_vento_trovao.ogg" (chuva com vento e trovão) como camada sobre a trilha do bioma.
  */
 
 import { inscreverConfigAudio, obterConfigAudio } from './configAudio';
@@ -20,13 +19,13 @@ export type IdTrilhaAmbiente =
 /** Nome original de cada faixa na pasta do Drive (para referência). */
 export const NOMES_ORIGINAIS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
   bosque_passaros: 'bosque passaros.mp3',
-  passaros_floresta: 'passaros floresta.mp3',
+  passaros_floresta: 'YouTube Audio Library - Forest Wind Summer.ogg',
   floresta_fechada_passaros: 'florestqqa fechada muitos parraros.mp3',
   noite_grilos_planicie: 'noite vento sauve grilhos planicie.mp3',
-  vento_montanhas: 'vento montanhas.mp3',
-  vento_suave_inverno: 'vento planicie suave gelo talves.mp3 / vento suave e folhas.mp3 (arquivos idênticos)',
+  vento_montanhas: 'YouTube Audio Library - Desert Howling Wind.ogg',
+  vento_suave_inverno: 'YouTube Audio Library - Soft Wind.ogg',
   chuva_vento_trovao: 'chuva .mp3',
-  pantano_ambiente: 'som para  o pantano.mp3',
+  pantano_ambiente: 'som para o pantano.ogg',
 };
 
 export const IDS_TRILHAS_AMBIENTE: readonly IdTrilhaAmbiente[] = [
@@ -40,15 +39,15 @@ export const IDS_TRILHAS_AMBIENTE: readonly IdTrilhaAmbiente[] = [
   'pantano_ambiente',
 ];
 
-const URLS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
-  bosque_passaros: '/assets/audio/bosque_passaros.mp3',
-  passaros_floresta: '/assets/audio/passaros_floresta.mp3',
-  floresta_fechada_passaros: '/assets/audio/floresta_fechada_passaros.mp3',
-  noite_grilos_planicie: '/assets/audio/noite_grilos_planicie.mp3',
-  vento_montanhas: '/assets/audio/vento_montanhas.mp3',
-  vento_suave_inverno: '/assets/audio/vento_suave_inverno.mp3',
-  chuva_vento_trovao: '/assets/audio/chuva_vento_trovao.mp3',
-  pantano_ambiente: '/assets/aistudio/som_para__o_pantano_514d1e14.mp3',
+export const URLS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
+  bosque_passaros: '/assets/audio/bosque_passaros.ogg',
+  passaros_floresta: '/assets/aistudio/YouTube_Audio_Library_-_Forest_Wind_Summer__converted_by_happyscribe.com__d757ccc6.ogg',
+  floresta_fechada_passaros: '/assets/audio/floresta_fechada_passaros.ogg',
+  noite_grilos_planicie: '/assets/audio/noite_grilos_planicie.ogg',
+  vento_montanhas: '/assets/aistudio/YouTube_Audio_Library_-_Desert_Howling_Wind__converted_by_happyscribe.com__cbb76c89.ogg',
+  vento_suave_inverno: '/assets/aistudio/YouTube_Audio_Library_-_Soft_Wind__converted_by_happyscribe.com__8be84c57.ogg',
+  chuva_vento_trovao: '/assets/audio/chuva_vento_trovao.ogg',
+  pantano_ambiente: '/assets/aistudio/som-para-o-pantano_984523bc.ogg',
 };
 
 /**
@@ -57,10 +56,10 @@ const URLS_TRILHAS: Record<IdTrilhaAmbiente, string> = {
  */
 export const GANHO_BASE_TRILHA: Record<IdTrilhaAmbiente, number> = {
   bosque_passaros: 0.95,
-  passaros_floresta: 0.9,
+  passaros_floresta: 1.0,
   floresta_fechada_passaros: 0.8,
   noite_grilos_planicie: 1.0,
-  vento_montanhas: 0.82,
+  vento_montanhas: 1.0,
   vento_suave_inverno: 1.0,
   chuva_vento_trovao: 0.85,
   pantano_ambiente: 0.86,
@@ -281,7 +280,7 @@ class GerenciadorTrilhasAmbiente {
     const principal = this.garantirCanal(mix.principal);
     principal.volAlvo = Math.max(0, Math.min(1, fatorGlobal * mix.pesoPrincipal * GANHO_BASE_TRILHA[mix.principal]));
 
-    // Camada de chuva: faixa "chuva .mp3" (chuva com vento e trovão), com fade suave pela intensidade.
+    // Camada de chuva: faixa de chuva com vento e trovão (OGG), com fade suave pela intensidade.
     const chuva = this.garantirCanal(ID_TRILHA_CHUVA);
     chuva.volAlvo = Math.max(0, Math.min(1, fatorGlobal * mix.pesoChuva * GANHO_BASE_TRILHA[ID_TRILHA_CHUVA]));
 

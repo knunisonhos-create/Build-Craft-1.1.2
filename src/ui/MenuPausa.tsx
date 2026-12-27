@@ -1,9 +1,11 @@
 import { useEffect, useState } from 'react';
 import {
   BookOpen,
+  Check,
   Compass,
   FolderOpen,
   Home,
+  Keyboard,
   Play,
   Settings,
   Volume2,
@@ -17,6 +19,7 @@ import {
   type ConfigAudio,
 } from '../audio/configAudio';
 import type { QualidadeGrafica } from '../tipos';
+import { RAIO_CHUNKS_MAX } from '../render/otimizacaoDinamicaLogica';
 
 interface PropsMenuPausa {
   aberto: boolean;
@@ -29,6 +32,8 @@ interface PropsMenuPausa {
   onMudarQualidade: (q: QualidadeGrafica) => void;
   raioRenderChunks: number;
   onMudarRaioRender: (r: number) => void;
+  renderChunkDinamico: boolean;
+  onAlternarRenderChunkDinamico: () => void;
   hora: number;
   onMudarHora: (h: number) => void;
   cicloAutomatico: boolean;
@@ -52,12 +57,14 @@ export function MenuPausa({
   onMudarQualidade,
   raioRenderChunks,
   onMudarRaioRender,
+  renderChunkDinamico,
+  onAlternarRenderChunkDinamico,
   hora,
   onMudarHora,
   cicloAutomatico,
   onAlternarCiclo,
 }: PropsMenuPausa) {
-  const [subTela, setSubTela] = useState<'principal' | 'opcoes' | 'creditos'>('principal');
+  const [subTela, setSubTela] = useState<'principal' | 'opcoes' | 'atalhos' | 'creditos'>('principal');
   const [configAudio, setConfigAudio] = useState<ConfigAudio>(() => obterConfigAudio());
 
   useEffect(() => inscreverConfigAudio(setConfigAudio), []);
@@ -165,6 +172,15 @@ export function MenuPausa({
 
             <button
               type="button"
+              onClick={() => setSubTela('atalhos')}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-500/35 bg-[#232e3d] px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-[#f4c668]/60 hover:bg-[#2c3a4d]"
+            >
+              <Keyboard className="h-4 w-4 text-[#f4c668]" />
+              Atalhos
+            </button>
+
+            <button
+              type="button"
               onClick={() => setSubTela('creditos')}
               className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-500/35 bg-[#232e3d] px-4 py-2.5 text-sm font-semibold text-slate-100 transition hover:border-[#f4c668]/60 hover:bg-[#2c3a4d]"
             >
@@ -191,7 +207,7 @@ export function MenuPausa({
 
       {subTela === 'opcoes' && (
         <div
-          className="w-full max-w-md rounded-2xl border-2 border-[#94a3b8]/35 bg-[#18202b] p-6 shadow-2xl"
+          className="scroll-fino max-h-[90vh] w-full max-w-md overflow-y-auto rounded-2xl border-2 border-[#94a3b8]/35 bg-[#18202b] p-6 shadow-2xl"
           onClick={(e) => e.stopPropagation()}
         >
           <div className="mb-5 flex items-center justify-between">
@@ -241,12 +257,52 @@ export function MenuPausa({
               <input
                 type="range"
                 min={6}
-                max={14}
+                max={RAIO_CHUNKS_MAX}
                 step={1}
                 value={raioRenderChunks}
                 onChange={(e) => onMudarRaioRender(Number(e.target.value))}
                 className="w-full accent-[#e59d3a]"
               />
+              <button
+                type="button"
+                role="checkbox"
+                aria-checked={renderChunkDinamico}
+                data-sfx="latch"
+                onClick={onAlternarRenderChunkDinamico}
+                className={`mt-3 flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
+                  renderChunkDinamico
+                    ? 'border-[#f4c668]/65 bg-[#d98a2b]/14 hover:bg-[#d98a2b]/22'
+                    : 'border-slate-500/30 bg-[#232e3d]/85 hover:bg-[#2c3a4d]'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
+                    renderChunkDinamico
+                      ? 'border-[#f4c668] bg-[#e59d3a] text-[#141a22]'
+                      : 'border-slate-400/60 bg-[#141b24] text-transparent'
+                  }`}
+                >
+                  <Check className="h-3 w-3 stroke-[3]" />
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-100">
+                      Modo render de chunk dinâmico
+                    </span>
+                    <span
+                      className={`text-[10px] font-bold uppercase ${
+                        renderChunkDinamico ? 'text-[#f4c668]' : 'text-slate-400'
+                      }`}
+                    >
+                      {renderChunkDinamico ? 'Ativado' : 'Desativado'}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-[11px] leading-snug text-slate-300/90">
+                    Reduz automaticamente a distância dos chunks quando o FPS cai abaixo de 30 e restaura o alcance normal ao subir acima de 30 FPS.
+                  </p>
+                </div>
+              </button>
             </div>
 
             <div>
@@ -402,6 +458,114 @@ export function MenuPausa({
           >
             Fechar
           </button>
+        </div>
+      )}
+
+      {subTela === 'atalhos' && (
+        <div
+          className="flex max-h-[86vh] w-full max-w-xl flex-col rounded-2xl border-2 border-[#94a3b8]/35 bg-[#18202b] p-6 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mb-4 flex items-center justify-between border-b border-slate-500/25 pb-3">
+            <div className="flex items-center gap-2">
+              <Keyboard className="h-5 w-5 text-[#f4c668]" />
+              <h3 className="text-lg font-black text-white">Atalhos do Jogo</h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSubTela('principal')}
+              aria-label="Fechar atalhos"
+              className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="scroll-fino space-y-4 overflow-y-auto pr-1 text-xs">
+            {[
+              {
+                titulo: 'Movimentação e Combate',
+                itens: [
+                  { tecla: 'W A S D / Setas', desc: 'Andar, nadar e subir em escadas ou corda de gancho' },
+                  { tecla: 'Shift', desc: 'Correr' },
+                  { tecla: 'Espaço', desc: 'Pular (ou escalar parede baixa segurando W)' },
+                  { tecla: 'A + A / D + D', desc: 'Esquiva lateral em combate (duplo toque)' },
+                  { tecla: 'Clique esquerdo', desc: 'Atacar, atirar com arco, coletar, cavar ou interagir' },
+                  { tecla: 'Clique direito', desc: 'Defender com escudo (segurando) / cancelar ou fechar painel' },
+                ],
+              },
+              {
+                titulo: 'Menus e Exploração',
+                itens: [
+                  { tecla: 'Q', desc: 'Abrir ou fechar o Inventário e Equipamentos' },
+                  { tecla: 'F', desc: 'Abrir ou fechar o Menu de Criação de Itens' },
+                  { tecla: 'H', desc: 'Abrir ou fechar a Árvore de Habilidades' },
+                  { tecla: 'M', desc: 'Abrir ou fechar o Mapa Expandido' },
+                  { tecla: 'Esc', desc: 'Fechar menus abertos ou cancelar construção' },
+                ],
+              },
+              {
+                titulo: 'Barra Rápida e Itens',
+                itens: [
+                  { tecla: '1', desc: 'Alternar entre armas e ferramentas (slots A, B, C, D)' },
+                  { tecla: '2', desc: 'Alternar consumível (ou lançar 1º feitiço com cajado)' },
+                  { tecla: '3', desc: 'Lançar 2º feitiço com cajado equipado' },
+                  { tecla: '4', desc: 'Lançar 3º feitiço com cajado equipado' },
+                  { tecla: 'E', desc: 'Usar consumível ativo, corda com gancho ou feitiço ativo' },
+                  { tecla: 'L', desc: 'Equipar e acender ou apagar a Tocha na mão esquerda' },
+                ],
+              },
+              {
+                titulo: 'Modo Construção',
+                itens: [
+                  { tecla: 'C', desc: 'Entrar ou sair do Modo Construção' },
+                  { tecla: '1 a 5', desc: 'Selecionar diretamente o atalho de construção (1–5)' },
+                  { tecla: '3', desc: 'Alternar para o próximo item de construção equipado' },
+                  { tecla: 'V', desc: 'Alternar forma de construção (Parede / Plano / Escada)' },
+                  { tecla: 'T', desc: 'Ajustar altura da parede ou plano' },
+                ],
+              },
+              {
+                titulo: 'Modo Voo',
+                itens: [
+                  { tecla: 'Y', desc: 'Levantar voo (quando o Modo Voo estiver ativo)' },
+                  { tecla: 'G', desc: 'Pousar no solo durante o voo' },
+                ],
+              },
+            ].map((grupo) => (
+              <div
+                key={grupo.titulo}
+                className="rounded-xl border border-white/10 bg-[#101822]/90 p-3"
+              >
+                <h4 className="mb-2 text-[11px] font-bold tracking-[0.14em] text-[#f4c668] uppercase">
+                  {grupo.titulo}
+                </h4>
+                <div className="space-y-1.5">
+                  {grupo.itens.map((item) => (
+                    <div
+                      key={`${grupo.titulo}-${item.tecla}`}
+                      className="flex items-center justify-between gap-3 border-b border-white/5 pb-1.5 last:border-b-0 last:pb-0"
+                    >
+                      <span className="text-slate-200">{item.desc}</span>
+                      <kbd className="shrink-0 rounded-md border border-[#f4c668]/40 bg-[#1e2938] px-2 py-0.5 font-mono text-[11px] font-bold text-[#ffe3a3]">
+                        {item.tecla}
+                      </kbd>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-4 flex justify-end">
+            <button
+              type="button"
+              onClick={() => setSubTela('principal')}
+              className="rounded-xl border border-[#f4c668]/70 bg-[#2a3444] px-6 py-2 text-xs font-bold tracking-wide text-[#ffe3a3] uppercase transition hover:bg-[#354256]"
+            >
+              Fechar
+            </button>
+          </div>
         </div>
       )}
     </div>

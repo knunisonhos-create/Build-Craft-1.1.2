@@ -11,6 +11,7 @@
  */
 
 import * as THREE from 'three';
+import { TAMANHO_CHUNK } from '../tipos';
 import { clamp, smoothstep } from '../gen/ruido';
 import {
   HORA_INICIAL_JOGO,
@@ -551,6 +552,7 @@ export class ControladorCeuELuz {
   }
 
   private ultimoTamanhoMapa = 256;
+  private ultimoRaioChunksFog = 15;
 
   /**
    * Calibra o alcance da neblina linear para a câmera ativa e alterna visibilidade do céu 3D.
@@ -560,23 +562,31 @@ export class ControladorCeuELuz {
     this.ultimoTamanhoMapa = tamanhoMapa;
     this.grupoCeu.visible = ativo;
     if (ativo) {
-      this.fog.near = 96;
-      this.fog.far = Math.max(320, Math.min(540, tamanhoMapa * 0.72));
+      this.definirAlcanceFogChunks(this.ultimoRaioChunksFog, false);
     } else {
       this.fog.near = 1900;
       this.fog.far = 4200;
     }
   }
 
-  definirAlcanceFogVoo(voando: boolean): void {
+  definirAlcanceFogChunks(raioChunksEfetivo: number, voando = false): void {
+    if (!voando) {
+      this.ultimoRaioChunksFog = Math.max(4, raioChunksEfetivo);
+    }
     if (!this.modoFP) return;
     if (voando) {
       this.fog.near = 260;
-      this.fog.far = 760;
+      this.fog.far = Math.max(760, TAMANHO_CHUNK * (raioChunksEfetivo + 6));
     } else {
-      this.fog.near = 96;
-      this.fog.far = Math.max(320, Math.min(540, this.ultimoTamanhoMapa * 0.72));
+      const baseMapa = Math.max(320, Math.min(540, this.ultimoTamanhoMapa * 0.72));
+      const far = Math.max(baseMapa, TAMANHO_CHUNK * (this.ultimoRaioChunksFog + 2));
+      this.fog.far = far;
+      this.fog.near = Math.max(96, Math.round(far * 0.25));
     }
+  }
+
+  definirAlcanceFogVoo(voando: boolean): void {
+    this.definirAlcanceFogChunks(voando ? Math.max(30, this.ultimoRaioChunksFog) : this.ultimoRaioChunksFog, voando);
   }
 
   /**

@@ -34,41 +34,41 @@ export type IdArquivoSomMonstro =
 
 export const URLS_ARQUIVOS_MONSTROS: Record<IdArquivoSomMonstro, string> = {
   trilha_monstro_perto:
-    '/assets/aistudio/TRILHA_SONORA_SEMRPE_QUE_QUALQUER_MOSNTRO_ESTIVER_PRO_PERTO_c84e4e03.mp3',
+    '/assets/aistudio/TRILHA-SONORA-SEMRPE-QUE-QUALQUER-MOSNTRO-ESTIVER-PRO-PERTO_1095ca61.ogg',
   musica_combate_baixo:
-    '/assets/aistudio/MUSICA_DO_COMBATE_PRA_TOCAR_BAIXINHO_23ab4783.mp3',
+    '/assets/aistudio/MUSICA_DO_COMBATE_PRA_TOCAR_BAIXINHO_79331a73.ogg',
   var_troll_neve_cacto_pantano:
-    '/assets/aistudio/variso_sons_para_o_troll___mosntro_da_neve_cacto_e_monstro_do_pantano_66f13307.mp3',
+    '/assets/aistudio/variso-sons-para-o-troll-_-mosntro-da-neve-cacto-e-monstro-do-pantano_09409fcc.ogg',
   som_trol_grandes:
-    '/assets/aistudio/som_de_trol_por_perto_e_outros_monstros_grandes_23ddb6fd.mp3',
+    '/assets/aistudio/som-de-trol-por-perto-e-outros-monstros-grandes_8489f052.ogg',
   combate_bruxa:
-    '/assets/aistudio/combate_contrA_BRUXA_c68a69a8.mp3',
+    '/assets/aistudio/combate_contrA_BRUXA_cd177302.ogg',
   lobo_lobisomem_perto:
-    '/assets/aistudio/lobo_ou_loubsomen_por_perto_e0c79c9c.mp3',
+    '/assets/aistudio/lobo_ou_loubsomen_por_perto_0953d124.ogg',
   slime_negro:
-    '/assets/aistudio/slime_negro_23ddb6fd.mp3',
+    '/assets/aistudio/slime_negro_69c675cb.ogg',
   som_slime_combate:
-    '/assets/aistudio/som_do_slime_em_combate_f03a652c.mp3',
+    '/assets/aistudio/som-do-slime-em-combate_d6bfb769.ogg',
   ataque_insetoide:
-    '/assets/aistudio/ataqeu_de_incetoid_646289a8.mp3',
+    '/assets/aistudio/ataqeu_de_incetoid_18f7c684.ogg',
   som_monstro_inseto_perto:
-    '/assets/aistudio/som_de_monstro_inceto_por_perto_e_outros_95994732.mp3',
+    '/assets/aistudio/som-de-monstro-inceto-por-perto-e-outros_e51c0aae.ogg',
   crocodilo:
-    '/assets/aistudio/crocodilo_aebfb0ff.mp3',
+    '/assets/aistudio/crocodilo_792f7c3c.ogg',
   harpia:
-    '/assets/aistudio/harpia_b680d81b.mp3',
+    '/assets/aistudio/harpia_be0a59ad.ogg',
   varios_goblin:
-    '/assets/aistudio/varios_sons_para_o_goblin_79d83a9b.mp3',
+    '/assets/aistudio/varios-sons-para-o-goblin_45573f4f.ogg',
   demon_growl:
-    '/assets/aistudio/freesound_community-demon-growl-for-halloween-spooky-creepy-scary-monster-ghoul-ghost-sounds-100123_f6f5612e.mp3',
+    '/assets/aistudio/freesound_community-demon-growl-for-halloween-spooky-creepy-scary-monster-ghoul-ghost-sounds-100123_7bf9a81a.ogg',
   smeagol_sussurros:
-    '/assets/aistudio/freesound_community-smeagol-74365_32a1d64f.mp3',
+    '/assets/aistudio/freesound_community-smeagol-74365_3de4ac04.ogg',
   jogador_dano:
-    '/assets/aistudio/som_de_quando_o_jogador_sofre_dano_1342944e.mp3',
+    '/assets/aistudio/som-de-quando-o-jogador-sofre-dano_c00ecf61.ogg',
   criatura_morrendo:
-    '/assets/aistudio/somd_e_qualquer_criatura_morrendo_d54bdd21.mp3',
+    '/assets/aistudio/somd-e-qualquer-criatura-morrendo_9d8ddb6e.ogg',
   tiro_flecha:
-    '/assets/aistudio/tiro_de_flecha_a0d7a3f0.mp3',
+    '/assets/aistudio/tiro-de-flecha_422220d7.ogg',
 };
 
 /**
@@ -85,21 +85,21 @@ export interface NotaCompatibilidadeAudio {
 export const DIAGNOSTICO_AUDIOS_ENVIADOS: readonly NotaCompatibilidadeAudio[] = [
   {
     id: 'slime_negro',
-    tituloOriginal: 'slime negro.mp3',
+    tituloOriginal: 'slime negro.ogg',
     compativel: false,
     motivo:
-      'É exatamente o mesmo arquivo de áudio (mesmo conteúdo e hash) de "som de trol por perto e outros monstros grandes.mp3" — som de respingo na água seguido de rugido grave, que não combina com slime/gosma. Para Slime Azul e Gosma Sombria foi priorizado "som do slime em combate.mp3".',
+      'É exatamente o mesmo conteúdo sonoro de "som de trol por perto e outros monstros grandes.ogg" — som de respingo na água seguido de rugido grave, que não combina com slime/gosma. Para Slime Azul e Gosma Sombria foi priorizado "som do slime em combate.ogg".',
   },
   {
     id: 'som_monstro_inseto_perto',
-    tituloOriginal: 'som de monstro inceto por perto e outros.mp3',
+    tituloOriginal: 'som de monstro inceto por perto e outros.ogg',
     compativel: false,
     motivo:
-      'Apesar do título citar inseto, o áudio é um rosnado/rugido grave de fera peluda (parece urso/javali/lobisomem), sem estridulação ou zumbido de inseto. Funcionou muito bem para Javali Selvagem e Lobisomem; na Formiga Gigante foi acelerado o pitch para aproximar de estalido, usando "ataqeu de incetoid.mp3" nos golpes.',
+      'Apesar do título citar inseto, o áudio é um rosnado/rugido grave de fera peluda (parece urso/javali/lobisomem), sem estridulação ou zumbido de inseto. Funcionou muito bem para Javali Selvagem e Lobisomem; na Formiga Gigante foi acelerado o pitch para aproximar de estalido, usando "ataqeu de incetoid.ogg" nos golpes.',
   },
   {
     id: 'smeagol_sussurros',
-    tituloOriginal: 'freesound_community-smeagol-74365.mp3',
+    tituloOriginal: 'freesound_community-smeagol-74365.ogg',
     compativel: true,
     motivo:
       'São ~54 s de sussurros furtivos ("shhh..."); foi fatiado em trechos curtos (2–3,5 s) para a Ladra Arruaceira, Esqueleto Zumbi e Bruxa Sombria em proximidade.',

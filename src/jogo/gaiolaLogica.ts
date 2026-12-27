@@ -263,20 +263,29 @@ function consumirCarneDaMochilaOuBarra(
   return { inv: { ...inv, mochila }, consumiu: true };
 }
 
+export function resolverDiasCarneParaDomar(diasCustom?: number): number {
+  if (typeof diasCustom !== 'number' || !Number.isFinite(diasCustom)) {
+    return DIAS_CARNE_PARA_DOMAR;
+  }
+  return Math.max(1, Math.min(DIAS_CARNE_PARA_DOMAR, Math.round(diasCustom)));
+}
+
 /**
- * Alimenta com carne um animal hostil capturado na gaiola (máximo 1× por dia do mundo, por 3 dias).
+ * Alimenta com carne um animal hostil capturado na gaiola (máximo 1× por dia do mundo; padrão 3 dias, reduzido por Domador de Feras).
  */
 export function alimentarAnimalNaGaiola(
   gaiola: EstadoGaiolaDados,
   inv: EstadoInventario,
   diaAtual: number,
   carnePreferida?: TipoItemId,
+  diasNecessarios: number = DIAS_CARNE_PARA_DOMAR,
 ): {
   ok: boolean;
   gaiola: EstadoGaiolaDados;
   inv: EstadoInventario;
   mensagem: string;
 } {
+  const metaDias = resolverDiasCarneParaDomar(diasNecessarios);
   if (gaiola.estado !== 'capturada' || !gaiola.animalTipo) {
     return { ok: false, gaiola, inv, mensagem: 'Não há animal preso nesta gaiola.' };
   }
@@ -288,10 +297,10 @@ export function alimentarAnimalNaGaiola(
       mensagem: 'Este animal não precisa de doma — apenas animais hostis de médio porte viram pet.',
     };
   }
-  if (gaiola.domado || gaiola.diasAlimentado >= DIAS_CARNE_PARA_DOMAR) {
+  if (gaiola.domado || gaiola.diasAlimentado >= metaDias) {
     return {
       ok: false,
-      gaiola,
+      gaiola: { ...gaiola, domado: true },
       inv,
       mensagem: 'Este animal já está completamente domesticado! Recolha seu novo pet.',
     };
@@ -328,8 +337,8 @@ export function alimentarAnimalNaGaiola(
     };
   }
 
-  const novosDias = Math.min(DIAS_CARNE_PARA_DOMAR, gaiola.diasAlimentado + 1);
-  const domado = novosDias >= DIAS_CARNE_PARA_DOMAR;
+  const novosDias = Math.min(metaDias, gaiola.diasAlimentado + 1);
+  const domado = novosDias >= metaDias;
   const proximaGaiola: EstadoGaiolaDados = {
     ...gaiola,
     diasAlimentado: novosDias,
@@ -342,7 +351,7 @@ export function alimentarAnimalNaGaiola(
     gaiola: proximaGaiola,
     inv: rem.inv,
     mensagem: domado
-      ? `Dia ${novosDias}/${DIAS_CARNE_PARA_DOMAR}: o animal foi domesticado e virou um Pet!`
-      : `Alimentado com ${CATALOGO_ITENS[carneId].nome} (${novosDias}/${DIAS_CARNE_PARA_DOMAR} dias).`,
+      ? `Dia ${novosDias}/${metaDias}: o animal foi domesticado e virou um Pet!`
+      : `Alimentado com ${CATALOGO_ITENS[carneId].nome} (${novosDias}/${metaDias} dias).`,
   };
 }

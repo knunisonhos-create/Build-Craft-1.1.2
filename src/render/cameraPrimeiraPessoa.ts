@@ -205,6 +205,11 @@ export class ControladorPrimeiraPessoa {
   private energiaTravadaSobrevivencia = false;
   private multiplicadorRegenEnergia = 1;
   private multiplicadorVelocidade = 1;
+  private multiplicadorCustoEnergia = 1;
+  private multiplicadorDistanciaPulo = 1;
+  private multiplicadorSubirEncostas = 1;
+  private multiplicadorCustoNado = 1;
+  private emPulo = false;
   private pausaRegenEnergiaSeg = 0;
 
   private dashAtivo = false;
@@ -361,6 +366,7 @@ export class ControladorPrimeiraPessoa {
       this.duploToqueEsquiva = criarEstadoDuploToqueEsquiva();
       this.emitirImunidadeEsquiva(true);
       this.ganchoAtivo = false;
+      this.emPulo = false;
       this.voando = false;
       this.vooAlvo = 'solo';
       this.velVooY = 0;
@@ -452,6 +458,7 @@ export class ControladorPrimeiraPessoa {
       this.emitirEnergia(true);
     } else {
       this.voando = false;
+      this.emPulo = false;
       this.vooAlvo = 'solo';
       this.velVooY = 0;
       this.ultimoTileVooGx = Number.NaN;
@@ -469,6 +476,22 @@ export class ControladorPrimeiraPessoa {
 
   definirMultiplicadorVelocidade(mult: number): void {
     this.multiplicadorVelocidade = Number.isFinite(mult) && mult > 0 ? mult : 1;
+  }
+
+  definirMultiplicadorCustoEnergia(mult: number): void {
+    this.multiplicadorCustoEnergia = Number.isFinite(mult) && mult > 0 ? mult : 1;
+  }
+
+  definirMultiplicadorDistanciaPulo(mult: number): void {
+    this.multiplicadorDistanciaPulo = Number.isFinite(mult) && mult > 0 ? mult : 1;
+  }
+
+  definirMultiplicadorSubirEncostas(mult: number): void {
+    this.multiplicadorSubirEncostas = Number.isFinite(mult) && mult > 0 ? mult : 1;
+  }
+
+  definirMultiplicadorCustoNado(mult: number): void {
+    this.multiplicadorCustoNado = Number.isFinite(mult) && mult > 0 ? mult : 1;
   }
 
   obterEnergia(): number {
@@ -493,8 +516,9 @@ export class ControladorPrimeiraPessoa {
       return false;
     }
     if (custo <= 0) return true;
-    if (this.energia < custo) return false;
-    this.energia = Math.max(0, this.energia - custo);
+    const custoEf = custo * this.multiplicadorCustoEnergia;
+    if (this.energia < custoEf) return false;
+    this.energia = Math.max(0, this.energia - custoEf);
     if (pausaRegenSeg > 0) {
       this.pausaRegenEnergiaSeg = Math.max(this.pausaRegenEnergiaSeg, pausaRegenSeg);
     }
@@ -569,6 +593,7 @@ export class ControladorPrimeiraPessoa {
     this.duploToqueEsquiva = criarEstadoDuploToqueEsquiva();
     this.emitirImunidadeEsquiva(true);
     this.ganchoAtivo = false;
+    this.emPulo = false;
     this.dashAtivo = false;
     this.dashAlvoCombate = null;
     this.voando = false;
@@ -842,8 +867,8 @@ export class ControladorPrimeiraPessoa {
     baseFootY: number,
   ): boolean {
     const limite = this.noChao
-      ? baseFootY + 4.0 * ALTURA_LAJE + 0.08
-      : baseFootY + 2.5 * ALTURA_LAJE + 0.05;
+      ? baseFootY + 4.0 * this.multiplicadorSubirEncostas * ALTURA_LAJE + 0.08
+      : baseFootY + 2.5 * this.multiplicadorSubirEncostas * ALTURA_LAJE + 0.05;
 
     const dx = nx - oldX;
     const dz = nz - oldZ;
@@ -888,7 +913,7 @@ export class ControladorPrimeiraPessoa {
     _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
 
     const minSubida = ALTURA_PULO + 0.02;
-    const maxSubida = ALTURA_MAX_ESCALADA + 0.14;
+    const maxSubida = ALTURA_MAX_ESCALADA * this.multiplicadorSubirEncostas + 0.14;
     const distancias = [0.65, 0.95, 1.25];
 
     for (let k = 0; k < distancias.length; k++) {
@@ -914,6 +939,7 @@ export class ControladorPrimeiraPessoa {
         this.escAlvoFootY = Math.max(hAlvo, hFinal);
         this.velY = 0;
         this.noChao = false;
+        this.emPulo = false;
         // Escalada sempre consome toda a barra de energia
         this.energia = 0;
         this.emitirEnergia(true);
@@ -1007,6 +1033,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.emPulo = false;
         this.alturaInicioQueda = null;
         this.aplicarOrientacao();
       }
@@ -1042,6 +1069,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.emPulo = false;
         this.alturaInicioQueda = null;
       }
       return;
@@ -1058,7 +1086,7 @@ export class ControladorPrimeiraPessoa {
 
       if (segurandoSubir) {
         if (!this.energiaInfinita && !this.energiaTravadaSobrevivencia && this.energia > 0) {
-          this.energia = Math.max(0, this.energia - 5.0 * dtLim);
+          this.energia = Math.max(0, this.energia - 5.0 * this.multiplicadorCustoEnergia * dtLim);
           this.pausaRegenEnergiaSeg = Math.max(this.pausaRegenEnergiaSeg, 0.25);
           this.emitirEnergia();
         }
@@ -1130,6 +1158,7 @@ export class ControladorPrimeiraPessoa {
         this.posicao.y = this.eyeYAtual;
         this.velY = 0;
         this.noChao = true;
+        this.emPulo = false;
         this.alturaInicioQueda = null;
         this.ganchoAtivo = false;
         this.escRollOffset = 0;
@@ -1165,6 +1194,7 @@ export class ControladorPrimeiraPessoa {
         this.escadaAtiva = esc;
         this.velY = 0;
         this.noChao = false;
+        this.emPulo = false;
       }
     }
 
@@ -1177,6 +1207,7 @@ export class ControladorPrimeiraPessoa {
         this.escadaAtiva = null;
         this.velY = VEL_PULO * 0.78;
         this.noChao = false;
+        this.emPulo = true;
         this.posicao.x = clamp(this.posicao.x + esc.normalX * 0.14, this.limMinX, this.limMaxX);
         this.posicao.z = clamp(this.posicao.z + esc.normalZ * 0.14, this.limMinZ, this.limMaxZ);
       } else if (fwd < 0) {
@@ -1297,8 +1328,9 @@ export class ControladorPrimeiraPessoa {
     const naAgua = !this.voando && !emGelo && (naAguaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
     this.naAguaAtual = naAgua;
 
-    const emInclinacao3 = !this.voando && !naAgua && inclLajes >= 2.55 && inclLajes < 3.55;
-    const emInclinacao4 = !this.voando && !naAgua && inclLajes >= 3.55;
+    const inclEfetiva = inclLajes / this.multiplicadorSubirEncostas;
+    const emInclinacao3 = !this.voando && !naAgua && inclEfetiva >= 2.55 && inclEfetiva < 3.55;
+    const emInclinacao4 = !this.voando && !naAgua && inclEfetiva >= 3.55;
 
     // 2. Energia e velocidade efetiva (na água nunca corre; mover na água gasta energia como corrida)
     const mov = avaliarMovimentoEnergiaTerreno({
@@ -1309,6 +1341,8 @@ export class ControladorPrimeiraPessoa {
       querCorrer,
       energia: this.energia,
       dt: dtLim,
+      multCustoGlobal: this.multiplicadorCustoEnergia,
+      multCustoNado: this.multiplicadorCustoNado,
     });
     let gastandoEnergia = mov.gastandoEnergia;
     const correndo = mov.correndo;
@@ -1327,11 +1361,16 @@ export class ControladorPrimeiraPessoa {
     }
 
     // 3b. Pulo normal (Space): altura = 3 tiles, gasta energia (também impulsiona na água)
-    if (!this.voando && querPular && (this.noChao || naAgua) && this.energia >= CUSTO_ENERGIA_PULO * 0.45 && this.velY <= 0.25) {
+    const custoPulo =
+      CUSTO_ENERGIA_PULO *
+      this.multiplicadorCustoEnergia *
+      (naAgua ? this.multiplicadorCustoNado : 1);
+    if (!this.voando && querPular && (this.noChao || naAgua) && this.energia >= custoPulo * 0.45 && this.velY <= 0.25) {
       this.velY = naAgua ? VEL_PULO * 0.88 : VEL_PULO;
       this.noChao = false;
+      this.emPulo = true;
       if (!this.energiaInfinita && !this.modoVooPermitido) {
-        this.energia = Math.max(0, this.energia - CUSTO_ENERGIA_PULO);
+        this.energia = Math.max(0, this.energia - custoPulo);
         gastandoEnergia = true;
       }
     }
@@ -1366,6 +1405,10 @@ export class ControladorPrimeiraPessoa {
     let moveX = 0;
     let moveZ = 0;
     let dashAlvoAtualFrame: { uid?: number; x: number; y: number; z: number } | null = null;
+    const velHoriz =
+      !this.noChao && !this.voando && this.emPulo && !naAgua
+        ? vel * this.multiplicadorDistanciaPulo
+        : vel;
     if (this.dashAtivo) {
       this.dashTimer -= dtLim;
       const frac = Math.max(0, this.dashTimer / this.dashDuracao);
@@ -1394,21 +1437,21 @@ export class ControladorPrimeiraPessoa {
       // Física de gelo: baixo atrito e deslize contínuo mesmo quando nenhuma tecla está pressionada
       let desX = 0;
       let desZ = 0;
-      if (tentandoMover && vel > 0) {
+      if (tentandoMover && velHoriz > 0) {
         const mag = Math.hypot(fwd, strafe);
         const nf = fwd / mag;
         const ns = strafe / mag;
         _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
         _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-        const velGeloMax = vel * 1.18;
+        const velGeloMax = velHoriz * 1.18;
         desX = (_frente.x * nf + _direita.x * ns) * velGeloMax;
         desZ = (_frente.z * nf + _direita.z * ns) * velGeloMax;
       }
-      if (!this.noGeloAtual && tentandoMover && vel > 0) {
+      if (!this.noGeloAtual && tentandoMover && velHoriz > 0) {
         // Preserva imediatamente a velocidade de entrada ao pisar no gelo
         this.velGeloX = desX;
         this.velGeloZ = desZ;
-      } else if (tentandoMover && vel > 0) {
+      } else if (tentandoMover && velHoriz > 0) {
         const grip = 1 - Math.exp(-2.2 * dtLim);
         this.velGeloX += (desX - this.velGeloX) * grip;
         this.velGeloZ += (desZ - this.velGeloZ) * grip;
@@ -1434,19 +1477,19 @@ export class ControladorPrimeiraPessoa {
       moveZ = this.velGeloZ * dtLim;
     } else if (!this.noChao && !this.voando && !naAgua && (this.velGeloX !== 0 || this.velGeloZ !== 0)) {
       // Saltou de cima do gelo: mantém embalo horizontal no ar
-      if (tentandoMover && vel > 0) {
+      if (tentandoMover && velHoriz > 0) {
         const mag = Math.hypot(fwd, strafe);
         const nf = fwd / mag;
         const ns = strafe / mag;
         _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
         _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
         const gripAr = 1 - Math.exp(-1.5 * dtLim);
-        this.velGeloX += ((_frente.x * nf + _direita.x * ns) * vel - this.velGeloX) * gripAr;
-        this.velGeloZ += ((_frente.z * nf + _direita.z * ns) * vel - this.velGeloZ) * gripAr;
+        this.velGeloX += ((_frente.x * nf + _direita.x * ns) * velHoriz - this.velGeloX) * gripAr;
+        this.velGeloZ += ((_frente.z * nf + _direita.z * ns) * velHoriz - this.velGeloZ) * gripAr;
       }
       moveX = this.velGeloX * dtLim;
       moveZ = this.velGeloZ * dtLim;
-    } else if (tentandoMover && vel > 0) {
+    } else if (tentandoMover && velHoriz > 0) {
       this.velGeloX = 0;
       this.velGeloZ = 0;
       const mag = Math.hypot(fwd, strafe);
@@ -1454,8 +1497,8 @@ export class ControladorPrimeiraPessoa {
       strafe /= mag;
       _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      moveX = (_frente.x * fwd + _direita.x * strafe) * vel * dtLim;
-      moveZ = (_frente.z * fwd + _direita.z * strafe) * vel * dtLim;
+      moveX = (_frente.x * fwd + _direita.x * strafe) * velHoriz * dtLim;
+      moveZ = (_frente.z * fwd + _direita.z * strafe) * velHoriz * dtLim;
     } else if (emInclinacao4 && this.noChao) {
       this.velGeloX = 0;
       this.velGeloZ = 0;
@@ -1670,6 +1713,7 @@ export class ControladorPrimeiraPessoa {
           this.voando = false;
           this.vooAlvo = 'solo';
           this.noChao = true;
+          this.emPulo = false;
           this.naAguaAtual = naAguaNova;
         }
       }
@@ -1677,6 +1721,7 @@ export class ControladorPrimeiraPessoa {
       // Acompanha suavemente rampas, descidas e degraus construídos sem ficar "flutuando"
       this.footY = pisoFinal;
       this.velY = 0;
+      this.emPulo = false;
     } else {
       const grav = naAguaNova ? GRAVIDADE * 0.42 : GRAVIDADE;
       this.velY -= grav * dtLim;
@@ -1685,6 +1730,7 @@ export class ControladorPrimeiraPessoa {
         this.footY = pisoFinal;
         this.velY = 0;
         this.noChao = true;
+        this.emPulo = false;
         this.avaliarDanoQueda(pisoFinal, naAguaNova);
       } else {
         this.noChao = false;
@@ -1694,7 +1740,10 @@ export class ControladorPrimeiraPessoa {
           this.alturaInicioQueda = this.footY;
         }
         // Entrar na água no meio da queda já amortece o impacto
-        if (naAguaNova) this.alturaInicioQueda = this.footY;
+        if (naAguaNova) {
+          this.alturaInicioQueda = this.footY;
+          if (this.velY <= 0) this.emPulo = false;
+        }
       }
     }
 
@@ -1803,7 +1852,7 @@ export class ControladorPrimeiraPessoa {
       this.duploToqueEsquiva = criarEstadoDuploToqueEsquiva();
     }
     if (!e.repeat && this.modoVooPermitido) {
-      if (e.code === 'KeyH') {
+      if (e.code === 'KeyY') {
         if (!this.voando) {
           this.voando = true;
           this.velVooY = 0;
@@ -1813,6 +1862,7 @@ export class ControladorPrimeiraPessoa {
         this.ultimoTileVooGx = Number.NaN;
         this.ultimoTileVooGz = Number.NaN;
         this.noChao = false;
+        this.emPulo = false;
         this.velY = 0;
         this.alturaInicioQueda = null;
         this.subindoEscada = false;
@@ -2043,6 +2093,7 @@ export class ControladorPrimeiraPessoa {
     this.dashAtivo = false;
     this.velY = 0;
     this.noChao = false;
+    this.emPulo = false;
     this.alturaInicioQueda = null;
     return true;
   }

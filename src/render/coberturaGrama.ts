@@ -858,6 +858,8 @@ export class CoberturaGrama {
     return im;
   }
 
+  private ultimoMaxDistSq = -1;
+
   atualizar(
     tempo: number,
     ventoX: number,
@@ -867,6 +869,7 @@ export class CoberturaGrama {
     alvoX = 0,
     alvoZ = 0,
     emPrimeiraPessoa = false,
+    raioMaxBlocos = TAMANHO_CHUNK * 6.5,
   ): void {
     this.grupo.visible = visivel;
     if (!visivel) return;
@@ -874,17 +877,19 @@ export class CoberturaGrama {
     this.uniforms.uVentoDir.value.set(ventoX, ventoZ);
     this.uniforms.uVentoAtivo.value = animar ? 1 : 0;
 
+    const maxDistSq = Math.max(TAMANHO_CHUNK * 1.5, raioMaxBlocos) ** 2;
     const dxVis = alvoX - this.ultimoVisX;
     const dzVis = alvoZ - this.ultimoVisZ;
     if (
       emPrimeiraPessoa !== this.ultimoVisFP ||
+      maxDistSq !== this.ultimoMaxDistSq ||
       Number.isNaN(dxVis) ||
       dxVis * dxVis + dzVis * dzVis > 4
     ) {
       this.ultimoVisX = alvoX;
       this.ultimoVisZ = alvoZ;
       this.ultimoVisFP = emPrimeiraPessoa;
-      const maxDistSq = (TAMANHO_CHUNK * 6.5) ** 2;
+      this.ultimoMaxDistSq = maxDistSq;
       for (let i = 0; i < this.meshes.length; i++) {
         const m = this.meshes[i];
         if (!emPrimeiraPessoa) {
