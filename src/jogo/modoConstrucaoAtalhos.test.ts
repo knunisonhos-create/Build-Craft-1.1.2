@@ -98,15 +98,67 @@ test('equipar e desequipar itens posicionáveis nos atalhos de construção sem 
 });
 
 test('todas as estações, escadas e blocos são posicionáveis; recursos comuns não', () => {
-  for (const id of ['mesa_artesanato', 'mesa_encantamento', 'bancada_culinaria', 'forja_cobre', 'forja_ferro', 'forno_tijolos', 'forno_tijolos_profissional', 'saco_dormir', 'fogueira', 'bau_madeira', 'casa_pequena_madeira', 'escada_madeira_amarrada', 'tijolo_argila', 'tijolo_barro', 'bloco_pedra', 'tabua_madeira'] as TipoItemId[]) {
+  const novasEstacoes: TipoItemId[] = [
+    'barril_fermentacao',
+    'bancada_alquimia',
+    'bancada_magia',
+    'coletor_agua',
+    'colmeia',
+    'galinheiro',
+    'cerca_espinhos',
+    'torre_vigia',
+    'braseiro',
+    'altar_lunar',
+    'mesa_cartografia',
+    'caixa_fria',
+    'totem_ossos',
+    'cama_peles',
+    'armadilha_pegajosa',
+  ];
+  for (const id of [
+    'mesa_artesanato',
+    'mesa_encantamento',
+    'bancada_culinaria',
+    'forja_cobre',
+    'forja_ferro',
+    'forno_tijolos',
+    'forno_tijolos_profissional',
+    'saco_dormir',
+    'fogueira',
+    'bau_madeira',
+    'casa_pequena_madeira',
+    'tenda_grande',
+    'gaiola_grande',
+    ...novasEstacoes,
+    'escada_madeira_amarrada',
+    'tijolo_argila',
+    'tijolo_barro',
+    'bloco_pedra',
+    'tabua_madeira',
+  ] as TipoItemId[]) {
     assert.equal(ehItemPosicionavelConstrucao(id), true, id);
   }
-  for (const id of ['mesa_artesanato', 'mesa_encantamento', 'bancada_culinaria', 'forja_cobre', 'forja_ferro', 'forno_tijolos', 'forno_tijolos_profissional', 'saco_dormir', 'fogueira', 'bau_madeira', 'casa_pequena_madeira'] as TipoItemId[]) {
+  for (const id of [
+    'mesa_artesanato',
+    'mesa_encantamento',
+    'bancada_culinaria',
+    'forja_cobre',
+    'forja_ferro',
+    'forno_tijolos',
+    'forno_tijolos_profissional',
+    'saco_dormir',
+    'fogueira',
+    'bau_madeira',
+    'casa_pequena_madeira',
+    'tenda_grande',
+    'gaiola_grande',
+    ...novasEstacoes,
+  ] as TipoItemId[]) {
     assert.equal(ehEstacaoPosicionavel(id), true, id);
   }
   assert.equal(ehEstacaoPosicionavel('tijolo_argila'), false);
   assert.equal(ehItemPosicionavelConstrucao('madeira'), false);
-  assert.equal(ITENS_POSICIONAVEIS_CONSTRUCAO.length, 16);
+  assert.equal(ITENS_POSICIONAVEIS_CONSTRUCAO.length, 33);
 });
 
 test('posicionar consome 1 do atalho (nunca infinito) e limpa o atalho quando chega a 0', () => {

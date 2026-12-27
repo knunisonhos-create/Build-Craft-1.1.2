@@ -2479,6 +2479,21 @@ export class EngineIlha {
         casa_pequena_madeira: [4.5, 4.3, 4.5],
         tenda_grande: [2.9, 2.35, 3.4],
         gaiola_grande: [3.0, 1.35, 3.0],
+        barril_fermentacao: [0.95, 1.05, 0.95],
+        bancada_alquimia: [1.55, 1.15, 0.9],
+        bancada_magia: [1.5, 1.25, 1.05],
+        coletor_agua: [1.15, 1.0, 1.15],
+        colmeia: [0.9, 1.2, 0.85],
+        galinheiro: [2.0, 1.7, 1.65],
+        cerca_espinhos: [2.2, 1.25, 0.45],
+        torre_vigia: [2.1, 4.4, 2.1],
+        braseiro: [0.95, 1.25, 0.95],
+        altar_lunar: [1.75, 1.65, 1.75],
+        mesa_cartografia: [1.55, 1.0, 1.0],
+        caixa_fria: [1.22, 0.9, 0.9],
+        totem_ossos: [1.0, 2.1, 0.6],
+        cama_peles: [1.2, 0.55, 2.05],
+        armadilha_pegajosa: [1.4, 0.25, 1.4],
       };
       const [w, h, d] = dims[tipo as TipoEstacaoPosicionavel];
       const mat = new THREE.MeshBasicMaterial({
@@ -2593,9 +2608,20 @@ export class EngineIlha {
       ]);
     } else {
       this.forjas.adicionarForja(id, tipo, x, y, z, yaw);
-      this.colisaoProps.registrarCilindros(`forja_${id}`, [
-        { x, z, yBase: y, altura: 1.8, raio: 0.92 },
-      ]);
+      if (tipo !== 'armadilha_pegajosa' && tipo !== 'cama_peles') {
+        const raioCol =
+          tipo === 'torre_vigia'
+            ? 1.08
+            : tipo === 'galinheiro'
+              ? 0.95
+              : tipo === 'colmeia' || tipo === 'barril_fermentacao' || tipo === 'coletor_agua' || tipo === 'braseiro' || tipo === 'totem_ossos'
+                ? 0.56
+                : 0.86;
+        const altCol = tipo === 'torre_vigia' ? 4.2 : 1.8;
+        this.colisaoProps.registrarCilindros(`forja_${id}`, [
+          { x, z, yBase: y, altura: altCol, raio: raioCol },
+        ]);
+      }
     }
     this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, id, x, z, yaw)]);
   }
@@ -3169,20 +3195,27 @@ export class EngineIlha {
     this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
       { x: fx, z: fz, yBase: am.altura, altura: 1.8, raio: 0.92 },
     ]);
-    if (tipo !== 'barril_fermentacao' && tipo !== 'bancada_alquimia' && tipo !== 'bancada_magia') {
-      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, forjaId, fx, fz, yawForja)]);
-    }
+    this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, forjaId, fx, fz, yawForja)]);
     return { x: fx, y: am.altura, z: fz, yaw: yawForja };
   }
 
   restaurarForja(forjaId: string, tipo: TipoForja, x: number, y: number, z: number, yaw: number): void {
     this.forjas.adicionarForja(forjaId, tipo, x, y, z, yaw);
-    this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
-      { x, z, yBase: y, altura: 1.8, raio: 0.92 },
-    ]);
-    if (tipo !== 'barril_fermentacao' && tipo !== 'bancada_alquimia' && tipo !== 'bancada_magia') {
-      this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, forjaId, x, z, yaw)]);
+    if (tipo !== 'armadilha_pegajosa' && tipo !== 'cama_peles') {
+      const raioCol =
+        tipo === 'torre_vigia'
+          ? 1.08
+          : tipo === 'galinheiro'
+            ? 0.95
+            : tipo === 'colmeia' || tipo === 'barril_fermentacao' || tipo === 'coletor_agua' || tipo === 'braseiro' || tipo === 'totem_ossos'
+              ? 0.56
+              : 0.86;
+      const altCol = tipo === 'torre_vigia' ? 4.2 : 1.8;
+      this.colisaoProps.registrarCilindros(`forja_${forjaId}`, [
+        { x, z, yBase: y, altura: altCol, raio: raioCol },
+      ]);
     }
+    this.registrarZonasConstrucao([criarZonaEstacaoConstrucao(tipo, forjaId, x, z, yaw)]);
   }
 
   exportarEstadoColeta(): {
@@ -7604,7 +7637,7 @@ export class EngineIlha {
       camZFrame,
     );
     this.fornos.atualizar(this.tempoAcumulado, animar);
-    if (animar) this.forjas.atualizar(this.tempoAcumulado);
+    if (animar) this.forjas.atualizar(this.tempoAcumulado, this.cameraFP.posicao);
     if (this.golpesPendentes.length > 0) {
       for (let i = this.golpesPendentes.length - 1; i >= 0; i--) {
         const g = this.golpesPendentes[i];

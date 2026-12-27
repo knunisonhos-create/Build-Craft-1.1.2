@@ -26,7 +26,33 @@ export type TipoForja =
   | 'barril_fermentacao'
   | 'bancada_alquimia'
   | 'bancada_magia'
-  | 'forno_tijolos_profissional';
+  | 'forno_tijolos_profissional'
+  | 'coletor_agua'
+  | 'colmeia'
+  | 'galinheiro'
+  | 'cerca_espinhos'
+  | 'torre_vigia'
+  | 'braseiro'
+  | 'altar_lunar'
+  | 'mesa_cartografia'
+  | 'caixa_fria'
+  | 'totem_ossos'
+  | 'cama_peles'
+  | 'armadilha_pegajosa';
+
+export function ehEstacaoFabricacao(tipo: TipoForja): boolean {
+  return (
+    tipo === 'forja_cobre' ||
+    tipo === 'forja_ferro' ||
+    tipo === 'mesa_artesanato' ||
+    tipo === 'mesa_encantamento' ||
+    tipo === 'bancada_culinaria' ||
+    tipo === 'barril_fermentacao' ||
+    tipo === 'bancada_alquimia' ||
+    tipo === 'bancada_magia' ||
+    tipo === 'forno_tijolos_profissional'
+  );
+}
 
 export interface ReceitaForja {
   id: string;
@@ -3184,7 +3210,9 @@ export function obterReceitasForja(tipo: TipoForja): ReceitaForja[] {
   if (tipo === 'bancada_culinaria' || tipo === 'bancada_alquimia') return RECEITAS_BANCADA_CULINARIA;
   if (tipo === 'barril_fermentacao') return RECEITAS_BARRIL_FERMENTACAO;
   if (tipo === 'bancada_magia') return RECEITAS_BANCADA_MAGIA;
-  return tipo === 'forja_cobre' ? RECEITAS_FORJA_COBRE : RECEITAS_FORJA_FERRO;
+  if (tipo === 'forja_cobre') return RECEITAS_FORJA_COBRE;
+  if (tipo === 'forja_ferro') return RECEITAS_FORJA_FERRO;
+  return [];
 }
 
 export function podeFabricarNaForja(

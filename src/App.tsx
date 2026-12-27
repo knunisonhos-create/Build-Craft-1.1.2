@@ -1593,11 +1593,20 @@ export default function App() {
                     : { ...prev, fome: fomeFinal, sono: sonoFinal };
                 if (cruzouAmanhecer) {
                   // Produção diária fixa (REGRAS_OTIMIZACAO.md): Colmeia -> 1 mel; Galinheiro -> 1 ovo.
-                  if (contarItemNaMochila(proxInv, 'colmeia') > 0) {
+                  const estacoesColocadas = Object.values(forjasRef.current);
+                  const temColmeia =
+                    contarItemNaMochila(proxInv, 'colmeia') > 0 ||
+                    obterQtdConstrucaoNoAtalho(proxInv, 'colmeia') > 0 ||
+                    estacoesColocadas.some((f) => f.tipo === 'colmeia');
+                  if (temColmeia) {
                     const addMel = adicionarItemNaMochila(proxInv, 'mel_silvestre', 1);
                     if (addMel.adicionados > 0) proxInv = addMel.inv;
                   }
-                  if (contarItemNaMochila(proxInv, 'galinheiro') > 0) {
+                  const temGalinheiro =
+                    contarItemNaMochila(proxInv, 'galinheiro') > 0 ||
+                    obterQtdConstrucaoNoAtalho(proxInv, 'galinheiro') > 0 ||
+                    estacoesColocadas.some((f) => f.tipo === 'galinheiro');
+                  if (temGalinheiro) {
                     const addOvo = adicionarItemNaMochila(proxInv, 'ovo', 1);
                     if (addOvo.adicionados > 0) proxInv = addOvo.inv;
                   }
@@ -5663,18 +5672,7 @@ export default function App() {
                       : ''
                   }`}
                 {alvoMira.tipo === 'forja' && (() => {
-                  const nomeEst =
-                    alvoMira.forjaTipo === 'forja_ferro'
-                      ? 'Forja de Ferro'
-                      : alvoMira.forjaTipo === 'mesa_artesanato'
-                        ? 'Mesa de Artesanato'
-                        : alvoMira.forjaTipo === 'mesa_encantamento'
-                          ? 'Mesa de Encantamento'
-                          : alvoMira.forjaTipo === 'bancada_culinaria'
-                            ? 'Bancada Culinária'
-                            : alvoMira.forjaTipo === 'forno_tijolos_profissional'
-                              ? 'Forno de Tijolos Profissional'
-                              : 'Forja de Cobre';
+                  const nomeEst = CATALOGO_ITENS[alvoMira.forjaTipo]?.nome ?? 'Estação';
                   const prontosEst = contarProntosEstacao(forjas[alvoMira.forjaId]?.prontosPorItem);
                   return `Clique esquerdo: Abrir ${nomeEst}${
                     prontosEst > 0 ? ` (${prontosEst} pronto${prontosEst > 1 ? 's' : ''})` : ''

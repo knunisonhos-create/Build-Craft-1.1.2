@@ -211,6 +211,36 @@ export function criarZonaEstacaoConstrucao(
       return criarZonaCaixaRotacionada(x, z, 1.55, 1.85, yaw, `estacao:tenda_grande:${id}`);
     case 'gaiola_grande':
       return criarZonaCirculo(x, z, 1.6, `estacao:gaiola_grande:${id}`);
+    case 'barril_fermentacao':
+      return criarZonaCirculo(x, z, 0.65, `forja:${id}`);
+    case 'bancada_alquimia':
+      return criarZonaCaixaRotacionada(x, z, 0.9, 0.58, yaw, `forja:${id}`);
+    case 'bancada_magia':
+      return criarZonaCaixaRotacionada(x, z, 0.92, 0.62, yaw, `forja:${id}`);
+    case 'coletor_agua':
+      return criarZonaCirculo(x, z, 0.72, `forja:${id}`);
+    case 'colmeia':
+      return criarZonaCaixaRotacionada(x, z, 0.62, 0.58, yaw, `forja:${id}`);
+    case 'galinheiro':
+      return criarZonaCaixaRotacionada(x, z, 1.1, 0.92, yaw, `forja:${id}`);
+    case 'cerca_espinhos':
+      return criarZonaCaixaRotacionada(x, z, 1.25, 0.35, yaw, `forja:${id}`);
+    case 'torre_vigia':
+      return criarZonaCaixaRotacionada(x, z, 1.18, 1.18, yaw, `forja:${id}`);
+    case 'braseiro':
+      return criarZonaCirculo(x, z, 0.65, `forja:${id}`);
+    case 'altar_lunar':
+      return criarZonaCirculo(x, z, 0.98, `forja:${id}`);
+    case 'mesa_cartografia':
+      return criarZonaCaixaRotacionada(x, z, 0.92, 0.62, yaw, `forja:${id}`);
+    case 'caixa_fria':
+      return criarZonaCaixaRotacionada(x, z, 0.7, 0.56, yaw, `forja:${id}`);
+    case 'totem_ossos':
+      return criarZonaCirculo(x, z, 0.58, `forja:${id}`);
+    case 'cama_peles':
+      return criarZonaCaixaRotacionada(x, z, 0.72, 1.15, yaw, `forja:${id}`);
+    case 'armadilha_pegajosa':
+      return criarZonaCirculo(x, z, 0.78, `forja:${id}`);
   }
 }
 

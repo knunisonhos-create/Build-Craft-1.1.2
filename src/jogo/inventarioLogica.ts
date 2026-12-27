@@ -418,7 +418,22 @@ export type TipoEstacaoPosicionavel =
   | 'bau_madeira'
   | 'casa_pequena_madeira'
   | 'tenda_grande'
-  | 'gaiola_grande';
+  | 'gaiola_grande'
+  | 'barril_fermentacao'
+  | 'bancada_alquimia'
+  | 'bancada_magia'
+  | 'coletor_agua'
+  | 'colmeia'
+  | 'galinheiro'
+  | 'cerca_espinhos'
+  | 'torre_vigia'
+  | 'braseiro'
+  | 'altar_lunar'
+  | 'mesa_cartografia'
+  | 'caixa_fria'
+  | 'totem_ossos'
+  | 'cama_peles'
+  | 'armadilha_pegajosa';
 
 /** Qualquer item que pode ser equipado no atalho de construção e posicionado pelo modo construção (tecla C). */
 export type TipoItemConstrucao = TipoBlocoConstrucao | TipoEstacaoPosicionavel;
@@ -442,6 +457,21 @@ export const ITENS_POSICIONAVEIS_CONSTRUCAO: readonly TipoItemConstrucao[] = [
   'casa_pequena_madeira',
   'tenda_grande',
   'gaiola_grande',
+  'barril_fermentacao',
+  'bancada_alquimia',
+  'bancada_magia',
+  'coletor_agua',
+  'colmeia',
+  'galinheiro',
+  'cerca_espinhos',
+  'torre_vigia',
+  'braseiro',
+  'altar_lunar',
+  'mesa_cartografia',
+  'caixa_fria',
+  'totem_ossos',
+  'cama_peles',
+  'armadilha_pegajosa',
 ];
 
 export const ESTACOES_POSICIONAVEIS_CONSTRUCAO: readonly TipoEstacaoPosicionavel[] = [
@@ -458,6 +488,21 @@ export const ESTACOES_POSICIONAVEIS_CONSTRUCAO: readonly TipoEstacaoPosicionavel
   'casa_pequena_madeira',
   'tenda_grande',
   'gaiola_grande',
+  'barril_fermentacao',
+  'bancada_alquimia',
+  'bancada_magia',
+  'coletor_agua',
+  'colmeia',
+  'galinheiro',
+  'cerca_espinhos',
+  'torre_vigia',
+  'braseiro',
+  'altar_lunar',
+  'mesa_cartografia',
+  'caixa_fria',
+  'totem_ossos',
+  'cama_peles',
+  'armadilha_pegajosa',
 ];
 
 export function ehItemPosicionavelConstrucao(id: TipoItemId | null | undefined): id is TipoItemConstrucao {
