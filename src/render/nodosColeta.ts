@@ -85,6 +85,9 @@ function dimensoesHitboxNodo(tipo: TipoProp, escala: number): { raio: number; al
   if (tipo === 'cristal_sombrio') {
     return { raio: 0.98 * escala, altura: 1.65 * escala };
   }
+  if (tipo === 'tronco') {
+    return { raio: 0.56 * escala, altura: 0.5 * escala };
+  }
   // Árvores
   return { raio: 0.68, altura: 3.8 };
 }
@@ -591,7 +594,21 @@ export class GerenciadorNodosColeta {
     direcao: THREE.Vector3,
     alcance = 3.9,
   ): NodoColetaAtivo | null {
+    return this.buscarNodoAlvoComDistancia(origem, direcao, alcance)?.nodo ?? null;
+  }
+
+  buscarNodoAlvoComDistancia(
+    origem: THREE.Vector3,
+    direcao: THREE.Vector3,
+    alcance = 3.9,
+  ): { nodo: NodoColetaAtivo; dist: number } | null {
     if (this.porId.size === 0) return null;
+    const lenDir = direcao.length();
+    if (lenDir < 1e-5) return null;
+    const dxN = direcao.x / lenDir;
+    const dyN = direcao.y / lenDir;
+    const dzN = direcao.z / lenDir;
+
     let melhor: NodoColetaAtivo | null = null;
     let melhorDist = alcance;
     const alcanceBusca = alcance + 1.5;
@@ -614,12 +631,12 @@ export class GerenciadorNodosColeta {
           const vx = cxN - origem.x;
           const vy = cyN - origem.y;
           const vz = czN - origem.z;
-          const proj = vx * direcao.x + vy * direcao.y + vz * direcao.z;
+          const proj = vx * dxN + vy * dyN + vz * dzN;
           if (proj < 0.25 || proj > melhorDist) continue;
 
-          const px = origem.x + direcao.x * proj - cxN;
-          const py = origem.y + direcao.y * proj - cyN;
-          const pz = origem.z + direcao.z * proj - czN;
+          const px = origem.x + dxN * proj - cxN;
+          const py = origem.y + dyN * proj - cyN;
+          const pz = origem.z + dzN * proj - czN;
 
           const distHoriz = Math.hypot(px, pz);
           if (distHoriz <= nodo.raio + 0.38 && Math.abs(py) <= nodo.altura * 0.72 + 0.45) {
@@ -629,7 +646,7 @@ export class GerenciadorNodosColeta {
         }
       }
     }
-    return melhor;
+    return melhor ? { nodo: melhor, dist: melhorDist } : null;
   }
 
   /**

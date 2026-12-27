@@ -102,6 +102,9 @@ const PROPS_ROCHA = new Set<TipoProp>([
 const PROPS_ARVORE = new Set<TipoProp>([
   'arvore_temperada',
   'arvore_carvalho',
+  'arvore_nobre',
+  'arvore_outonal',
+  'arvore_salgueiro',
   'pinheiro',
   'pinheiro_neve',
   'betula',
@@ -536,6 +539,28 @@ export class RecursosChao {
     }
   }
 
+  /** Remove e libera apenas pedregulhos e gravetos da janela inicial, preservando chunks já em streaming e drops. */
+  limparItensChaoJanelaInicial(preservarColetados = true): void {
+    if (this.meshPedregulhos) {
+      this.grupo.remove(this.meshPedregulhos);
+      this.meshPedregulhos.dispose();
+      this.meshPedregulhos = null;
+    }
+    if (this.meshGravetos) {
+      this.grupo.remove(this.meshGravetos);
+      this.meshGravetos.dispose();
+      this.meshGravetos = null;
+    }
+    for (const [id, it] of this.itens.entries()) {
+      if (!it.chaveColeta.startsWith('j:')) continue;
+      this.removerItemDaGrade(it);
+      this.itens.delete(id);
+    }
+    if (!preservarColetados) {
+      this.coletadosChunk.clear();
+    }
+  }
+
   private estaEmAreaSemRecursos(x: number, z: number): boolean {
     return pontoEmZonasConstrucao(this.areasSemRecursos, x, z);
   }
@@ -611,7 +636,7 @@ export class RecursosChao {
     preservarColetados = false,
   ): void {
     if (preservarColetados) {
-      this.limparItensChao(true);
+      this.limparItensChaoJanelaInicial(true);
     } else {
       this.limpar(false);
     }

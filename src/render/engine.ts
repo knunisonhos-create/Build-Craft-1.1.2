@@ -163,6 +163,7 @@ import {
   ehFoice,
   obterExtrasVisuaisArvore,
   obterInfoNodoColeta,
+  selecionarAlvoInteracaoColeta,
   type DropColeta,
   type TipoForja,
 } from '../jogo/recursosForjasLogica';
@@ -3797,44 +3798,45 @@ export class EngineIlha {
       }
     }
 
-    // Se o jogador está segurando machado, picareta ou martelo e mirando em uma árvore/rocha/veio,
-    // prioriza acertar o nodo em vez de arrancar mato ou pegar pedregulho no chão!
-    const defTool = this.armaEquipadaAtual ? CATALOGO_ITENS[this.armaEquipadaAtual] : null;
-    const segurandoFerramentaPesada =
-      defTool?.tipoFerramenta === 'machado' ||
-      defTool?.tipoFerramenta === 'picareta' ||
-      defTool?.tipoFerramenta === 'martelo';
-    const alvoNodo = emCombateClique ? null : this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 4.3);
+    const alvoNodoRes = emCombateClique ? null : this.nodosColeta.buscarNodoAlvoComDistancia(raioOrig, raioDir, 4.3);
+    const alvoRec = emCombateClique ? null : this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
+    const alvoGrama = emCombateClique ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
+    const alvoEscolhido = emCombateClique
+      ? null
+      : selecionarAlvoInteracaoColeta({
+          ferramentaEquipada: this.armaEquipadaAtual,
+          distRecurso: alvoRec?.dist ?? null,
+          distGrama: alvoGrama?.dist ?? null,
+          nodoTipo: alvoNodoRes?.nodo.tipo ?? null,
+          distNodo: alvoNodoRes?.dist ?? null,
+        });
 
-    if (!emCombateClique && (!segurandoFerramentaPesada || !alvoNodo)) {
-      const alvoRec = this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
-      if (alvoRec) {
-        const aceito = this.callbacks.onColetarRecursoChao
-          ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
-          : true;
-        if (aceito) {
-          this.maoColetandoFP?.disparar();
-          this.recursosChao.coletarRecurso(alvoRec.id);
-          this.ultimoCheckMiraMs = 0;
-        }
-        return true;
+    if (alvoEscolhido === 'recurso' && alvoRec) {
+      const aceito = this.callbacks.onColetarRecursoChao
+        ? this.callbacks.onColetarRecursoChao(alvoRec.subtipo)
+        : true;
+      if (aceito) {
+        this.maoColetandoFP?.disparar();
+        this.recursosChao.coletarRecurso(alvoRec.id);
+        this.ultimoCheckMiraMs = 0;
       }
-
-      const alvoGrama = this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
-      if (alvoGrama) {
-        const aceito = this.callbacks.onColetarGrama
-          ? this.callbacks.onColetarGrama()
-          : true;
-        if (aceito) {
-          this.maoColetandoFP?.disparar();
-          this.coberturaGrama.coletarGrama(alvoGrama.id);
-          this.ultimoCheckMiraMs = 0;
-        }
-        return true;
-      }
+      return true;
     }
 
-    // 2c. Coleta ativa em árvores, rochas grandes, veios de minério e arbustos (incluindo espinhos)
+    if (alvoEscolhido === 'grama' && alvoGrama) {
+      const aceito = this.callbacks.onColetarGrama
+        ? this.callbacks.onColetarGrama()
+        : true;
+      if (aceito) {
+        this.maoColetandoFP?.disparar();
+        this.coberturaGrama.coletarGrama(alvoGrama.id);
+        this.ultimoCheckMiraMs = 0;
+      }
+      return true;
+    }
+
+    // 2c. Coleta ativa em árvores, rochas grandes, veios de minério, pedras soltas, ervas, juncos e arbustos
+    const alvoNodo = alvoEscolhido === 'nodo' ? (alvoNodoRes?.nodo ?? null) : null;
     if (alvoNodo) {
       const agoraMs = performance.now();
       const paramsArma = obterParametrosAtaqueArma(this.armaEquipadaAtual);
@@ -3878,13 +3880,19 @@ export class EngineIlha {
         : 1;
       this.proxAtaquePermitidoMs = agoraMs + (paramsArma.cooldownSeg * 1000) / velColeta;
       const catNodo = obterInfoNodoColeta(alvoNodo.tipo)?.categoria;
-      const ehMoitaOuCogumelo =
+      const ehColetaManualSempre =
+        catNodo === 'cogumelo' || catNodo === 'pedra_mao' || catNodo === 'erva_medicinal';
+      const ehColetaFoiceOuMao =
         catNodo === 'moita' ||
         catNodo === 'moita_frutas' ||
         catNodo === 'moita_espinhos' ||
-        catNodo === 'cogumelo';
+        catNodo === 'junco';
+      const ehMoitaOuCogumelo = ehColetaManualSempre || ehColetaFoiceOuMao;
       const usaFoice = ehFoice(this.armaEquipadaAtual);
-      const usarMaoColeta = !this.armaEquipadaAtual || (ehMoitaOuCogumelo && !usaFoice);
+      const usarMaoColeta =
+        !this.armaEquipadaAtual ||
+        ehColetaManualSempre ||
+        (ehColetaFoiceOuMao && !usaFoice);
 
       let animOk = false;
       if (usarMaoColeta) {
@@ -4862,7 +4870,19 @@ export class EngineIlha {
     }
 
     const alvoRec = emCombateMira ? null : this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
-    if (alvoRec) {
+    const alvoGrama = emCombateMira ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
+    const alvoNodoRes = emCombateMira ? null : this.nodosColeta.buscarNodoAlvoComDistancia(raioOrig, raioDir, 3.9);
+    const alvoMiraEscolhido = emCombateMira
+      ? null
+      : selecionarAlvoInteracaoColeta({
+          ferramentaEquipada: this.armaEquipadaAtual,
+          distRecurso: alvoRec?.dist ?? null,
+          distGrama: alvoGrama?.dist ?? null,
+          nodoTipo: alvoNodoRes?.nodo.tipo ?? null,
+          distNodo: alvoNodoRes?.dist ?? null,
+        });
+
+    if (alvoMiraEscolhido === 'recurso' && alvoRec) {
       const chave = `recurso_chao:${alvoRec.id}`;
       if (this.ultimoAlvoMiraChave !== chave) {
         this.ultimoAlvoMiraChave = chave;
@@ -4875,8 +4895,7 @@ export class EngineIlha {
       return;
     }
 
-    const alvoGrama = emCombateMira ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
-    if (alvoGrama) {
+    if (alvoMiraEscolhido === 'grama' && alvoGrama) {
       const chave = `grama:${alvoGrama.id}`;
       if (this.ultimoAlvoMiraChave !== chave) {
         this.ultimoAlvoMiraChave = chave;
@@ -4885,7 +4904,7 @@ export class EngineIlha {
       return;
     }
 
-    const alvoNodoMira = emCombateMira ? null : this.nodosColeta.buscarNodoAlvo(raioOrig, raioDir, 3.9);
+    const alvoNodoMira = alvoMiraEscolhido === 'nodo' ? (alvoNodoRes?.nodo ?? null) : null;
     if (alvoNodoMira) {
       const infoN = obterInfoNodoColeta(alvoNodoMira.tipo);
       if (infoN) {

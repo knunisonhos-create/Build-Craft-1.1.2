@@ -120,6 +120,7 @@ function resolverModelo(itemId: TipoItemId | null): ModeloArma {
     case 'foice_pedra':
     case 'foice_cobre':
     case 'foice_ferro':
+    case 'foice_mandibula':
       return 'foice_ferro';
     case 'tesoura_la':
       return 'tesoura_la';

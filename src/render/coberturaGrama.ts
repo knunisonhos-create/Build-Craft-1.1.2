@@ -396,6 +396,26 @@ export class CoberturaGrama {
     this.ultimoVisZ = Number.NaN;
   }
 
+  /** Remove apenas malhas e tufos da janela inicial, preservando chunks já em streaming. */
+  limparJanelaInicial(preservarColetados = true): void {
+    for (const m of this.meshes) {
+      this.grupo.remove(m);
+      m.geometry.dispose();
+      m.dispose();
+    }
+    this.meshes = [];
+    for (const [id, t] of this.tufos.entries()) {
+      if (!t.chaveColeta.startsWith('j:')) continue;
+      this.removerTufoDaGrade(t);
+      this.tufos.delete(id);
+    }
+    if (!preservarColetados) {
+      this.coletadosChunk.clear();
+    }
+    this.ultimoVisX = Number.NaN;
+    this.ultimoVisZ = Number.NaN;
+  }
+
   removerChunk(chave: string): void {
     const ids = this.tufosPorChunk.get(chave);
     if (!ids) return;
@@ -457,7 +477,11 @@ export class CoberturaGrama {
     chunksIgnorados?: ReadonlySet<string>,
     preservarColetados = false,
   ): void {
-    this.limpar(preservarColetados);
+    if (preservarColetados) {
+      this.limparJanelaInicial(true);
+    } else {
+      this.limpar(false);
+    }
 
     const tam = mapa.tamanho;
     const metade = tam * 0.5;

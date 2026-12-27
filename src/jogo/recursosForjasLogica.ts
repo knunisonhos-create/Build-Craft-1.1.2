@@ -470,6 +470,84 @@ export function obterInfoNodoColeta(tipo: TipoProp): InfoNodoColeta | null {
   return null;
 }
 
+export type AlvoInteracaoColeta = 'recurso' | 'grama' | 'nodo' | null;
+
+export function ferramentaPesadaCombinaComNodo(
+  ferramentaEquipada: TipoItemId | null,
+  tipoNodo: TipoProp | null | undefined,
+): boolean {
+  if (!ferramentaEquipada || !tipoNodo) return false;
+  const f = obterInfoFerramenta(ferramentaEquipada);
+  const info = obterInfoNodoColeta(tipoNodo);
+  if (!info || !f.tipo) return false;
+  if (f.tipo === 'machado') {
+    return info.categoria === 'arvore' || info.categoria === 'arvore_nobre';
+  }
+  if (f.tipo === 'picareta' || f.tipo === 'martelo') {
+    return (
+      info.categoria === 'rocha' ||
+      info.categoria === 'carvao' ||
+      info.categoria === 'cobre' ||
+      info.categoria === 'ferro' ||
+      info.categoria === 'prata' ||
+      info.categoria === 'ouro' ||
+      info.categoria === 'cristal_sombrio'
+    );
+  }
+  return false;
+}
+
+export function selecionarAlvoInteracaoColeta(params: {
+  ferramentaEquipada: TipoItemId | null;
+  distRecurso: number | null;
+  distGrama: number | null;
+  nodoTipo: TipoProp | null | undefined;
+  distNodo: number | null;
+}): AlvoInteracaoColeta {
+  const { ferramentaEquipada, distRecurso, distGrama, nodoTipo, distNodo } = params;
+  let alvoChao: 'recurso' | 'grama' | null = null;
+  let distChao: number | null = null;
+
+  if (distRecurso !== null && distGrama !== null) {
+    if (distGrama + 0.25 < distRecurso) {
+      alvoChao = 'grama';
+      distChao = distGrama;
+    } else {
+      alvoChao = 'recurso';
+      distChao = distRecurso;
+    }
+  } else if (distRecurso !== null) {
+    alvoChao = 'recurso';
+    distChao = distRecurso;
+  } else if (distGrama !== null) {
+    alvoChao = 'grama';
+    distChao = distGrama;
+  }
+
+  const temNodo = Boolean(nodoTipo && distNodo !== null);
+  if (!temNodo) return alvoChao;
+  if (!alvoChao || distChao === null) return 'nodo';
+
+  if (ferramentaPesadaCombinaComNodo(ferramentaEquipada, nodoTipo)) {
+    return distNodo! <= distChao + 0.3 ? 'nodo' : alvoChao;
+  }
+
+  const infoNodo = obterInfoNodoColeta(nodoTipo!);
+  const ehColetaLeve =
+    infoNodo?.categoria === 'pedra_mao' ||
+    infoNodo?.categoria === 'erva_medicinal' ||
+    infoNodo?.categoria === 'junco' ||
+    infoNodo?.categoria === 'cogumelo' ||
+    infoNodo?.categoria === 'moita' ||
+    infoNodo?.categoria === 'moita_frutas' ||
+    infoNodo?.categoria === 'moita_espinhos';
+  if (ehColetaLeve && distNodo! + 0.15 < distChao) {
+    return 'nodo';
+  }
+
+  return alvoChao;
+}
+
 export function avaliarColetaNodo(
   tipo: TipoProp,
   ferramentaEquipada: TipoItemId | null,
