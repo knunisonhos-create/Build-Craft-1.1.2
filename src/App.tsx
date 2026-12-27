@@ -29,6 +29,7 @@ import {
   calcularCapacidadeMochila,
   calcularPesoTotal,
   calcularSlotsFerramentasMax,
+  compactarPilhasEmSlots,
   consumirCordaGancho,
   consumirItemAtivo,
   consumirItemConstrucaoAtivo,
@@ -548,7 +549,7 @@ function sanitizarInventarioSalvo(
     : sonoFallback;
 
   return normalizarArcoEscudo({
-    mochila,
+    mochila: compactarPilhasEmSlots(mochila),
     equipados,
     durabilidadesEquip,
     armasAB,
@@ -725,7 +726,7 @@ function carregarSaveLimpo(): SaveLimpo | null {
       atualizadoEm: typeof data.atualizadoEm === 'number' ? data.atualizadoEm : Date.now(),
       vida: sanitizarVidaSalva(data.vida),
       inventario: sanitizarInventarioSalvo(data.inventario, fome, sono),
-      bau: Array.isArray(data.bau) ? data.bau.map(sanitizarSlotInventario) : undefined,
+      bau: Array.isArray(data.bau) ? compactarPilhasEmSlots(data.bau.map(sanitizarSlotInventario)) : undefined,
       tocha,
       buffSopaRoxa,
       buffGeleiaAmora,
@@ -747,7 +748,7 @@ function carregarSaveLimpo(): SaveLimpo | null {
           ? Object.fromEntries(
               Object.entries(data.bausExtras)
                 .filter(([, arr]) => Array.isArray(arr))
-                .map(([k, arr]) => [k, (arr as unknown[]).map(sanitizarSlotInventario)]),
+                .map(([k, arr]) => [k, compactarPilhasEmSlots((arr as unknown[]).map(sanitizarSlotInventario))]),
             )
           : undefined,
       progressoVilas: sanitizarEstadoProgressoVilas(data.progressoVilas),
@@ -5722,8 +5723,28 @@ export default function App() {
                   `Clique esquerdo: Coletar Peixe cru${
                     alvoMira.quantidadePeixe > 1 ? ` (×${alvoMira.quantidadePeixe})` : ''
                   }`}
-                {alvoMira.tipo === 'monstro_hp' &&
-                  `${alvoMira.nome} · Vida ~${alvoMira.vidaAprox}/${alvoMira.vidaMax}`}
+                {alvoMira.tipo === 'monstro_hp' && (() => {
+                  const pct = Math.max(
+                    0,
+                    Math.min(100, (alvoMira.vidaAprox / Math.max(1, alvoMira.vidaMax)) * 100),
+                  );
+                  const corBarra =
+                    pct > 60 ? 'bg-emerald-500' : pct > 30 ? 'bg-amber-500' : 'bg-red-500';
+                  return (
+                    <span className="inline-flex items-center gap-2">
+                      <span>{alvoMira.nome}</span>
+                      <span className="inline-block h-2 w-20 overflow-hidden rounded-full bg-slate-800/90">
+                        <span
+                          className={`block h-full transition-all duration-100 ${corBarra}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </span>
+                      <span className="tabular-nums text-[11px] text-slate-200">
+                        {alvoMira.vidaAprox}/{alvoMira.vidaMax}
+                      </span>
+                    </span>
+                  );
+                })()}
                 {alvoMira.tipo === 'agua_pesca' &&
                   (alvoMira.pescando
                     ? `Pescando... ${alvoMira.chance ?? 1}% · Mova-se para cancelar`
@@ -5747,7 +5768,7 @@ export default function App() {
           )}
 
           {avisoHud && (
-            <div className="pointer-events-none fixed left-1/2 top-16 z-40 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/92 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
+            <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/95 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
               {avisoHud}
             </div>
           )}

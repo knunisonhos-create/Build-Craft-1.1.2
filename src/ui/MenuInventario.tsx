@@ -35,6 +35,7 @@ import {
   obterEncantoArmaAtiva,
 } from '../jogo/magiaLogica';
 import { ehEquipavelBarraRapida } from '../jogo/culinariaLogica';
+import { temPederneira } from '../jogo/tochaLogica';
 import {
   GradeItensPadrao,
   PainelDetalhesItemPadrao,
@@ -218,6 +219,7 @@ export function MenuInventario({
   const descEncantoAtivoArma = obterDescricaoEncantoArma(encantoAtivoArma);
   const escudoId = inventario.equipados.escudo;
   const tochaEquipada = !!tochaMaoEsquerda?.equipada;
+  const possuiPederneira = temPederneira(inventario);
   const bracoEsqItemId: TipoItemId | null =
     arcoAtivo && escudoId !== 'cinto_equipamentos'
       ? null
@@ -933,22 +935,36 @@ export function MenuInventario({
                   <div className="mt-1 flex flex-wrap items-center gap-2">
                     {detalheAtalho.sel.tipo === 'tocha' ? (
                       onAlternarTocha && (
-                        <button
-                          type="button"
-                          disabled={arcoAtivo}
-                          onClick={() => onAlternarTocha()}
-                          className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
-                            arcoAtivo
-                              ? 'cursor-not-allowed border-rose-400/35 bg-rose-500/15 text-rose-200/80'
-                              : 'border-orange-300/50 bg-orange-500/20 text-orange-200 hover:bg-orange-500/30'
-                          }`}
-                        >
-                          {arcoAtivo
-                            ? 'Bloqueado (2 mãos)'
-                            : tochaMaoEsquerda?.acesa
-                              ? 'Apagar tocha'
-                              : 'Acender tocha'}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={arcoAtivo}
+                            onClick={() => onAlternarTocha()}
+                            title={
+                              arcoAtivo
+                                ? 'A mão esquerda fica bloqueada enquanto um arco ou cajado estiver equipado.'
+                                : !tochaMaoEsquerda?.acesa && !possuiPederneira
+                                  ? 'Você precisa de uma Pederneira na mochila para acender a tocha.'
+                                  : undefined
+                            }
+                            className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                              arcoAtivo
+                                ? 'cursor-not-allowed border-rose-400/35 bg-rose-500/15 text-rose-200/80'
+                                : 'border-orange-300/50 bg-orange-500/20 text-orange-200 hover:bg-orange-500/30'
+                            }`}
+                          >
+                            {arcoAtivo
+                              ? 'Bloqueado (2 mãos)'
+                              : tochaMaoEsquerda?.acesa
+                                ? 'Apagar tocha'
+                                : 'Acender tocha'}
+                          </button>
+                          {!arcoAtivo && !tochaMaoEsquerda?.acesa && !possuiPederneira && (
+                            <span className="text-[11px] font-medium text-amber-300">
+                              Requer uma Pederneira na mochila para acender a tocha.
+                            </span>
+                          )}
+                        </>
                       )
                     ) : (
                       <>
@@ -1091,33 +1107,46 @@ export function MenuInventario({
                       const bloqueadoArco =
                         arcoAtivo &&
                         (defAtiva.id === 'tocha_improvisada' || ehEscudoFisico(defAtiva.id));
+                      const faltaPederneiraTocha =
+                        !bloqueadoArco && defAtiva.id === 'tocha_improvisada' && !possuiPederneira;
                       return (
-                        <button
-                          type="button"
-                          disabled={bloqueadoArco}
-                          onClick={() => {
-                            if (bloqueadoArco) return;
-                            onEquiparSlot(slotSel);
-                          }}
-                          title={
-                            bloqueadoArco
-                              ? 'A mão esquerda fica bloqueada enquanto um arco ou cajado estiver equipado.'
-                              : undefined
-                          }
-                          className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
-                            bloqueadoArco
-                              ? 'cursor-not-allowed border-rose-400/35 bg-rose-500/15 text-rose-200/80'
-                              : 'border-sky-300/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
-                          }`}
-                        >
-                          {bloqueadoArco
-                            ? 'Bloqueado (2 mãos)'
-                            : defAtiva.id === 'tocha_improvisada'
-                              ? 'Equipar mão esq.'
-                              : defAtiva.id === 'corda'
-                                ? 'Equipar nas ferramentas'
-                                : 'Equipar'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={bloqueadoArco}
+                            onClick={() => {
+                              if (bloqueadoArco) return;
+                              onEquiparSlot(slotSel);
+                            }}
+                            title={
+                              bloqueadoArco
+                                ? 'A mão esquerda fica bloqueada enquanto um arco ou cajado estiver equipado.'
+                                : faltaPederneiraTocha
+                                  ? 'Você precisa de uma Pederneira na mochila para acender a tocha.'
+                                  : undefined
+                            }
+                            className={`rounded-md border px-3 py-1.5 text-xs font-semibold transition ${
+                              bloqueadoArco
+                                ? 'cursor-not-allowed border-rose-400/35 bg-rose-500/15 text-rose-200/80'
+                                : faltaPederneiraTocha
+                                  ? 'border-amber-300/45 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                                  : 'border-sky-300/40 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                            }`}
+                          >
+                            {bloqueadoArco
+                              ? 'Bloqueado (2 mãos)'
+                              : defAtiva.id === 'tocha_improvisada'
+                                ? 'Equipar mão esq.'
+                                : defAtiva.id === 'corda'
+                                  ? 'Equipar nas ferramentas'
+                                  : 'Equipar'}
+                          </button>
+                          {faltaPederneiraTocha && (
+                            <span className="text-[11px] font-medium text-amber-300">
+                              Requer uma Pederneira na mochila para acender a tocha.
+                            </span>
+                          )}
+                        </div>
                       );
                     })()}
                     {ehEncantamento(defAtiva.id) && onEncantarArmaSlot && (() => {

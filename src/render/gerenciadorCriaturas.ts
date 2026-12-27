@@ -497,6 +497,184 @@ export class GerenciadorCriaturas {
   private habDanoChefeMult = 1;
   private ehNoiteAtual = false;
   private domadorMult = 1;
+  private exibirBarrasVidaInimigos = false;
+  private alcanceBarrasVida = 20;
+  private readonly grupoBarrasVida = new THREE.Group();
+  private grupoBarrasVidaAnexado = false;
+  private geoBarraVida: THREE.PlaneGeometry | null = null;
+  private matBarraBorda: THREE.MeshBasicMaterial | null = null;
+  private matBarraFundo: THREE.MeshBasicMaterial | null = null;
+  private matBarraVidaAlta: THREE.MeshBasicMaterial | null = null;
+  private matBarraVidaMedia: THREE.MeshBasicMaterial | null = null;
+  private matBarraVidaBaixa: THREE.MeshBasicMaterial | null = null;
+  private readonly poolBarrasVida: Array<{
+    grupo: THREE.Group;
+    borda: THREE.Mesh;
+    fundo: THREE.Mesh;
+    preenchimento: THREE.Mesh;
+  }> = [];
+
+  definirOlhoCacador(ativo: boolean, alcance: number): void {
+    this.exibirBarrasVidaInimigos = ativo;
+    this.alcanceBarrasVida = Number.isFinite(alcance) && alcance > 0 ? alcance : 20;
+    if (!ativo) {
+      this.ocultarBarrasVida();
+    } else {
+      this.garantirRecursosBarrasVida();
+    }
+  }
+
+  private garantirRecursosBarrasVida(): void {
+    if (!this.grupoBarrasVidaAnexado) {
+      this.grupoBarrasVida.visible = false;
+      this.grupo.add(this.grupoBarrasVida);
+      this.grupoBarrasVidaAnexado = true;
+    }
+    if (!this.geoBarraVida) {
+      this.geoBarraVida = new THREE.PlaneGeometry(1, 1);
+      this.matBarraBorda = new THREE.MeshBasicMaterial({
+        color: 0x0b0e14,
+        transparent: true,
+        opacity: 0.86,
+        depthTest: true,
+        depthWrite: false,
+        fog: false,
+      });
+      this.matBarraFundo = new THREE.MeshBasicMaterial({
+        color: 0x1f2937,
+        transparent: true,
+        opacity: 0.9,
+        depthTest: true,
+        depthWrite: false,
+        fog: false,
+      });
+      this.matBarraVidaAlta = new THREE.MeshBasicMaterial({
+        color: 0x22c55e,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: true,
+        depthWrite: false,
+        fog: false,
+      });
+      this.matBarraVidaMedia = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: true,
+        depthWrite: false,
+        fog: false,
+      });
+      this.matBarraVidaBaixa = new THREE.MeshBasicMaterial({
+        color: 0xef4444,
+        transparent: true,
+        opacity: 0.95,
+        depthTest: true,
+        depthWrite: false,
+        fog: false,
+      });
+    }
+  }
+
+  private obterSlotBarraVida(indice: number) {
+    let slot = this.poolBarrasVida[indice];
+    if (!slot) {
+      this.garantirRecursosBarrasVida();
+      const grupo = new THREE.Group();
+      const borda = new THREE.Mesh(this.geoBarraVida!, this.matBarraBorda!);
+      const fundo = new THREE.Mesh(this.geoBarraVida!, this.matBarraFundo!);
+      const preenchimento = new THREE.Mesh(this.geoBarraVida!, this.matBarraVidaAlta!);
+      borda.renderOrder = 20;
+      fundo.renderOrder = 21;
+      preenchimento.renderOrder = 22;
+      borda.frustumCulled = false;
+      fundo.frustumCulled = false;
+      preenchimento.frustumCulled = false;
+      fundo.position.z = 0.001;
+      preenchimento.position.z = 0.002;
+      grupo.add(borda, fundo, preenchimento);
+      this.grupoBarrasVida.add(grupo);
+      slot = { grupo, borda, fundo, preenchimento };
+      this.poolBarrasVida.push(slot);
+    }
+    return slot;
+  }
+
+  private ocultarBarrasVida(): void {
+    this.grupoBarrasVida.visible = false;
+    for (let i = 0; i < this.poolBarrasVida.length; i++) {
+      this.poolBarrasVida[i].grupo.visible = false;
+    }
+  }
+
+  /** Atualiza as barras de vida 3D flutuantes sobre monstros hostis próximos (Olho de Caçador). */
+  atualizarBarrasVida(
+    jogadorX: number,
+    jogadorZ: number,
+    cameraQuaternion?: THREE.Quaternion,
+  ): void {
+    if (!this.exibirBarrasVidaInimigos) {
+      if (this.grupoBarrasVida.visible) this.ocultarBarrasVida();
+      return;
+    }
+    this.garantirRecursosBarrasVida();
+    const MAX_BARRAS = 32;
+    const alcance2 = this.alcanceBarrasVida * this.alcanceBarrasVida;
+    let usados = 0;
+
+    for (let i = 0; i < this.entidades.length && usados < MAX_BARRAS; i++) {
+      const e = this.entidades[i];
+      if (
+        e.vida <= 0 ||
+        e.morrendo ||
+        !e.inst.root.visible ||
+        e.ehAldeia ||
+        e.ehAjudanteEsqueletoJogador ||
+        e.ehEsqueletoAmigoNecromante
+      ) {
+        continue;
+      }
+      const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
+      if (!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) {
+        continue;
+      }
+      const dx = e.x - jogadorX;
+      const dz = e.z - jogadorZ;
+      const d2 = dx * dx + dz * dz;
+      if (d2 > alcance2) continue;
+
+      const vidaMax = Math.max(1, e.def.vida);
+      const pct = Math.max(0, Math.min(1, e.vida / vidaMax));
+      const dist = Math.sqrt(d2);
+      const escalaDist = Math.max(0.85, Math.min(1.5, 0.8 + dist * 0.025));
+      const larguraBase = Math.max(0.85, Math.min(1.65, 0.72 + e.raioCorpo * 0.65));
+      const largura = larguraBase * escalaDist;
+      const altura = 0.13 * escalaDist;
+      const bordaEsp = 0.045 * escalaDist;
+      const topoY = e.y + Math.max(1.25, e.alturaCorpo * this.obterEscalaEfetiva(e)) + 0.42;
+
+      const slot = this.obterSlotBarraVida(usados++);
+      slot.grupo.visible = true;
+      slot.grupo.position.set(e.x, topoY, e.z);
+      if (cameraQuaternion) {
+        slot.grupo.quaternion.copy(cameraQuaternion);
+      }
+      slot.borda.scale.set(largura + bordaEsp, altura + bordaEsp, 1);
+      slot.fundo.scale.set(largura, altura, 1);
+      slot.preenchimento.scale.set(Math.max(0.001, largura * pct), altura, 1);
+      slot.preenchimento.position.x = -largura * (1 - pct) * 0.5;
+      slot.preenchimento.material =
+        pct > 0.6
+          ? this.matBarraVidaAlta!
+          : pct > 0.3
+            ? this.matBarraVidaMedia!
+            : this.matBarraVidaBaixa!;
+    }
+
+    for (let i = usados; i < this.poolBarrasVida.length; i++) {
+      this.poolBarrasVida[i].grupo.visible = false;
+    }
+    this.grupoBarrasVida.visible = usados > 0;
+  }
 
   definirBonusCombateHabilidades(opcoes: {
     danoNoturnoMult?: number;
@@ -593,6 +771,7 @@ export class GerenciadorCriaturas {
     this.mortosNpcChavesPorVila.clear();
     this.vilasInvadidasSet.clear();
     this.cooldownGlobalDano = 0;
+    this.ocultarBarrasVida();
     this.acumuladorSpawn = 0;
     this.cooldownSpawnHostil = 18;
   }
@@ -1049,18 +1228,34 @@ export class GerenciadorCriaturas {
     return lista;
   }
 
-  /** Lista monstros hostis vivos próximos do jogador para o radar dos Brincos de prata. */
-  listarMonstrosProximos(x: number, z: number, raio: number): Array<{ mundoX: number; mundoZ: number }> {
+  /** Lista monstros hostis vivos próximos do jogador para o radar no minimapa e mapa. */
+  listarMonstrosProximos(
+    x: number,
+    z: number,
+    raio: number,
+    offsetX = 0,
+    offsetZ = 0,
+  ): Array<{ mundoX: number; mundoZ: number }> {
     const r2 = raio * raio;
+    const cenaX = x + offsetX;
+    const cenaZ = z + offsetZ;
     const out: Array<{ mundoX: number; mundoZ: number }> = [];
     for (const e of this.entidades) {
-      if (e.vida <= 0 || e.ehAldeia || e.ehEsqueletoAmigoNecromante || e.ehAjudanteEsqueletoJogador) continue;
+      if (
+        e.vida <= 0 ||
+        e.morrendo ||
+        e.ehAldeia ||
+        e.ehEsqueletoAmigoNecromante ||
+        e.ehAjudanteEsqueletoJogador
+      ) {
+        continue;
+      }
       const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
       if (!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) continue;
-      const dx = e.x - x;
-      const dz = e.z - z;
+      const dx = e.x - cenaX;
+      const dz = e.z - cenaZ;
       if (dx * dx + dz * dz <= r2) {
-        out.push({ mundoX: e.x, mundoZ: e.z });
+        out.push({ mundoX: e.x - offsetX, mundoZ: e.z - offsetZ });
       }
     }
     return out;
@@ -6551,6 +6746,26 @@ export class GerenciadorCriaturas {
     this.texAuraCristal?.dispose();
     this.texAuraCristal = null;
     this.matFlashDano.dispose();
+    for (const slot of this.poolBarrasVida) {
+      this.grupoBarrasVida.remove(slot.grupo);
+    }
+    this.poolBarrasVida.length = 0;
+    if (this.grupoBarrasVidaAnexado) {
+      this.grupo.remove(this.grupoBarrasVida);
+      this.grupoBarrasVidaAnexado = false;
+    }
+    this.geoBarraVida?.dispose();
+    this.geoBarraVida = null;
+    this.matBarraBorda?.dispose();
+    this.matBarraBorda = null;
+    this.matBarraFundo?.dispose();
+    this.matBarraFundo = null;
+    this.matBarraVidaAlta?.dispose();
+    this.matBarraVidaAlta = null;
+    this.matBarraVidaMedia?.dispose();
+    this.matBarraVidaMedia = null;
+    this.matBarraVidaBaixa?.dispose();
+    this.matBarraVidaBaixa = null;
     for (const c of this.cachesPorEspecie.values()) {
       c.dispor();
     }

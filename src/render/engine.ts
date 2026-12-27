@@ -2793,6 +2793,10 @@ export class EngineIlha {
     this.habSentidoPerigoMult = bonus.sentidoPerigoMult;
     this.habOlhoCacador = bonus.olhoCacador;
     this.habOlhoCacadorAlcanceBonus = bonus.olhoCacadorAlcanceBonus;
+    this.criaturas.definirOlhoCacador(
+      bonus.olhoCacador,
+      12 + bonus.olhoCacadorAlcanceBonus,
+    );
     this.criaturas.definirBonusCombateHabilidades({
       danoNoturnoMult: bonus.danoNoturnoMult,
       danoChefeMult: bonus.danoChefeMult,
@@ -3108,7 +3112,13 @@ export class EngineIlha {
     const raioEf = Math.round(raio * this.habSentidoPerigoMult);
     const mx = this.cameraFP.posicao.x - this.offsetCenaX;
     const mz = this.cameraFP.posicao.z - this.offsetCenaZ;
-    return this.criaturas.listarMonstrosProximos(mx, mz, raioEf);
+    return this.criaturas.listarMonstrosProximos(
+      mx,
+      mz,
+      raioEf,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+    );
   }
 
   /** Liga/desliga o buff da minhoca (pesca começa em 20% por 1 minuto). */
@@ -7772,6 +7782,11 @@ export class EngineIlha {
           this.callbacks.onNecromanteHostil?.(casaId);
         },
       });
+      this.criaturas.atualizarBarrasVida(
+        this.cameraFP.posicao.x,
+        this.cameraFP.posicao.z,
+        this.cameraFP.camera.quaternion,
+      );
       this.sincronizarCulturasSelvagens();
       const jogadorNaAgua = this.jogadorEstaNaAgua();
       this.peixes.atualizar(
@@ -8048,6 +8063,8 @@ export class EngineIlha {
                     mx,
                     mz,
                     Math.round(RAIO_RADAR_MONSTROS_BRINCOS * this.habSentidoPerigoMult),
+                    this.offsetCenaX,
+                    this.offsetCenaZ,
                   )
                 : undefined,
           });

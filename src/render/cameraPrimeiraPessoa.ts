@@ -24,6 +24,8 @@ import { clamp } from '../gen/ruido';
 import {
   CUSTO_ENERGIA_CORRER_SEG,
   DURACAO_IMUNIDADE_ESQUIVA_SEG,
+  ENERGIA_MIN_RETOMAR_CORRIDA,
+  PAUSA_EXAUSTAO_CORRIDA_SEG,
   PAUSA_RECUPERACAO_ATAQUE_SEG,
   VEL_MOV_CORRER,
   VEL_MOV_LENTO,
@@ -211,6 +213,7 @@ export class ControladorPrimeiraPessoa {
   private multiplicadorCustoNado = 1;
   private emPulo = false;
   private pausaRegenEnergiaSeg = 0;
+  private exaustoCorrida = false;
 
   private dashAtivo = false;
   private dashTimer = 0;
@@ -604,6 +607,8 @@ export class ControladorPrimeiraPessoa {
     this.eyeYAtual = this.footY + OLHO_ALTURA;
     this.posicao.y = this.eyeYAtual;
     this.energia = 100;
+    this.exaustoCorrida = false;
+    this.pausaRegenEnergiaSeg = 0;
     this.emitirEnergia(true);
     this.aplicarOrientacao();
   }
@@ -1333,6 +1338,16 @@ export class ControladorPrimeiraPessoa {
     const emInclinacao4 = !this.voando && !naAgua && inclEfetiva >= 3.55;
 
     // 2. Energia e velocidade efetiva (na água nunca corre; mover na água gasta energia como corrida)
+    if (this.energiaInfinita || this.modoVooPermitido) {
+      this.exaustoCorrida = false;
+    } else if (this.energia <= 1) {
+      this.exaustoCorrida = true;
+    } else if (this.exaustoCorrida) {
+      const limiarRetomar = Math.min(this.energiaMax, ENERGIA_MIN_RETOMAR_CORRIDA);
+      if (this.energia >= limiarRetomar && this.energia > 1) {
+        this.exaustoCorrida = false;
+      }
+    }
     const mov = avaliarMovimentoEnergiaTerreno({
       naAgua,
       emInclinacao3,
@@ -1343,6 +1358,7 @@ export class ControladorPrimeiraPessoa {
       dt: dtLim,
       multCustoGlobal: this.multiplicadorCustoEnergia,
       multCustoNado: this.multiplicadorCustoNado,
+      exaustoCorrida: this.exaustoCorrida,
     });
     let gastandoEnergia = mov.gastandoEnergia;
     const correndo = mov.correndo;
@@ -1351,8 +1367,17 @@ export class ControladorPrimeiraPessoa {
     if (this.energiaInfinita || this.modoVooPermitido) {
       this.energia = this.energiaMax;
       gastandoEnergia = false;
+      this.exaustoCorrida = false;
     } else {
       this.energia = mov.energia;
+      if (mov.esgotouCorrida) {
+        this.exaustoCorrida = true;
+        this.pausaRegenEnergiaSeg = Math.max(
+          this.pausaRegenEnergiaSeg,
+          PAUSA_EXAUSTAO_CORRIDA_SEG,
+        );
+        this.emitirEnergia(true);
+      }
     }
 
     // 3. Escalada ao saltar + frente em paredes de até 6 tiles (consome toda a energia)

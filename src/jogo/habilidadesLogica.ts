@@ -388,8 +388,8 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     anel: 1,
     categoria: 'exploracao',
     ...posAnel(1, 5, 6),
-    descricao: 'Mostra a vida aproximada de monstros próximos.',
-    descricaoPotencializada: 'Potencializado: alcance ampliado na detecção da vida.',
+    descricao: 'Exibe barra de vida sobre monstros hostis próximos.',
+    descricaoPotencializada: 'Potencializado: aumenta o alcance das barras de vida sobre monstros.',
   },
 
   // Anel 2 (8)
@@ -462,8 +462,8 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     anel: 2,
     categoria: 'exploracao',
     ...posAnel(2, 7, 8),
-    descricao: 'Detecta monstros a uma distância maior.',
-    descricaoPotencializada: 'Potencializado: raio de detecção dobrado.',
+    descricao: 'Mostra monstros hostis próximos no minimapa e no mapa.',
+    descricaoPotencializada: 'Potencializado: dobra o alcance de detecção de monstros no minimapa.',
   },
 
   // Anel 3 (9)

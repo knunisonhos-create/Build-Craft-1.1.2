@@ -2273,7 +2273,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     maxStack: 10,
     cor: '#e08a2a',
     material: 'Madeira, seiva e corda',
-    descricao: 'Tocha de madeira com a ponta enrolada em corda e seiva. Equipe na mão esquerda: fica acesa no lado esquerdo da tela e ilumina ao redor por 5 minutos.',
+    descricao: 'Tocha de madeira com a ponta enrolada em corda e seiva. Equipe na mão esquerda: fica acesa no lado esquerdo da tela e ilumina ao redor por 5 minutos. Requer uma Pederneira na mochila para acender (não é consumida).',
   },
   forno_tijolos_profissional: {
     id: 'forno_tijolos_profissional',
@@ -5379,24 +5379,102 @@ export function desgastarArmaAtiva(inv: EstadoInventario, pontos = 1): EstadoInv
   };
 }
 
+/** Empilha itens em slots existentes do mesmo tipo antes de ocupar slots vazios. */
+function empilharOuInserirEmSlots(
+  slots: Array<SlotInventario | null>,
+  itemId: TipoItemId,
+  quantidade: number,
+  durabilidade?: number,
+): { slots: Array<SlotInventario | null>; adicionados: number } {
+  const def = CATALOGO_ITENS[itemId];
+  if (!def || quantidade <= 0) return { slots, adicionados: 0 };
+
+  const copia = slots.slice();
+  let restante = quantidade;
+
+  // Empilha em slots existentes primeiro (se maxStack > 1 e não for item com durabilidade individual)
+  if (def.maxStack > 1 && def.durabilidadeMax === undefined && durabilidade === undefined) {
+    for (let i = 0; i < copia.length && restante > 0; i++) {
+      const s = copia[i];
+      if (!s || s.itemId !== itemId || s.durabilidade !== undefined) continue;
+      const espaco = def.maxStack - s.quantidade;
+      if (espaco <= 0) continue;
+      const add = Math.min(espaco, restante);
+      copia[i] = { ...s, quantidade: s.quantidade + add };
+      restante -= add;
+    }
+  }
+
+  // Ocupa slots vazios com o restante
+  for (let i = 0; i < copia.length && restante > 0; i++) {
+    if (copia[i] !== null) continue;
+    const add = Math.min(def.maxStack, restante);
+    copia[i] = {
+      itemId,
+      quantidade: add,
+      durabilidade: def.categoria === 'equipamento' ? (durabilidade ?? def.durabilidadeMax) : undefined,
+    };
+    restante -= add;
+  }
+
+  const adicionados = quantidade - restante;
+  if (adicionados <= 0) return { slots, adicionados: 0 };
+  return { slots: copia, adicionados };
+}
+
+/** Mescla pilhas parciais duplicadas do mesmo item não-durável em uma grade. */
+export function compactarPilhasEmSlots(
+  slots: Array<SlotInventario | null>,
+): Array<SlotInventario | null> {
+  const copia = slots.slice();
+  let mudou = false;
+  for (let i = 0; i < copia.length; i++) {
+    const destino = copia[i];
+    if (!destino || destino.durabilidade !== undefined) continue;
+    const def = CATALOGO_ITENS[destino.itemId];
+    if (!def || def.maxStack <= 1 || def.durabilidadeMax !== undefined) continue;
+    if (destino.quantidade >= def.maxStack) continue;
+
+    let qtdDestino = destino.quantidade;
+    for (let j = i + 1; j < copia.length && qtdDestino < def.maxStack; j++) {
+      const origem = copia[j];
+      if (!origem || origem.itemId !== destino.itemId || origem.durabilidade !== undefined) continue;
+      const mover = Math.min(def.maxStack - qtdDestino, origem.quantidade);
+      if (mover <= 0) continue;
+      qtdDestino += mover;
+      const sobra = origem.quantidade - mover;
+      copia[j] = sobra > 0 ? { ...origem, quantidade: sobra } : null;
+      mudou = true;
+    }
+    if (qtdDestino !== destino.quantidade) {
+      copia[i] = { ...destino, quantidade: qtdDestino };
+    }
+  }
+  return mudou ? copia : slots;
+}
+
 export function transferirDoBauParaMochila(
   inv: EstadoInventario,
   bau: Array<SlotInventario | null>,
   bauIdx: number,
 ): { inv: EstadoInventario; bau: Array<SlotInventario | null>; transferiu: boolean } {
   const origem = bau[bauIdx];
-  if (!origem) return { inv, bau, transferiu: false };
+  if (!origem || origem.quantidade <= 0) return { inv, bau, transferiu: false };
 
-  const vazio = inv.mochila.findIndex((s) => s === null);
-  if (vazio < 0) return { inv, bau, transferiu: false };
+  const res = empilharOuInserirEmSlots(
+    inv.mochila,
+    origem.itemId,
+    origem.quantidade,
+    origem.durabilidade,
+  );
+  if (res.adicionados <= 0) return { inv, bau, transferiu: false };
 
-  const mochila = inv.mochila.slice();
   const novoBau = bau.slice();
-  mochila[vazio] = { ...origem };
-  novoBau[bauIdx] = null;
+  const sobra = origem.quantidade - res.adicionados;
+  novoBau[bauIdx] = sobra > 0 ? { ...origem, quantidade: sobra } : null;
 
   return {
-    inv: { ...inv, mochila },
+    inv: { ...inv, mochila: res.slots },
     bau: novoBau,
     transferiu: true,
   };
@@ -5406,17 +5484,23 @@ export function transferirTodosDoBauParaMochila(
   inv: EstadoInventario,
   bau: Array<SlotInventario | null>,
 ): { inv: EstadoInventario; bau: Array<SlotInventario | null>; qtd: number } {
-  const mochila = inv.mochila.slice();
+  let mochila = inv.mochila;
   const novoBau = bau.slice();
   let qtd = 0;
 
   for (let i = 0; i < novoBau.length; i++) {
     const origem = novoBau[i];
-    if (!origem) continue;
-    const vazio = mochila.findIndex((s) => s === null);
-    if (vazio < 0) break;
-    mochila[vazio] = { ...origem };
-    novoBau[i] = null;
+    if (!origem || origem.quantidade <= 0) continue;
+    const res = empilharOuInserirEmSlots(
+      mochila,
+      origem.itemId,
+      origem.quantidade,
+      origem.durabilidade,
+    );
+    if (res.adicionados <= 0) continue;
+    mochila = res.slots;
+    const sobra = origem.quantidade - res.adicionados;
+    novoBau[i] = sobra > 0 ? { ...origem, quantidade: sobra } : null;
     qtd++;
   }
 
@@ -5434,19 +5518,23 @@ export function transferirDaMochilaParaBau(
   mochilaIdx: number,
 ): { inv: EstadoInventario; bau: Array<SlotInventario | null>; transferiu: boolean } {
   const origem = inv.mochila[mochilaIdx];
-  if (!origem) return { inv, bau, transferiu: false };
+  if (!origem || origem.quantidade <= 0) return { inv, bau, transferiu: false };
 
-  const vazio = bau.findIndex((s) => s === null);
-  if (vazio < 0) return { inv, bau, transferiu: false };
+  const res = empilharOuInserirEmSlots(
+    bau,
+    origem.itemId,
+    origem.quantidade,
+    origem.durabilidade,
+  );
+  if (res.adicionados <= 0) return { inv, bau, transferiu: false };
 
   const mochila = inv.mochila.slice();
-  const novoBau = bau.slice();
-  novoBau[vazio] = { ...origem };
-  mochila[mochilaIdx] = null;
+  const sobra = origem.quantidade - res.adicionados;
+  mochila[mochilaIdx] = sobra > 0 ? { ...origem, quantidade: sobra } : null;
 
   return {
     inv: limparAtalhosConstrucaoSemEstoque({ ...inv, mochila }),
-    bau: novoBau,
+    bau: res.slots,
     transferiu: true,
   };
 }
@@ -5487,40 +5575,9 @@ export function adicionarItemNaMochila(
   quantidade: number,
   durabilidade?: number,
 ): { inv: EstadoInventario; adicionados: number } {
-  const def = CATALOGO_ITENS[itemId];
-  if (!def || quantidade <= 0) return { inv, adicionados: 0 };
-
-  const mochila = inv.mochila.slice();
-  let restante = quantidade;
-
-  // Empilha em slots existentes primeiro (se maxStack > 1)
-  if (def.maxStack > 1) {
-    for (let i = 0; i < mochila.length && restante > 0; i++) {
-      const s = mochila[i];
-      if (!s || s.itemId !== itemId) continue;
-      const espaco = def.maxStack - s.quantidade;
-      if (espaco <= 0) continue;
-      const add = Math.min(espaco, restante);
-      mochila[i] = { ...s, quantidade: s.quantidade + add };
-      restante -= add;
-    }
-  }
-
-  // Ocupa slots vazios com o restante
-  for (let i = 0; i < mochila.length && restante > 0; i++) {
-    if (mochila[i] !== null) continue;
-    const add = Math.min(def.maxStack, restante);
-    mochila[i] = {
-      itemId,
-      quantidade: add,
-      durabilidade: def.categoria === 'equipamento' ? (durabilidade ?? def.durabilidadeMax) : undefined,
-    };
-    restante -= add;
-  }
-
-  const adicionados = quantidade - restante;
-  if (adicionados <= 0) return { inv, adicionados: 0 };
-  return { inv: { ...inv, mochila }, adicionados };
+  const res = empilharOuInserirEmSlots(inv.mochila, itemId, quantidade, durabilidade);
+  if (res.adicionados <= 0) return { inv, adicionados: 0 };
+  return { inv: { ...inv, mochila: res.slots }, adicionados: res.adicionados };
 }
 
 export function removerItemDaMochila(

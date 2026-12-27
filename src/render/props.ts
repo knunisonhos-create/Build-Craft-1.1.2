@@ -1285,7 +1285,7 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
       ]),
     },
     cristal_sombrio: (() => {
-      // Base fiel ao modelo cristal_roxo_8e730ced.html (pedra cristalizada + 9 cacos + 12 prismas + 6 lascas)
+      // Base fiel ao modelo cristal_roxo_8e730ced.html sem a base hexagonal plana (9 cacos + 12 prismas + 6 lascas)
       const tonsCristal = ['#9646e6', '#6e28be', '#be78ff'];
       const pecasPedra: THREE.BufferGeometry[] = [];
       const pecasCristal: THREE.BufferGeometry[] = [];
@@ -1385,11 +1385,6 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
         addShard(x, z, h, r, tx, tz, tonsCristal[mi], i * 0.7);
       });
 
-      const baseGeo = new THREE.CylinderGeometry(1.35, 1.4, 0.16, 6);
-      baseGeo.rotateY(Math.PI / 6);
-      pecasPedra.push(
-        aplicarTransformEVtxCor(baseGeo, '#4e425c', [0, 0.02, 0], new THREE.Euler(0, 0, 0), 0.72),
-      );
       for (let k = 0; k < 9; k++) {
         const a = (k / 9) * Math.PI * 2 + n(0.2);
         const d = 0.45 + rnd() * 0.45;

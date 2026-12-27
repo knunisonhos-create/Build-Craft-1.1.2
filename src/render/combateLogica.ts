@@ -1019,18 +1019,22 @@ export const VEL_MOV_LENTO = 2.75;
 export const VEL_MOV_MUITO_LENTO = 1.55;
 export const CUSTO_ENERGIA_CORRER_SEG = 24;
 export const CUSTO_ENERGIA_ESCALADA_SEG = 18;
+export const ENERGIA_MIN_RETOMAR_CORRIDA = 20;
+export const PAUSA_EXAUSTAO_CORRIDA_SEG = 0.9;
 
 export interface EstadoMovimentoTerreno {
   vel: number;
   correndo: boolean;
   gastandoEnergia: boolean;
   energia: number;
+  esgotouCorrida: boolean;
 }
 
 /**
  * Calcula velocidade, estado de corrida e gasto de energia conforme o terreno.
  * Na água nunca é possível correr; sempre que o jogador estiver se movendo na água,
  * perde energia na mesma taxa da corrida (`CUSTO_ENERGIA_CORRER_SEG`).
+ * Quando `exaustoCorrida` está ativo, a corrida fica bloqueada até recuperar energia mínima.
  */
 export function avaliarMovimentoEnergiaTerreno(params: {
   naAgua: boolean;
@@ -1042,6 +1046,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
   dt: number;
   multCustoGlobal?: number;
   multCustoNado?: number;
+  exaustoCorrida?: boolean;
 }): EstadoMovimentoTerreno {
   const dtLim = Math.max(0, params.dt);
   const energiaAtual = Math.max(0, params.energia);
@@ -1061,6 +1066,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
         correndo: false,
         gastandoEnergia: true,
         energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim * multGlobal * multNado),
+        esgotouCorrida: false,
       };
     }
     return {
@@ -1068,6 +1074,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
       correndo: false,
       gastandoEnergia: false,
       energia: energiaAtual,
+      esgotouCorrida: false,
     };
   }
 
@@ -1079,6 +1086,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
           correndo: false,
           gastandoEnergia: true,
           energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_ESCALADA_SEG * dtLim * multGlobal),
+          esgotouCorrida: false,
         };
       }
       return {
@@ -1086,6 +1094,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
         correndo: false,
         gastandoEnergia: false,
         energia: energiaAtual,
+        esgotouCorrida: false,
       };
     }
     return {
@@ -1093,6 +1102,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
       correndo: false,
       gastandoEnergia: false,
       energia: energiaAtual,
+      esgotouCorrida: false,
     };
   }
 
@@ -1102,15 +1112,19 @@ export function avaliarMovimentoEnergiaTerreno(params: {
       correndo: false,
       gastandoEnergia: false,
       energia: energiaAtual,
+      esgotouCorrida: false,
     };
   }
 
-  if (params.tentandoMover && params.querCorrer && energiaAtual > 1) {
+  if (params.tentandoMover && params.querCorrer && !params.exaustoCorrida && energiaAtual > 1) {
+    const novaEnergia = Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim * multGlobal);
+    const esgotou = novaEnergia <= 1;
     return {
-      vel: VEL_MOV_CORRER,
-      correndo: true,
+      vel: esgotou ? VEL_MOV_NORMAL : VEL_MOV_CORRER,
+      correndo: !esgotou,
       gastandoEnergia: true,
-      energia: Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim * multGlobal),
+      energia: esgotou ? 0 : novaEnergia,
+      esgotouCorrida: esgotou,
     };
   }
 
@@ -1119,5 +1133,6 @@ export function avaliarMovimentoEnergiaTerreno(params: {
     correndo: false,
     gastandoEnergia: false,
     energia: energiaAtual,
+    esgotouCorrida: false,
   };
 }

@@ -3,9 +3,11 @@ import { describe, it } from 'node:test';
 import {
   CUSTO_ENERGIA_CORRER_SEG,
   DURACAO_IMUNIDADE_ESQUIVA_SEG,
+  ENERGIA_MIN_RETOMAR_CORRIDA,
   PAUSA_RECUPERACAO_ATAQUE_SEG,
   VEL_MOV_CORRER,
   VEL_MOV_MUITO_LENTO,
+  VEL_MOV_NORMAL,
   atualizarPuxadaArco,
   atualizarRegenEnergia,
   avaliarColisaoArmaMonstro,
@@ -290,6 +292,52 @@ describe('combateLogica — estamina, exaustão, arco, bandos e colisão de arma
     assert.ok(
       Math.abs(nadoPotComFrio.energia - (100 - CUSTO_ENERGIA_CORRER_SEG * 1.5 * 0.4)) < 1e-6,
     );
+  });
+
+  it('para a corrida imediatamente ao esgotar energia e bloqueia retomada enquanto exausto', () => {
+    const ultimoPasso = avaliarMovimentoEnergiaTerreno({
+      naAgua: false,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: true,
+      energia: 1.5,
+      dt: 0.05,
+    });
+    assert.equal(ultimoPasso.esgotouCorrida, true);
+    assert.equal(ultimoPasso.correndo, false);
+    assert.equal(ultimoPasso.vel, VEL_MOV_NORMAL);
+    assert.equal(ultimoPasso.energia, 0);
+
+    // Mesmo se regenerar um pouco abaixo do mínimo de retomada, exausto continua impedindo corrida
+    const aindaExausto = avaliarMovimentoEnergiaTerreno({
+      naAgua: false,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: true,
+      energia: ENERGIA_MIN_RETOMAR_CORRIDA - 2,
+      dt: 0.05,
+      exaustoCorrida: true,
+    });
+    assert.equal(aindaExausto.correndo, false);
+    assert.equal(aindaExausto.vel, VEL_MOV_NORMAL);
+    assert.equal(aindaExausto.gastandoEnergia, false);
+
+    // Ao sair da exaustão com energia >= mínimo, pode voltar a correr normalmente
+    const recuperado = avaliarMovimentoEnergiaTerreno({
+      naAgua: false,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: true,
+      energia: ENERGIA_MIN_RETOMAR_CORRIDA,
+      dt: 0.05,
+      exaustoCorrida: false,
+    });
+    assert.equal(recuperado.correndo, true);
+    assert.equal(recuperado.vel, VEL_MOV_CORRER);
+    assert.equal(recuperado.esgotouCorrida, false);
   });
 });
 
