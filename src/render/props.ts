@@ -129,9 +129,9 @@ function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.M
     color: '#ffffff',
     map: tex ?? undefined,
     vertexColors: true,
-    roughness: 0.82,
+    roughness: 1.0,
     metalness: 0.0,
-    envMapIntensity: 0.18,
+    envMapIntensity: 0,
     flatShading: true,
   });
   if (!tex) return mat;
@@ -1715,9 +1715,9 @@ function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas:
     color: '#ffffff',
     map: mapaFolhas ?? undefined,
     vertexColors: true,
-    roughness: 0.88,
+    roughness: 1.0,
     metalness: 0.0,
-    envMapIntensity: 0.14,
+    envMapIntensity: 0,
     flatShading: true,
   });
 
@@ -1854,9 +1854,9 @@ export class GerenciadorProps {
     this.matDistanteEstatico = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.92,
+      roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.14,
+      envMapIntensity: 0,
       flatShading: true,
     });
     const gTronco = new THREE.CylinderGeometry(0.45, 0.55, 1, 5, 1, true);
@@ -1926,25 +1926,25 @@ export class GerenciadorProps {
       map: this.texArbustoFolha ?? undefined,
       alphaTest: 0.45,
       side: THREE.DoubleSide,
-      roughness: 0.88,
+      roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.14,
+      envMapIntensity: 0,
     });
     this.matAmora = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.56,
+      roughness: 0.9,
       metalness: 0.0,
-      envMapIntensity: 0.28,
+      envMapIntensity: 0,
       flatShading: true,
     });
 
     this.matRigido = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.90,
+      roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.14,
+      envMapIntensity: 0,
       flatShading: true,
     });
     this.matMinerio = new THREE.MeshStandardMaterial({
@@ -2012,9 +2012,9 @@ export class GerenciadorProps {
     this.matFruta = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.58,
+      roughness: 0.9,
       metalness: 0.0,
-      envMapIntensity: 0.28,
+      envMapIntensity: 0,
       flatShading: true,
     });
     this.texRocha = criarTexturaRochaProps();
@@ -2025,9 +2025,9 @@ export class GerenciadorProps {
       color: '#ffffff',
       map: this.texCasca ?? undefined,
       vertexColors: true,
-      roughness: 0.92,
+      roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.12,
+      envMapIntensity: 0,
       flatShading: true,
     });
     this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento, this.texFolhas);
@@ -2561,7 +2561,6 @@ export class GerenciadorProps {
     animar: boolean,
     camX = 0,
     camZ = 0,
-    permitirPequenos = true,
   ): void {
     this.uniformsVento.uTempo.value = tempo;
     this.uniformsVento.uVentoDir.value.set(ventoX, ventoZ);
@@ -2575,7 +2574,7 @@ export class GerenciadorProps {
 
     // LOD: no modo de depuração (2–8) ou zoom muito distante, oculta props
     const mostrarGrandes = modoNormal && zoom >= 0.12;
-    const mostrarPequenos = permitirPequenos && modoNormal && zoom >= 0.56;
+    const mostrarPequenos = modoNormal && zoom >= 0.56;
     if (!this.visInicializado || mostrarGrandes !== this.ultimoMostrarGrandes) {
       this.ultimoMostrarGrandes = mostrarGrandes;
       for (let i = 0; i < this.meshesGrandes.length; i++) {

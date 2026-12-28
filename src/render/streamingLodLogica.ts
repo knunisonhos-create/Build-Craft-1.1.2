@@ -47,13 +47,14 @@ export function calcularLimitesLod(
   modoVooAtivo: boolean,
 ): LimitesLod {
   if (modoVooAtivo) {
-    const limLod1 = Math.min(7.0, Math.max(3.5, raioRender * 0.45));
-    const limLod2 = Math.min(14.5, Math.max(limLod1 + 3.0, raioRender));
+    const limLod1 = Math.min(8, Math.max(4, raioRender * 0.62));
+    const limLod2 = Math.min(14, Math.max(limLod1 + 3, raioRender));
     return { limLod1, limLod2 };
   }
-  const limLod1 = Math.min(7.5, Math.max(3.2, raioEfetivo * 0.45));
-  const limLod2 = Math.max(limLod1 + 2.0, raioEfetivo * 0.78);
-  return { limLod1, limLod2 };
+  return {
+    limLod1: raioEfetivo * 0.62,
+    limLod2: raioEfetivo * 0.88,
+  };
 }
 
 /** Retorna o LOD geométrico puro pela distância, sem histerese. */
@@ -349,13 +350,10 @@ export function calcularOrcamentoUploadAdaptativo(
   uploadsBase: number,
   modoVooAtivo: boolean,
   totalWorkers: number,
-  opcoes?: { permitirReserva?: boolean; reduzirSecundarias?: boolean },
 ): OrcamentoUploadAdaptativo {
   const workersDisp = Math.max(1, totalWorkers);
   const fpsValido = Number.isFinite(fpsSuave) && fpsSuave > 0 ? fpsSuave : 45;
   const baseSegura = Math.max(1, Math.min(8, Math.round(uploadsBase)));
-  const bloquearReserva = opcoes?.permitirReserva === false;
-  const modoEconomico = opcoes?.reduzirSecundarias === true;
 
   if (fpsValido < 25) {
     return {
@@ -366,22 +364,22 @@ export function calcularOrcamentoUploadAdaptativo(
       permitirUploadReserva: false,
     };
   }
-  if (fpsValido < 30 || bloquearReserva) {
+  if (fpsValido < 30) {
     return {
       maxUploads: 1,
-      orcamentoMs: fpsValido < 30 ? 2.0 : 2.6,
+      orcamentoMs: 2.0,
       maxReservaPronta: 8,
       maxWorkersAtivos: Math.min(workersDisp, 2),
       permitirUploadReserva: false,
     };
   }
-  if (fpsValido < 48 || modoEconomico) {
+  if (fpsValido < 48) {
     return {
       maxUploads: Math.min(modoVooAtivo ? Math.max(baseSegura, 3) : baseSegura, modoVooAtivo ? 4 : 2),
-      orcamentoMs: modoVooAtivo ? 3.8 : 3.0,
-      maxReservaPronta: modoEconomico ? 9 : 12,
-      maxWorkersAtivos: modoEconomico ? Math.min(workersDisp, 2) : workersDisp,
-      permitirUploadReserva: !modoEconomico,
+      orcamentoMs: modoVooAtivo ? 3.8 : 3.2,
+      maxReservaPronta: 12,
+      maxWorkersAtivos: workersDisp,
+      permitirUploadReserva: true,
     };
   }
   return {
@@ -405,50 +403,5 @@ export function deveDespacharTrabalhoWorker(
 ): boolean {
   if (proximoEhVisivel || proximoEhRemesh) return true;
   return chunksReservaProntos < maxReservaPronta;
-}
-
-/**
- * Calcula a margem mínima (em chunks) para recentrar o cache da grade do horizonte,
- * evitando reconstruções frequentes a cada 2 chunks.
- */
-export function calcularMargemRecenterHorizonte(
-  raioCacheChunks: number,
-  raioEfetivoChunks: number,
-): number {
-  return Math.max(6, Math.min(18, Math.floor(raioCacheChunks - raioEfetivoChunks - 2)));
-}
-
-/**
- * Calcula o intervalo de índices [min, max] na nova grade de horizonte que já existe
- * no cache anterior quando a câmera desloca em múltiplos de células do grid.
- */
-export function calcularJanelaReusoCacheHorizonte(
-  prevBaseCel: number,
-  novoBaseCel: number,
-  lado: number,
-): {
-  shiftX: number;
-  srcXIni: number;
-  dstXIni: number;
-  largura: number;
-} {
-  const shift = novoBaseCel - prevBaseCel;
-  if (Math.abs(shift) >= lado) {
-    return { shiftX: shift, srcXIni: 0, dstXIni: 0, largura: 0 };
-  }
-  if (shift >= 0) {
-    return {
-      shiftX: shift,
-      srcXIni: shift,
-      dstXIni: 0,
-      largura: lado - shift,
-    };
-  }
-  return {
-    shiftX: shift,
-    srcXIni: 0,
-    dstXIni: -shift,
-    largura: lado + shift,
-  };
 }
 

@@ -130,7 +130,7 @@ function makeCanvas(size: number): [HTMLCanvasElement, CanvasRenderingContext2D]
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
-  const ctx = canvas.getContext('2d', { willReadFrequently: true })!;
+  const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
   return [canvas, ctx];
 }

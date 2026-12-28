@@ -35,9 +35,7 @@ import { carregarEdicoesChunk } from '../mundo/edicoesIndexedDB';
 import { avancarOverviewMundoRgba, type EstadoOverviewMundo } from '../ui/mapaTerrenoLogica';
 import { calcularRaioRenderEfetivo } from './vooLogica';
 import {
-  RAIO_HORIZONTE_PADRAO,
   limitarRaioChunks,
-  limitarRaioHorizonteChunks,
 } from './otimizacaoDinamicaLogica';
 import {
   DIST_MIN_SETTLE_OBJETOS_CHUNKS,
@@ -48,7 +46,6 @@ import {
   calcularDistanciasVisibilidadeObjetos,
   calcularOffsetSettleObjeto,
   type DistanciasVisibilidadeObjetos,
-  type ModificadoresVisibilidadeObjetos,
   type ModoPropChunk,
 } from './visibilidadeObjetosLogica';
 import {
@@ -64,10 +61,8 @@ import {
   OFFSET_SETTLE_ENTRADA_BLOCOS,
   RESERVA_CHUNKS_EXTRA_DIST,
   avaliarVisibilidadeComHisterese,
-  calcularJanelaReusoCacheHorizonte,
   calcularLimitesLod,
   calcularLodAlvoComHisterese,
-  calcularMargemRecenterHorizonte,
   calcularOffsetSettleEntrada,
   calcularOrcamentoUploadAdaptativo,
   calcularPredicaoPrefetch,
@@ -130,9 +125,6 @@ export interface TelemetriaStreaming {
   orcamentoUploadMsAtual: number;
   maxUploadsFrameAtual: number;
   fpsEstimado: number;
-  raioHorizonteChunks: number;
-  horizonteReconstrucoes: number;
-  horizonteReusos: number;
   chunksLru: number;
   memoriaLruMb: number;
   geometriasVivas: number;
@@ -144,41 +136,6 @@ export interface TelemetriaStreaming {
   tilesAlteradosEsbeltez: number;
   tilesAlteradosEspigao: number;
   temposEtapas: TemposEtapaChunk;
-}
-
-interface CacheGradeHorizonte {
-  passoTiles: number;
-  passoChunks: number;
-  lado: number;
-  baseCelX: number;
-  baseCelZ: number;
-  yBias: number;
-  totalQuads: number;
-  quadEmitir: Uint8Array;
-  quadEmitirAlt: Uint8Array;
-  quadCentroX: Float32Array;
-  quadCentroXAlt: Float32Array;
-  quadCentroZ: Float32Array;
-  quadCentroZAlt: Float32Array;
-  gridX: Float32Array;
-  gridY: Float32Array;
-  gridZ: Float32Array;
-  gridTerra: Uint8Array;
-  gridBioma: Uint8Array;
-  gridXAlt: Float32Array;
-  gridYAlt: Float32Array;
-  gridZAlt: Float32Array;
-  gridTerraAlt: Uint8Array;
-  gridBiomaAlt: Uint8Array;
-  posAll: Float32Array;
-  colAll: Float32Array;
-  normAll: Float32Array;
-  posAllAlt: Float32Array;
-  colAllAlt: Float32Array;
-  normAllAlt: Float32Array;
-  posScratch: Float32Array;
-  colScratch: Float32Array;
-  normScratch: Float32Array;
 }
 
 interface EntradaChunk {
@@ -270,12 +227,7 @@ export class StreamingMundo {
   readonly grupoTerreno = new THREE.Group();
   readonly grupoAgua = new THREE.Group();
   private meshHorizonte: THREE.Mesh | null = null;
-  private meshHorizonteExt: THREE.Mesh | null = null;
   private meshPlanoFundo: THREE.Mesh | null = null;
-  private planoFundoGeo: THREE.BufferGeometry | null = null;
-  private planoFundoPosAttr: THREE.BufferAttribute | null = null;
-  private planoFundoColAttr: THREE.BufferAttribute | null = null;
-  private planoFundoNormAttr: THREE.BufferAttribute | null = null;
   private matHorizonte: THREE.MeshStandardMaterial;
 
   private readonly matTerreno: THREE.MeshStandardMaterial;
@@ -358,9 +310,6 @@ export class StreamingMundo {
       this.ultimoCamCz = Number.NaN;
       this.ultimoHorizonteCx = Number.NaN;
       this.ultimoHorizonteCz = Number.NaN;
-      this.ultimoHorizonteExtCx = Number.NaN;
-      this.ultimoHorizonteExtCz = Number.NaN;
-      this.forcarVisibilidadeSujo = true;
     } else {
       // Ao sair do modo voo, mantém terreno/água visíveis e restaura grama, recursos e pequenos props de forma incremental
       for (const c of this.chunks.values()) {
@@ -392,8 +341,6 @@ export class StreamingMundo {
   private overviewMundoCache: EstadoOverviewMundo | null = null;
   private ultimoHorizonteCx = Number.NaN;
   private ultimoHorizonteCz = Number.NaN;
-  private ultimoHorizonteExtCx = Number.NaN;
-  private ultimoHorizonteExtCz = Number.NaN;
   private ultimoHorizonteVersaoChunks = -1;
   private ultimoHorizonteUpdateMs = -1000;
   private horizonteSujo = false;
@@ -401,19 +348,20 @@ export class StreamingMundo {
   private horizontePosAttr: THREE.BufferAttribute | null = null;
   private horizonteColAttr: THREE.BufferAttribute | null = null;
   private horizonteNormAttr: THREE.BufferAttribute | null = null;
-  private horizonteExtGeo: THREE.BufferGeometry | null = null;
-  private horizonteExtPosAttr: THREE.BufferAttribute | null = null;
-  private horizonteExtColAttr: THREE.BufferAttribute | null = null;
-  private horizonteExtNormAttr: THREE.BufferAttribute | null = null;
   private readonly chunksEmSettle = new Set<EntradaChunk>();
-  private cacheHorizonte: CacheGradeHorizonte | null = null;
-  private cacheHorizonteExt: CacheGradeHorizonte | null = null;
-  private fundoPosBuf: Float32Array | null = null;
-  private fundoColBuf: Float32Array | null = null;
-  private fundoNormBuf: Float32Array | null = null;
-  private raioHorizonteChunks = RAIO_HORIZONTE_PADRAO;
-  private horizonteReconstrucoes = 0;
-  private horizonteReusos = 0;
+  private cacheHorizonte: {
+    lado: number;
+    totalQuads: number;
+    quadCx: Int32Array;
+    quadCz: Int32Array;
+    quadEmitir: Uint8Array;
+    posAll: Float32Array;
+    colAll: Float32Array;
+    normAll: Float32Array;
+    posScratch: Float32Array;
+    colScratch: Float32Array;
+    normScratch: Float32Array;
+  } | null = null;
   private ultimoCamCx = Number.NaN;
   private ultimoCamCz = Number.NaN;
   private ultimoFwdX = 0;
@@ -443,13 +391,6 @@ export class StreamingMundo {
   private raioRender = 15;
   private uploadsPorFrame = 2;
   private usarSombras = false;
-  private escalaGrandes = 1.0;
-  private escalaPequenos = 1.0;
-  private escalaGrama = 1.0;
-  private sombrasPermitidas = true;
-  private permitirUploadReserva = true;
-  private reduzirTarefasSecundarias = false;
-  private forcarVisibilidadeSujo = false;
   private geometriasVivas = 0;
   private versaoChunks = 0;
 
@@ -547,9 +488,9 @@ export class StreamingMundo {
     this.matAgua = matAgua;
     this.matHorizonte = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.94,
+      roughness: 1.0,
       metalness: 0.0,
-      envMapIntensity: 0.16,
+      envMapIntensity: 0,
     });
     this.grupo.add(this.grupoTerreno);
     this.grupo.add(this.grupoAgua);
@@ -653,8 +594,6 @@ export class StreamingMundo {
       this.overviewMundoCache = null;
       this.ultimoHorizonteCx = Number.NaN;
       this.ultimoHorizonteCz = Number.NaN;
-      this.ultimoHorizonteExtCx = Number.NaN;
-      this.ultimoHorizonteExtCz = Number.NaN;
     }
   }
 
@@ -908,80 +847,24 @@ export class StreamingMundo {
     return !this.dentroExclusao(cx, cz);
   }
 
-  definirAlcanceHorizonte(raioHorizonteChunks: number): void {
-    const novo = limitarRaioHorizonteChunks(raioHorizonteChunks, this.modoVooAtivo);
-    if (novo !== this.raioHorizonteChunks) {
-      this.raioHorizonteChunks = novo;
-      this.horizonteSujo = true;
-    }
-  }
-
-  definirPerfilAdaptativo(perfil: {
-    escalaGrandes?: number;
-    escalaPequenos?: number;
-    escalaGrama?: number;
-    sombrasPermitidas?: boolean;
-    permitirUploadReserva?: boolean;
-    reduzirTarefasSecundarias?: boolean;
-  }): void {
-    let mudouVis = false;
-    if (perfil.escalaGrandes !== undefined && Math.abs(perfil.escalaGrandes - this.escalaGrandes) > 0.01) {
-      this.escalaGrandes = perfil.escalaGrandes;
-      mudouVis = true;
-    }
-    if (perfil.escalaPequenos !== undefined && Math.abs(perfil.escalaPequenos - this.escalaPequenos) > 0.01) {
-      this.escalaPequenos = perfil.escalaPequenos;
-      mudouVis = true;
-    }
-    if (perfil.escalaGrama !== undefined && Math.abs(perfil.escalaGrama - this.escalaGrama) > 0.01) {
-      this.escalaGrama = perfil.escalaGrama;
-      mudouVis = true;
-    }
-    if (perfil.sombrasPermitidas !== undefined && perfil.sombrasPermitidas !== this.sombrasPermitidas) {
-      this.sombrasPermitidas = perfil.sombrasPermitidas;
-      const sombrasEfetivas = this.usarSombras && this.sombrasPermitidas;
-      for (const c of this.chunks.values()) {
-        if (c.malhaTerreno) c.malhaTerreno.castShadow = sombrasEfetivas && c.lodAtual === 1;
-      }
-      mudouVis = true;
-    }
-    if (perfil.permitirUploadReserva !== undefined) {
-      this.permitirUploadReserva = perfil.permitirUploadReserva;
-    }
-    if (perfil.reduzirTarefasSecundarias !== undefined) {
-      this.reduzirTarefasSecundarias = perfil.reduzirTarefasSecundarias;
-    }
-    if (mudouVis) {
-      this.forcarVisibilidadeSujo = true;
-    }
-  }
-
-  private obterModificadoresVisibilidade(): ModificadoresVisibilidadeObjetos {
-    return {
-      escalaGrandes: this.escalaGrandes,
-      escalaPequenos: this.escalaPequenos,
-      escalaGrama: this.escalaGrama,
-      sombrasAtivas: this.usarSombras && this.sombrasPermitidas,
-    };
-  }
-
   definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
     const novoRaio = limitarRaioChunks(raioRenderChunks);
     if (novoRaio !== this.raioRender) {
       this.raioRender = novoRaio;
       this.ultimoCamCx = Number.NaN;
       this.ultimoCamCz = Number.NaN;
-      this.forcarVisibilidadeSujo = true;
+      this.ultimoHorizonteCx = Number.NaN;
+      this.ultimoHorizonteCz = Number.NaN;
     }
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
     if (usarSombras !== this.usarSombras) {
-      this.forcarVisibilidadeSujo = true;
+      this.ultimoCamCx = Number.NaN;
+      this.ultimoCamCz = Number.NaN;
     }
     this.usarSombras = usarSombras;
     this.ultimoHorizonteVersaoChunks = -1;
-    const sombrasEfetivas = usarSombras && this.sombrasPermitidas;
     for (const c of this.chunks.values()) {
-      if (c.malhaTerreno) c.malhaTerreno.castShadow = sombrasEfetivas && c.lodAtual === 1;
+      if (c.malhaTerreno) c.malhaTerreno.castShadow = usarSombras && c.lodAtual === 1;
     }
   }
 
@@ -1023,16 +906,10 @@ export class StreamingMundo {
     this.giroBruscoAteMs = -1;
     this.ultimoHorizonteCx = Number.NaN;
     this.ultimoHorizonteCz = Number.NaN;
-    this.ultimoHorizonteExtCx = Number.NaN;
-    this.ultimoHorizonteExtCz = Number.NaN;
     this.ultimoHorizonteVersaoChunks = -1;
     this.ultimoHorizonteUpdateMs = -1000;
     this.horizonteSujo = false;
     this.cacheHorizonte = null;
-    this.cacheHorizonteExt = null;
-    this.fundoPosBuf = null;
-    this.fundoColBuf = null;
-    this.fundoNormBuf = null;
     this.overviewMundoCache = null;
     if (this.meshHorizonte) {
       this.grupo.remove(this.meshHorizonte);
@@ -1044,26 +921,12 @@ export class StreamingMundo {
     this.horizontePosAttr = null;
     this.horizonteColAttr = null;
     this.horizonteNormAttr = null;
-    if (this.meshHorizonteExt) {
-      this.grupo.remove(this.meshHorizonteExt);
-      this.meshHorizonteExt.geometry.dispose();
-      this.meshHorizonteExt = null;
-      this.geometriasVivas = Math.max(0, this.geometriasVivas - 1);
-    }
-    this.horizonteExtGeo = null;
-    this.horizonteExtPosAttr = null;
-    this.horizonteExtColAttr = null;
-    this.horizonteExtNormAttr = null;
     if (this.meshPlanoFundo) {
       this.grupo.remove(this.meshPlanoFundo);
       this.meshPlanoFundo.geometry.dispose();
       this.meshPlanoFundo = null;
       this.geometriasVivas = Math.max(0, this.geometriasVivas - 1);
     }
-    this.planoFundoGeo = null;
-    this.planoFundoPosAttr = null;
-    this.planoFundoColAttr = null;
-    this.planoFundoNormAttr = null;
     this.amostrasTempo = 0;
     this.somaTempoMs = 0;
     this.amostrasUpload = 0;
@@ -1074,8 +937,6 @@ export class StreamingMundo {
     this.tarefasCanceladasTotal = 0;
     this.uploadsUltimoFrame = 0;
     this.chunksReservaProntosAtual = 0;
-    this.horizonteReconstrucoes = 0;
-    this.horizonteReusos = 0;
     this.histogramaDelta.fill(0);
     this.bordasTerra = 0;
     this.bordasBarranco = 0;
@@ -1204,7 +1065,6 @@ export class StreamingMundo {
     grupo.visible = algumVisivel;
     if (!algumVisivel) return;
 
-    const sombrasEfetivas = this.usarSombras && this.sombrasPermitidas;
     const filhos = grupo.children;
     for (let fi = 0; fi < filhos.length; fi++) {
       const filho = filhos[fi];
@@ -1218,7 +1078,7 @@ export class StreamingMundo {
         filho.visible = visivel;
         if (!ehProxy && filho instanceof THREE.InstancedMesh && ud?.podeSombra) {
           filho.castShadow =
-            sombrasEfetivas &&
+            this.usarSombras &&
             visivel &&
             avaliarSombraObjetoComHisterese(filho.castShadow, dist, dists.arvoreSombra);
         } else if (
@@ -1237,7 +1097,7 @@ export class StreamingMundo {
         filho.visible = visivel;
         if (!ehProxy && filho instanceof THREE.InstancedMesh && ud?.podeSombra) {
           filho.castShadow =
-            sombrasEfetivas &&
+            this.usarSombras &&
             visivel &&
             avaliarSombraObjetoComHisterese(filho.castShadow, dist, dists.rochaSombra);
         } else if (
@@ -1255,7 +1115,7 @@ export class StreamingMundo {
         filho.visible = visivel;
         if (!ehProxy && filho instanceof THREE.InstancedMesh && ud?.podeSombra) {
           filho.castShadow =
-            sombrasEfetivas &&
+            this.usarSombras &&
             visivel &&
             avaliarSombraObjetoComHisterese(filho.castShadow, dist, dists.arbustoSombra);
         }
@@ -1573,10 +1433,6 @@ export class StreamingMundo {
       this.uploadsPorFrame,
       this.modoVooAtivo,
       workersVivos,
-      {
-        permitirReserva: this.permitirUploadReserva,
-        reduzirSecundarias: this.reduzirTarefasSecundarias,
-      },
     );
     this.orcamentoUploadMsAtual = orcamento.orcamentoMs;
     this.maxUploadsFrameAtual = orcamento.maxUploads;
@@ -1586,12 +1442,10 @@ export class StreamingMundo {
       : this.modoVooAtivo
         ? 220
         : 160;
-    const executarScanGrade =
-      recalcularFila || this.forcarVisibilidadeSujo || agoraScan - this.ultimoScanMs >= intervaloScan;
+    const executarScanGrade = recalcularFila || agoraScan - this.ultimoScanMs >= intervaloScan;
 
     if (executarScanGrade) {
       this.ultimoScanMs = agoraScan;
-      this.forcarVisibilidadeSujo = false;
 
       // 1. Agenda chunks ausentes ou que mudaram de LOD dentro do raio visível + pequena reserva,
       //    usando centro de prefetch deslocado pela velocidade para preparar terreno antes de entrar na visão
@@ -1753,9 +1607,7 @@ export class StreamingMundo {
         }
       }
 
-      const modVis = this.obterModificadoresVisibilidade();
-      const distsVis = calcularDistanciasVisibilidadeObjetos(raioEfetivo, this.modoVooAtivo, modVis);
-      const sombrasEfetivasScan = this.usarSombras && this.sombrasPermitidas;
+      const distsVis = calcularDistanciasVisibilidadeObjetos(raioEfetivo, this.modoVooAtivo);
       for (const [chave, entrada] of this.chunks.entries()) {
         const dx = entrada.cx - camCx;
         const dz = entrada.cz - camCz;
@@ -1772,10 +1624,7 @@ export class StreamingMundo {
         }
         // Terreno e montanhas sempre renderizam mais longe que objetos, com histerese para evitar cintilação
         const dist = Math.sqrt(d2);
-        if (entrada.malhaTerreno) {
-          entrada.malhaTerreno.visible = true;
-          entrada.malhaTerreno.castShadow = sombrasEfetivasScan && entrada.lodAtual === 1;
-        }
+        if (entrada.malhaTerreno) entrada.malhaTerreno.visible = true;
         if (entrada.malhaAgua) entrada.malhaAgua.visible = true;
         if (entrada.grupoProps) {
           this.aplicarVisibilidadePropsChunk(entrada, dist, distsVis, agoraScan, false);
@@ -1939,12 +1788,7 @@ export class StreamingMundo {
     }
 
     // 4. Upload atômico para GPU a partir da fila dedicada, respeitando orçamento de tempo e FPS
-    const distsUpload = calcularDistanciasVisibilidadeObjetos(
-      raioEfetivo,
-      this.modoVooAtivo,
-      this.obterModificadoresVisibilidade(),
-    );
-    const sombrasEfetivasUpload = this.usarSombras && this.sombrasPermitidas;
+    const distsUpload = calcularDistanciasVisibilidadeObjetos(raioEfetivo, this.modoVooAtivo);
     const seedNumUpload = hashSeed(this.seedAtual);
 
     const tUploadInicio = performance.now();
@@ -1995,7 +1839,7 @@ export class StreamingMundo {
         );
         geo.boundingSphere = geo.boundingBox.getBoundingSphere(new THREE.Sphere());
         novaMalhaTerreno = new THREE.Mesh(geo, this.matTerreno);
-        novaMalhaTerreno.castShadow = sombrasEfetivasUpload && novoLod === 1;
+        novaMalhaTerreno.castShadow = this.usarSombras && novoLod === 1;
         novaMalhaTerreno.receiveShadow = true;
         novaMalhaTerreno.frustumCulled = true;
       }
@@ -2059,7 +1903,7 @@ export class StreamingMundo {
         if (this.criarGrupoProps) {
           const resProps = this.criarGrupoProps(
             entrada.pendenteProps,
-            sombrasEfetivasUpload,
+            this.usarSombras,
             this.modoVooAtivo,
             modoDetalheUpload,
           );
@@ -2161,11 +2005,10 @@ export class StreamingMundo {
     this.uploadsUltimoFrame = uploads;
 
     // 4.2. Restaura grama/recursos/props de chunks LOD 1 após sair do modo voo dentro do orçamento restante
-    const maxRestauracoes = this.reduzirTarefasSecundarias ? 1 : MAX_RESTAURACOES_VOO_POR_FRAME;
     if (!this.modoVooAtivo && this.ctxHorizonte && performance.now() - tUploadInicio < orcamento.orcamentoMs) {
       let restauracoes = 0;
       for (const entrada of this.chunks.values()) {
-        if (restauracoes >= maxRestauracoes) break;
+        if (restauracoes >= MAX_RESTAURACOES_VOO_POR_FRAME) break;
         if (restauracoes > 0 && performance.now() - tUploadInicio >= orcamento.orcamentoMs) break;
         if (!entrada.precisaRestaurarDetalhesVoo || entrada.estado !== 'ATIVO' || entrada.lodAtual !== 1) continue;
         const dadosRef = entrada.dados ?? this.lruDados.get(entrada.chave)?.dados;
@@ -2210,7 +2053,7 @@ export class StreamingMundo {
         if (lotesProps.length > 0) {
           let grupoPropsCriado: THREE.Group | undefined;
           if (this.criarGrupoProps) {
-            const resProps = this.criarGrupoProps(lotesProps, sombrasEfetivasUpload, false, 'completo');
+            const resProps = this.criarGrupoProps(lotesProps, this.usarSombras, false, 'completo');
             if (resProps.grupo.children.length > 0) {
               entrada.grupoProps = resProps.grupo;
               entrada.propsDisposables = resProps.disposables;
@@ -2305,65 +2148,26 @@ export class StreamingMundo {
       }
     }
 
-    // 5. Atualiza cache macro em duas camadas (16m interno + 32m externo até raioHorizonteChunks)
-    //    com reuso por janela deslizante e plano de fundo simplificado (64m)
-    const margemRecenterInterno = calcularMargemRecenterHorizonte(36, Math.min(28, raioEfetivo));
-    const precisaAtualizarInterno =
+    // 5. Atualiza cache macro e consolida a malha de horizonte (reaproveitando buffers sem alocar por upload)
+    const precisaReconstruirCache =
       !this.cacheHorizonte ||
       !Number.isFinite(this.ultimoHorizonteCx) ||
-      Math.hypot(camCx - this.ultimoHorizonteCx, camCz - this.ultimoHorizonteCz) >= margemRecenterInterno;
-    if (precisaAtualizarInterno) {
+      Math.hypot(camCx - this.ultimoHorizonteCx, camCz - this.ultimoHorizonteCz) >= 2;
+    if (precisaReconstruirCache) {
       this.ultimoHorizonteCx = camCx;
       this.ultimoHorizonteCz = camCz;
-      this.cacheHorizonte = this.atualizarOuCriarCacheHorizonte(
-        this.cacheHorizonte,
-        camCx * TAMANHO_CHUNK,
-        camCz * TAMANHO_CHUNK,
-        TAMANHO_CHUNK,
-        1,
-        36,
-        -0.22,
-      );
+      this.reconstruirCacheHorizonte(camCx * TAMANHO_CHUNK, camCz * TAMANHO_CHUNK);
       this.horizonteSujo = true;
     }
-
-    const margemRecenterExterno = calcularMargemRecenterHorizonte(96, this.raioHorizonteChunks);
-    const precisaAtualizarExterno =
-      !this.cacheHorizonteExt ||
-      !Number.isFinite(this.ultimoHorizonteExtCx) ||
-      Math.hypot(camCx - this.ultimoHorizonteExtCx, camCz - this.ultimoHorizonteExtCz) >= margemRecenterExterno;
-    if (precisaAtualizarExterno) {
-      this.ultimoHorizonteExtCx = camCx;
-      this.ultimoHorizonteExtCz = camCz;
-      this.cacheHorizonteExt = this.atualizarOuCriarCacheHorizonte(
-        this.cacheHorizonteExt,
-        camCx * TAMANHO_CHUNK,
-        camCz * TAMANHO_CHUNK,
-        TAMANHO_CHUNK * 2,
-        2,
-        96,
-        -0.52,
-      );
-      this.atualizarPlanoFundoPorCacheExterno(this.cacheHorizonteExt);
-      this.horizonteSujo = true;
-    }
-
     if (this.versaoChunks !== this.ultimoHorizonteVersaoChunks) {
       this.ultimoHorizonteVersaoChunks = this.versaoChunks;
       this.horizonteSujo = true;
     }
     const lotePendenteTerminou = this.filaUpload.length === 0;
-    const intervaloMinHoriz = this.reduzirTarefasSecundarias
-      ? INTERVALO_MIN_HORIZONTE_MS * 1.6
-      : INTERVALO_MIN_HORIZONTE_MS;
-    const intervaloAtingido = agoraScan - this.ultimoHorizonteUpdateMs >= intervaloMinHoriz;
+    const intervaloAtingido = agoraScan - this.ultimoHorizonteUpdateMs >= INTERVALO_MIN_HORIZONTE_MS;
     if (
       this.horizonteSujo &&
-      (precisaAtualizarInterno ||
-        precisaAtualizarExterno ||
-        this.ultimoHorizonteUpdateMs < 0 ||
-        intervaloAtingido ||
-        lotePendenteTerminou)
+      (precisaReconstruirCache || this.ultimoHorizonteUpdateMs < 0 || intervaloAtingido || lotePendenteTerminou)
     ) {
       this.horizonteSujo = false;
       this.ultimoHorizonteUpdateMs = agoraScan;
@@ -2371,167 +2175,58 @@ export class StreamingMundo {
     }
   }
 
-  private criarCacheGradeHorizonteVazio(
-    passoTiles: number,
-    passoChunks: number,
-    lado: number,
-    yBias: number,
-  ): CacheGradeHorizonte {
-    const verts = (lado + 1) * (lado + 1);
-    const totalQuads = lado * lado;
-    const maxFloats = totalQuads * 18;
-    return {
-      passoTiles,
-      passoChunks,
-      lado,
-      baseCelX: Number.NaN,
-      baseCelZ: Number.NaN,
-      yBias,
-      totalQuads,
-      quadEmitir: new Uint8Array(totalQuads),
-      quadEmitirAlt: new Uint8Array(totalQuads),
-      quadCentroX: new Float32Array(totalQuads),
-      quadCentroXAlt: new Float32Array(totalQuads),
-      quadCentroZ: new Float32Array(totalQuads),
-      quadCentroZAlt: new Float32Array(totalQuads),
-      gridX: new Float32Array(verts),
-      gridY: new Float32Array(verts),
-      gridZ: new Float32Array(verts),
-      gridTerra: new Uint8Array(verts),
-      gridBioma: new Uint8Array(verts),
-      gridXAlt: new Float32Array(verts),
-      gridYAlt: new Float32Array(verts),
-      gridZAlt: new Float32Array(verts),
-      gridTerraAlt: new Uint8Array(verts),
-      gridBiomaAlt: new Uint8Array(verts),
-      posAll: new Float32Array(maxFloats),
-      colAll: new Float32Array(maxFloats),
-      normAll: new Float32Array(maxFloats),
-      posAllAlt: new Float32Array(maxFloats),
-      colAllAlt: new Float32Array(maxFloats),
-      normAllAlt: new Float32Array(maxFloats),
-      posScratch: new Float32Array(maxFloats),
-      colScratch: new Float32Array(maxFloats),
-      normScratch: new Float32Array(maxFloats),
-    };
-  }
-
-  private atualizarOuCriarCacheHorizonte(
-    cacheExistente: CacheGradeHorizonte | null,
-    centroX: number,
-    centroZ: number,
-    passoTiles: number,
-    passoChunks: number,
-    raioChunksGrid: number,
-    yBias: number,
-  ): CacheGradeHorizonte | null {
-    if (!this.parametros || !this.ctxHorizonte) return cacheExistente;
+  private reconstruirCacheHorizonte(centroX: number, centroZ: number): void {
+    if (!this.parametros || !this.ctxHorizonte) return;
+    if (this.meshPlanoFundo) {
+      this.grupo.remove(this.meshPlanoFundo);
+      this.meshPlanoFundo.geometry.dispose();
+      this.meshPlanoFundo = null;
+      this.geometriasVivas = Math.max(0, this.geometriasVivas - 1);
+    }
 
     const ctxH = this.ctxHorizonte;
     const params = this.parametros;
-    const lado = Math.floor((raioChunksGrid * 2) / passoChunks);
-    const raioTiles = (lado * passoTiles) * 0.5;
-    const novoBaseCelX = Math.floor((centroX - raioTiles) / passoTiles);
-    const novoBaseCelZ = Math.floor((centroZ - raioTiles) / passoTiles);
+    const passo = TAMANHO_CHUNK;
+    const raioTiles = this.modoVooAtivo ? 880 : 720;
+    const lado = Math.floor((raioTiles * 2) / passo);
+    const baseX = Math.floor((centroX - raioTiles) / passo) * passo;
+    const baseZ = Math.floor((centroZ - raioTiles) / passo) * passo;
 
-    const cache =
-      cacheExistente && cacheExistente.lado === lado && cacheExistente.passoTiles === passoTiles
-        ? cacheExistente
-        : this.criarCacheGradeHorizonteVazio(passoTiles, passoChunks, lado, yBias);
-
-    const temBaseAnterior = Number.isFinite(cache.baseCelX) && Number.isFinite(cache.baseCelZ);
-    if (temBaseAnterior && cache.baseCelX === novoBaseCelX && cache.baseCelZ === novoBaseCelZ) {
-      return cache;
-    }
-
-    const winX = temBaseAnterior
-      ? calcularJanelaReusoCacheHorizonte(cache.baseCelX, novoBaseCelX, lado)
-      : { shiftX: 0, srcXIni: 0, dstXIni: 0, largura: 0 };
-    const winZ = temBaseAnterior
-      ? calcularJanelaReusoCacheHorizonte(cache.baseCelZ, novoBaseCelZ, lado)
-      : { shiftX: 0, srcXIni: 0, dstXIni: 0, largura: 0 };
-    const podeReusar = winX.largura > 0 && winZ.largura > 0;
-    const ladoVerts = lado + 1;
-
-    this.horizonteReconstrucoes++;
-    if (podeReusar) {
-      this.horizonteReusos++;
-      // Copia vértices preservados em bloco (ping-pong sem sobrescrever antes de ler)
-      const vLarg = winX.largura + 1;
-      const vAlt = winZ.largura + 1;
-      for (let r = 0; r < vAlt; r++) {
-        const srcRow = (winZ.srcXIni + r) * ladoVerts + winX.srcXIni;
-        const dstRow = (winZ.dstXIni + r) * ladoVerts + winX.dstXIni;
-        cache.gridXAlt.set(cache.gridX.subarray(srcRow, srcRow + vLarg), dstRow);
-        cache.gridYAlt.set(cache.gridY.subarray(srcRow, srcRow + vLarg), dstRow);
-        cache.gridZAlt.set(cache.gridZ.subarray(srcRow, srcRow + vLarg), dstRow);
-        cache.gridTerraAlt.set(cache.gridTerra.subarray(srcRow, srcRow + vLarg), dstRow);
-        cache.gridBiomaAlt.set(cache.gridBioma.subarray(srcRow, srcRow + vLarg), dstRow);
-      }
-      // Copia quads já triangulados para os buffers Alt
-      for (let r = 0; r < winZ.largura; r++) {
-        const srcQ = (winZ.srcXIni + r) * lado + winX.srcXIni;
-        const dstQ = (winZ.dstXIni + r) * lado + winX.dstXIni;
-        cache.quadEmitirAlt.set(cache.quadEmitir.subarray(srcQ, srcQ + winX.largura), dstQ);
-        cache.quadCentroXAlt.set(cache.quadCentroX.subarray(srcQ, srcQ + winX.largura), dstQ);
-        cache.quadCentroZAlt.set(cache.quadCentroZ.subarray(srcQ, srcQ + winX.largura), dstQ);
-        const srcF = srcQ * 18;
-        const dstF = dstQ * 18;
-        const lenF = winX.largura * 18;
-        cache.posAllAlt.set(cache.posAll.subarray(srcF, srcF + lenF), dstF);
-        cache.colAllAlt.set(cache.colAll.subarray(srcF, srcF + lenF), dstF);
-        cache.normAllAlt.set(cache.normAll.subarray(srcF, srcF + lenF), dstF);
-      }
-      // Swap ping-pong
-      [cache.gridX, cache.gridXAlt] = [cache.gridXAlt, cache.gridX];
-      [cache.gridY, cache.gridYAlt] = [cache.gridYAlt, cache.gridY];
-      [cache.gridZ, cache.gridZAlt] = [cache.gridZAlt, cache.gridZ];
-      [cache.gridTerra, cache.gridTerraAlt] = [cache.gridTerraAlt, cache.gridTerra];
-      [cache.gridBioma, cache.gridBiomaAlt] = [cache.gridBiomaAlt, cache.gridBioma];
-      [cache.quadEmitir, cache.quadEmitirAlt] = [cache.quadEmitirAlt, cache.quadEmitir];
-      [cache.quadCentroX, cache.quadCentroXAlt] = [cache.quadCentroXAlt, cache.quadCentroX];
-      [cache.quadCentroZ, cache.quadCentroZAlt] = [cache.quadCentroZAlt, cache.quadCentroZ];
-      [cache.posAll, cache.posAllAlt] = [cache.posAllAlt, cache.posAll];
-      [cache.colAll, cache.colAllAlt] = [cache.colAllAlt, cache.colAll];
-      [cache.normAll, cache.normAllAlt] = [cache.normAllAlt, cache.normAll];
-    }
-
-    const baseX = novoBaseCelX * passoTiles;
-    const baseZ = novoBaseCelZ * passoTiles;
-    const gridX = cache.gridX;
-    const gridY = cache.gridY;
-    const gridZ = cache.gridZ;
-    const gridTerra = cache.gridTerra;
-    const gridBioma = cache.gridBioma;
-
-    const vXIniReuso = podeReusar ? winX.dstXIni : -1;
-    const vXFimReuso = podeReusar ? winX.dstXIni + winX.largura : -1;
-    const vZIniReuso = podeReusar ? winZ.dstXIni : -1;
-    const vZFimReuso = podeReusar ? winZ.dstXIni + winZ.largura : -1;
+    const verts = (lado + 1) * (lado + 1);
+    const gridX = new Float32Array(verts);
+    const gridY = new Float32Array(verts);
+    const gridZ = new Float32Array(verts);
+    const gridTerra = new Uint8Array(verts);
+    const gridBioma = new Uint8Array(verts);
 
     for (let gz = 0; gz <= lado; gz++) {
-      const wz = baseZ + gz * passoTiles;
-      const linhaReusada = podeReusar && gz >= vZIniReuso && gz <= vZFimReuso;
+      const wz = baseZ + gz * passo;
       for (let gx = 0; gx <= lado; gx++) {
-        if (linhaReusada && gx >= vXIniReuso && gx <= vXFimReuso) continue;
-        const wx = baseX + gx * passoTiles;
-        const idx = gz * ladoVerts + gx;
+        const wx = baseX + gx * passo;
+        const idx = gz * (lado + 1) + gx;
         const am = amostrarBiomaRealMacro(wx, wz, ctxH, params);
         gridX[idx] = wx;
-        gridY[idx] = (am.ehTerra ? am.alturaBlocos : ALTURA_AGUA_MAR - 0.8) + yBias;
+        gridY[idx] = am.ehTerra ? am.alturaBlocos : ALTURA_AGUA_MAR - 0.8;
         gridZ[idx] = wz;
         gridTerra[idx] = am.ehTerra ? 1 : 0;
         gridBioma[idx] = am.biomaDom;
       }
     }
 
-    const posAll = cache.posAll;
-    const colAll = cache.colAll;
-    const normAll = cache.normAll;
-    const quadEmitir = cache.quadEmitir;
-    const quadCentroX = cache.quadCentroX;
-    const quadCentroZ = cache.quadCentroZ;
+    const totalQuads = lado * lado;
+    const maxFloats = totalQuads * 18;
+    const posAll = new Float32Array(maxFloats);
+    const colAll = new Float32Array(maxFloats);
+    const normAll = new Float32Array(maxFloats);
+    const fundoPos = new Float32Array(maxFloats);
+    const fundoCol = new Float32Array(maxFloats);
+    const fundoNorm = new Float32Array(maxFloats);
+    const quadCx = new Int32Array(totalQuads);
+    const quadCz = new Int32Array(totalQuads);
+    const quadEmitir = new Uint8Array(totalQuads);
+
     const corHoriz = new THREE.Color();
+    const corFundo = new THREE.Color();
     const amostrarCentroTri = (wx: number, wz: number) =>
       amostrarBiomaRealMacro(wx, wz, ctxH, params);
 
@@ -2547,37 +2242,32 @@ export class StreamingMundo {
       out.bioma = gridBioma[idx];
     };
 
-    const qXIniReuso = podeReusar ? winX.dstXIni : -1;
-    const qXFimReuso = podeReusar ? winX.dstXIni + winX.largura - 1 : -1;
-    const qZIniReuso = podeReusar ? winZ.dstXIni : -1;
-    const qZFimReuso = podeReusar ? winZ.dstXIni + winZ.largura - 1 : -1;
+    const baseCx = Math.round(baseX / TAMANHO_CHUNK);
+    const baseCz = Math.round(baseZ / TAMANHO_CHUNK);
 
     for (let gz = 0; gz < lado; gz++) {
-      const wz = baseZ + (gz + 0.5) * passoTiles;
-      const linhaReusada = podeReusar && gz >= qZIniReuso && gz <= qZFimReuso;
+      const wz = baseZ + (gz + 0.5) * passo;
       for (let gx = 0; gx < lado; gx++) {
-        if (linhaReusada && gx >= qXIniReuso && gx <= qXFimReuso) continue;
-        const wx = baseX + (gx + 0.5) * passoTiles;
+        const wx = baseX + (gx + 0.5) * passo;
         const q = gz * lado + gx;
-        quadCentroX[q] = wx / TAMANHO_CHUNK;
-        quadCentroZ[q] = wz / TAMANHO_CHUNK;
+        quadCx[q] = baseCx + gx;
+        quadCz[q] = baseCz + gz;
 
-        const a = gz * ladoVerts + gx;
+        const a = gz * (lado + 1) + gx;
         const b = a + 1;
-        const c = a + ladoVerts;
+        const c = a + (lado + 1);
         const d = c + 1;
-
-        const dentroMundo =
-          wx > MUNDO_MIN_X && wx < MUNDO_MAX_X && wz > MUNDO_MIN_Z && wz < MUNDO_MAX_Z;
-        const temTerraAcimaMar =
-          gridTerra[a] === 1 || gridTerra[b] === 1 || gridTerra[c] === 1 || gridTerra[d] === 1;
-        quadEmitir[q] = dentroMundo && temTerraAcimaMar ? 1 : 0;
-        if (quadEmitir[q] === 0) continue;
 
         preencherVertice(vA, a);
         preencherVertice(vB, b);
         preencherVertice(vC, c);
         preencherVertice(vD, d);
+
+        const dentroMundo =
+          wx > MUNDO_MIN_X && wx < MUNDO_MAX_X && wz > MUNDO_MIN_Z && wz < MUNDO_MAX_Z;
+        const temTerraAcimaMar =
+          gridY[a] >= 0 || gridY[b] >= 0 || gridY[c] >= 0 || gridY[d] >= 0;
+        quadEmitir[q] = dentroMundo && temTerraAcimaMar ? 1 : 0;
 
         const tris = triangularQuadHorizonte(vA, vB, vC, vD, amostrarCentroTri);
         const offBase = q * 18;
@@ -2585,191 +2275,137 @@ export class StreamingMundo {
           const tri = tris[t];
           const off = offBase + t * 9;
 
-          corHoriz.set(corExataHorizontePorAmostra(tri.ehTerra, tri.bioma));
-          const hr = corHoriz.r;
-          const hg = corHoriz.g;
-          const hb = corHoriz.b;
+          // 1. Plano de fundo contínuo abaixo de todo o mundo (sem recorte interno)
+          corFundo.set(corMediaTilesPorAmostra(tri.ehTerra, tri.bioma));
+          const fr = corFundo.r;
+          const fg = corFundo.g;
+          const fb = corFundo.b;
 
-          posAll[off] = tri.v0.x;
-          posAll[off + 1] = tri.v0.y;
-          posAll[off + 2] = tri.v0.z;
-          posAll[off + 3] = tri.v1.x;
-          posAll[off + 4] = tri.v1.y;
-          posAll[off + 5] = tri.v1.z;
-          posAll[off + 6] = tri.v2.x;
-          posAll[off + 7] = tri.v2.y;
-          posAll[off + 8] = tri.v2.z;
+          fundoPos[off] = tri.v0.x;
+          fundoPos[off + 1] = PLANO_FUNDO_Y;
+          fundoPos[off + 2] = tri.v0.z;
+          fundoPos[off + 3] = tri.v1.x;
+          fundoPos[off + 4] = PLANO_FUNDO_Y;
+          fundoPos[off + 5] = tri.v1.z;
+          fundoPos[off + 6] = tri.v2.x;
+          fundoPos[off + 7] = PLANO_FUNDO_Y;
+          fundoPos[off + 8] = tri.v2.z;
 
-          colAll[off] = hr;
-          colAll[off + 1] = hg;
-          colAll[off + 2] = hb;
-          colAll[off + 3] = hr;
-          colAll[off + 4] = hg;
-          colAll[off + 5] = hb;
-          colAll[off + 6] = hr;
-          colAll[off + 7] = hg;
-          colAll[off + 8] = hb;
+          fundoCol[off] = fr;
+          fundoCol[off + 1] = fg;
+          fundoCol[off + 2] = fb;
+          fundoCol[off + 3] = fr;
+          fundoCol[off + 4] = fg;
+          fundoCol[off + 5] = fb;
+          fundoCol[off + 6] = fr;
+          fundoCol[off + 7] = fg;
+          fundoCol[off + 8] = fb;
 
-          const e1x = tri.v1.x - tri.v0.x;
-          const e1y = tri.v1.y - tri.v0.y;
-          const e1z = tri.v1.z - tri.v0.z;
-          const e2x = tri.v2.x - tri.v0.x;
-          const e2y = tri.v2.y - tri.v0.y;
-          const e2z = tri.v2.z - tri.v0.z;
-          let nx = e1y * e2z - e1z * e2y;
-          let ny = e1z * e2x - e1x * e2z;
-          let nz = e1x * e2y - e1y * e2x;
-          const nLen = Math.hypot(nx, ny, nz) || 1;
-          nx /= nLen;
-          ny /= nLen;
-          nz /= nLen;
+          fundoNorm[off + 1] = 1;
+          fundoNorm[off + 4] = 1;
+          fundoNorm[off + 7] = 1;
 
-          normAll[off] = nx;
-          normAll[off + 1] = ny;
-          normAll[off + 2] = nz;
-          normAll[off + 3] = nx;
-          normAll[off + 4] = ny;
-          normAll[off + 5] = nz;
-          normAll[off + 6] = nx;
-          normAll[off + 7] = ny;
-          normAll[off + 8] = nz;
+          // 2. Superfície macro 3D de horizonte (cobre toda terra não coberta por chunks ativos)
+          if (quadEmitir[q] === 1) {
+            corHoriz.set(corExataHorizontePorAmostra(tri.ehTerra, tri.bioma));
+            const hr = corHoriz.r;
+            const hg = corHoriz.g;
+            const hb = corHoriz.b;
+
+            posAll[off] = tri.v0.x;
+            posAll[off + 1] = tri.v0.y;
+            posAll[off + 2] = tri.v0.z;
+            posAll[off + 3] = tri.v1.x;
+            posAll[off + 4] = tri.v1.y;
+            posAll[off + 5] = tri.v1.z;
+            posAll[off + 6] = tri.v2.x;
+            posAll[off + 7] = tri.v2.y;
+            posAll[off + 8] = tri.v2.z;
+
+            colAll[off] = hr;
+            colAll[off + 1] = hg;
+            colAll[off + 2] = hb;
+            colAll[off + 3] = hr;
+            colAll[off + 4] = hg;
+            colAll[off + 5] = hb;
+            colAll[off + 6] = hr;
+            colAll[off + 7] = hg;
+            colAll[off + 8] = hb;
+
+            const e1x = tri.v1.x - tri.v0.x;
+            const e1y = tri.v1.y - tri.v0.y;
+            const e1z = tri.v1.z - tri.v0.z;
+            const e2x = tri.v2.x - tri.v0.x;
+            const e2y = tri.v2.y - tri.v0.y;
+            const e2z = tri.v2.z - tri.v0.z;
+            let nx = e1y * e2z - e1z * e2y;
+            let ny = e1z * e2x - e1x * e2z;
+            let nz = e1x * e2y - e1y * e2x;
+            const nLen = Math.hypot(nx, ny, nz) || 1;
+            nx /= nLen;
+            ny /= nLen;
+            nz /= nLen;
+
+            normAll[off] = nx;
+            normAll[off + 1] = ny;
+            normAll[off + 2] = nz;
+            normAll[off + 3] = nx;
+            normAll[off + 4] = ny;
+            normAll[off + 5] = nz;
+            normAll[off + 6] = nx;
+            normAll[off + 7] = ny;
+            normAll[off + 8] = nz;
+          }
         }
       }
     }
 
-    cache.baseCelX = novoBaseCelX;
-    cache.baseCelZ = novoBaseCelZ;
-    return cache;
-  }
+    const geoFundo = new THREE.BufferGeometry();
+    geoFundo.setAttribute('position', new THREE.BufferAttribute(fundoPos, 3));
+    geoFundo.setAttribute('color', new THREE.BufferAttribute(fundoCol, 3));
+    geoFundo.setAttribute('normal', new THREE.BufferAttribute(fundoNorm, 3));
+    geoFundo.computeBoundingSphere();
 
-  /** Atualiza o plano inferior contínuo (subamostrado 2×2 = 64m) reaproveitando a mesma BufferGeometry. */
-  private atualizarPlanoFundoPorCacheExterno(cacheExt: CacheGradeHorizonte | null): void {
-    if (!cacheExt) return;
-    const step = 2;
-    const ladoGrosso = Math.floor(cacheExt.lado / step);
-    const totalQuadsFundo = ladoGrosso * ladoGrosso;
-    const maxFloats = totalQuadsFundo * 18;
-    if (!this.fundoPosBuf || this.fundoPosBuf.length !== maxFloats) {
-      this.fundoPosBuf = new Float32Array(maxFloats);
-      this.fundoColBuf = new Float32Array(maxFloats);
-      this.fundoNormBuf = new Float32Array(maxFloats);
-      if (this.meshPlanoFundo) {
-        this.grupo.remove(this.meshPlanoFundo);
-        this.meshPlanoFundo.geometry.dispose();
-        this.meshPlanoFundo = null;
-        this.geometriasVivas = Math.max(0, this.geometriasVivas - 1);
-      }
-      this.planoFundoGeo = null;
-      this.planoFundoPosAttr = null;
-      this.planoFundoColAttr = null;
-      this.planoFundoNormAttr = null;
+    this.meshPlanoFundo = new THREE.Mesh(geoFundo, this.matHorizonte);
+    this.meshPlanoFundo.frustumCulled = false;
+    this.grupo.add(this.meshPlanoFundo);
+    this.geometriasVivas++;
+
+    const prevScratchOk = this.cacheHorizonte && this.cacheHorizonte.totalQuads === totalQuads;
+    if (!prevScratchOk && this.meshHorizonte) {
+      this.grupo.remove(this.meshHorizonte);
+      this.meshHorizonte.geometry.dispose();
+      this.meshHorizonte = null;
+      this.horizonteGeo = null;
+      this.horizontePosAttr = null;
+      this.horizonteColAttr = null;
+      this.horizonteNormAttr = null;
+      this.geometriasVivas = Math.max(0, this.geometriasVivas - 1);
     }
-
-    const pos = this.fundoPosBuf;
-    const col = this.fundoColBuf!;
-    const norm = this.fundoNormBuf!;
-    const ladoVerts = cacheExt.lado + 1;
-    const corFundo = new THREE.Color();
-
-    let cur = 0;
-    for (let gz = 0; gz < ladoGrosso; gz++) {
-      const vz0 = gz * step;
-      const vz1 = vz0 + step;
-      for (let gx = 0; gx < ladoGrosso; gx++) {
-        const vx0 = gx * step;
-        const vx1 = vx0 + step;
-        const a = vz0 * ladoVerts + vx0;
-        const b = vz0 * ladoVerts + vx1;
-        const c = vz1 * ladoVerts + vx0;
-        const d = vz1 * ladoVerts + vx1;
-
-        const ax = cacheExt.gridX[a];
-        const az = cacheExt.gridZ[a];
-        const bx = cacheExt.gridX[b];
-        const bz = cacheExt.gridZ[b];
-        const cx = cacheExt.gridX[c];
-        const cz = cacheExt.gridZ[c];
-        const dx = cacheExt.gridX[d];
-        const dz = cacheExt.gridZ[d];
-
-        const aTerra = cacheExt.gridTerra[a] === 1;
-        const bTerra = cacheExt.gridTerra[b] === 1;
-        const cTerra = cacheExt.gridTerra[c] === 1;
-        const dTerra = cacheExt.gridTerra[d] === 1;
-
-        // Triângulo 0: A-C-B
-        const t0Terra = aTerra || cTerra;
-        const t0Bioma = aTerra ? cacheExt.gridBioma[a] : cacheExt.gridBioma[c];
-        corFundo.set(corMediaTilesPorAmostra(t0Terra, t0Bioma));
-        pos[cur] = ax; pos[cur + 1] = PLANO_FUNDO_Y; pos[cur + 2] = az;
-        pos[cur + 3] = cx; pos[cur + 4] = PLANO_FUNDO_Y; pos[cur + 5] = cz;
-        pos[cur + 6] = bx; pos[cur + 7] = PLANO_FUNDO_Y; pos[cur + 8] = bz;
-        col[cur] = corFundo.r; col[cur + 1] = corFundo.g; col[cur + 2] = corFundo.b;
-        col[cur + 3] = corFundo.r; col[cur + 4] = corFundo.g; col[cur + 5] = corFundo.b;
-        col[cur + 6] = corFundo.r; col[cur + 7] = corFundo.g; col[cur + 8] = corFundo.b;
-        norm[cur] = 0; norm[cur + 1] = 1; norm[cur + 2] = 0;
-        norm[cur + 3] = 0; norm[cur + 4] = 1; norm[cur + 5] = 0;
-        norm[cur + 6] = 0; norm[cur + 7] = 1; norm[cur + 8] = 0;
-        cur += 9;
-
-        // Triângulo 1: B-C-D
-        const t1Terra = bTerra || dTerra;
-        const t1Bioma = dTerra ? cacheExt.gridBioma[d] : cacheExt.gridBioma[b];
-        corFundo.set(corMediaTilesPorAmostra(t1Terra, t1Bioma));
-        pos[cur] = bx; pos[cur + 1] = PLANO_FUNDO_Y; pos[cur + 2] = bz;
-        pos[cur + 3] = cx; pos[cur + 4] = PLANO_FUNDO_Y; pos[cur + 5] = cz;
-        pos[cur + 6] = dx; pos[cur + 7] = PLANO_FUNDO_Y; pos[cur + 8] = dz;
-        col[cur] = corFundo.r; col[cur + 1] = corFundo.g; col[cur + 2] = corFundo.b;
-        col[cur + 3] = corFundo.r; col[cur + 4] = corFundo.g; col[cur + 5] = corFundo.b;
-        col[cur + 6] = corFundo.r; col[cur + 7] = corFundo.g; col[cur + 8] = corFundo.b;
-        norm[cur] = 0; norm[cur + 1] = 1; norm[cur + 2] = 0;
-        norm[cur + 3] = 0; norm[cur + 4] = 1; norm[cur + 5] = 0;
-        norm[cur + 6] = 0; norm[cur + 7] = 1; norm[cur + 8] = 0;
-        cur += 9;
-      }
-    }
-
-    if (!this.planoFundoGeo || !this.planoFundoPosAttr || !this.planoFundoColAttr || !this.planoFundoNormAttr) {
-      const geoFundo = new THREE.BufferGeometry();
-      const posAttr = new THREE.BufferAttribute(pos, 3);
-      const colAttr = new THREE.BufferAttribute(col, 3);
-      const normAttr = new THREE.BufferAttribute(norm, 3);
-      posAttr.setUsage(THREE.DynamicDrawUsage);
-      colAttr.setUsage(THREE.DynamicDrawUsage);
-      geoFundo.setAttribute('position', posAttr);
-      geoFundo.setAttribute('color', colAttr);
-      geoFundo.setAttribute('normal', normAttr);
-      this.planoFundoGeo = geoFundo;
-      this.planoFundoPosAttr = posAttr;
-      this.planoFundoColAttr = colAttr;
-      this.planoFundoNormAttr = normAttr;
-      this.meshPlanoFundo = new THREE.Mesh(geoFundo, this.matHorizonte);
-      this.meshPlanoFundo.frustumCulled = false;
-      this.grupo.add(this.meshPlanoFundo);
-      this.geometriasVivas++;
-    } else {
-      this.planoFundoPosAttr.needsUpdate = true;
-      this.planoFundoColAttr.needsUpdate = true;
-    }
+    this.cacheHorizonte = {
+      lado,
+      totalQuads,
+      quadCx,
+      quadCz,
+      quadEmitir,
+      posAll,
+      colAll,
+      normAll,
+      posScratch: prevScratchOk ? this.cacheHorizonte!.posScratch : new Float32Array(maxFloats),
+      colScratch: prevScratchOk ? this.cacheHorizonte!.colScratch : new Float32Array(maxFloats),
+      normScratch: prevScratchOk ? this.cacheHorizonte!.normScratch : new Float32Array(maxFloats),
+    };
   }
 
   private atualizarMalhaHorizonteVisivel(camCx: number, camCz: number): void {
     const cache = this.cacheHorizonte;
     if (!cache) return;
 
-    const raioEfetivo = this.obterRaioRenderEfetivo();
-    const raioCheck = Math.max(raioEfetivo + 2, 6);
-    const raioAnelInternoSq = 25 * 25;
-    const raioAnelExternoMinSq = 22 * 22;
-    const raioHorizonteMaxSq = (this.raioHorizonteChunks + 2) * (this.raioHorizonteChunks + 2);
-
-    // 1. Anel interno de 16m (transição contínua colada às saias dos chunks carregados)
-    let floatCursor = 0;
     const {
       totalQuads,
+      quadCx,
+      quadCz,
       quadEmitir,
-      quadCentroX,
-      quadCentroZ,
       posAll,
       colAll,
       normAll,
@@ -2777,18 +2413,17 @@ export class StreamingMundo {
       colScratch,
       normScratch,
     } = cache;
+    const raioEfetivo = this.obterRaioRenderEfetivo();
+    const raioCheck = Math.max(raioEfetivo + 2, 6);
 
+    let floatCursor = 0;
     for (let q = 0; q < totalQuads; q++) {
       if (quadEmitir[q] === 0) continue;
-      const cx = Math.floor(quadCentroX[q]);
-      const cz = Math.floor(quadCentroZ[q]);
-      const dx = quadCentroX[q] - (camCx + 0.5);
-      const dz = quadCentroZ[q] - (camCz + 0.5);
-      const d2 = dx * dx + dz * dz;
-      if (d2 > raioAnelInternoSq) continue;
-
+      const cx = quadCx[q];
+      const cz = quadCz[q];
       if (Math.abs(cx - camCx) <= raioCheck && Math.abs(cz - camCz) <= raioCheck) {
         const ent = this.chunks.get(chaveChunk(cx, cz));
+        // Mantém o horizonte cobrindo o chunk enquanto carrega OU termina a acomodação inicial
         const ativo = Boolean(
           ent && ent.estado === 'ATIVO' && ent.malhaTerreno !== null && ent.settleInicioMs === 0,
         );
@@ -2808,16 +2443,23 @@ export class StreamingMundo {
       }
 
       const off = q * 18;
-      posScratch.set(posAll.subarray(off, off + 18), floatCursor);
-      colScratch.set(colAll.subarray(off, off + 18), floatCursor);
-      normScratch.set(normAll.subarray(off, off + 18), floatCursor);
+      for (let k = 0; k < 18; k++) {
+        posScratch[floatCursor + k] = posAll[off + k];
+        colScratch[floatCursor + k] = colAll[off + k];
+        normScratch[floatCursor + k] = normAll[off + k];
+      }
       floatCursor += 18;
     }
 
     const vertCount = floatCursor / 3;
     if (vertCount === 0) {
-      if (this.meshHorizonte) this.meshHorizonte.visible = false;
-    } else if (!this.horizonteGeo || !this.horizontePosAttr || !this.horizonteColAttr || !this.horizonteNormAttr) {
+      if (this.meshHorizonte) {
+        this.meshHorizonte.visible = false;
+      }
+      return;
+    }
+
+    if (!this.horizonteGeo || !this.horizontePosAttr || !this.horizonteColAttr || !this.horizonteNormAttr) {
       const geo = new THREE.BufferGeometry();
       const posAttr = new THREE.BufferAttribute(posScratch, 3);
       const colAttr = new THREE.BufferAttribute(colScratch, 3);
@@ -2842,71 +2484,9 @@ export class StreamingMundo {
       this.horizonteColAttr.needsUpdate = true;
       this.horizonteNormAttr.needsUpdate = true;
       this.horizonteGeo.setDrawRange(0, vertCount);
-      if (this.meshHorizonte) this.meshHorizonte.visible = true;
-    }
-
-    // 2. Anel externo de 32m (expande alcance até raioHorizonteChunks sem sobrecarregar chunks detalhados)
-    const cacheExt = this.cacheHorizonteExt;
-    if (!cacheExt) return;
-    let floatCursorExt = 0;
-    const totalExt = cacheExt.totalQuads;
-    const emitExt = cacheExt.quadEmitir;
-    const qxExt = cacheExt.quadCentroX;
-    const qzExt = cacheExt.quadCentroZ;
-    const posExtAll = cacheExt.posAll;
-    const colExtAll = cacheExt.colAll;
-    const normExtAll = cacheExt.normAll;
-    const posExtScr = cacheExt.posScratch;
-    const colExtScr = cacheExt.colScratch;
-    const normExtScr = cacheExt.normScratch;
-
-    for (let q = 0; q < totalExt; q++) {
-      if (emitExt[q] === 0) continue;
-      const dx = qxExt[q] - (camCx + 0.5);
-      const dz = qzExt[q] - (camCz + 0.5);
-      const d2 = dx * dx + dz * dz;
-      if (d2 < raioAnelExternoMinSq || d2 > raioHorizonteMaxSq) continue;
-      const off = q * 18;
-      posExtScr.set(posExtAll.subarray(off, off + 18), floatCursorExt);
-      colExtScr.set(colExtAll.subarray(off, off + 18), floatCursorExt);
-      normExtScr.set(normExtAll.subarray(off, off + 18), floatCursorExt);
-      floatCursorExt += 18;
-    }
-
-    const vertCountExt = floatCursorExt / 3;
-    if (vertCountExt === 0) {
-      if (this.meshHorizonteExt) this.meshHorizonteExt.visible = false;
-    } else if (
-      !this.horizonteExtGeo ||
-      !this.horizonteExtPosAttr ||
-      !this.horizonteExtColAttr ||
-      !this.horizonteExtNormAttr
-    ) {
-      const geo = new THREE.BufferGeometry();
-      const posAttr = new THREE.BufferAttribute(posExtScr, 3);
-      const colAttr = new THREE.BufferAttribute(colExtScr, 3);
-      const normAttr = new THREE.BufferAttribute(normExtScr, 3);
-      posAttr.setUsage(THREE.DynamicDrawUsage);
-      colAttr.setUsage(THREE.DynamicDrawUsage);
-      normAttr.setUsage(THREE.DynamicDrawUsage);
-      geo.setAttribute('position', posAttr);
-      geo.setAttribute('color', colAttr);
-      geo.setAttribute('normal', normAttr);
-      geo.setDrawRange(0, vertCountExt);
-      this.horizonteExtGeo = geo;
-      this.horizonteExtPosAttr = posAttr;
-      this.horizonteExtColAttr = colAttr;
-      this.horizonteExtNormAttr = normAttr;
-      this.meshHorizonteExt = new THREE.Mesh(geo, this.matHorizonte);
-      this.meshHorizonteExt.frustumCulled = false;
-      this.grupo.add(this.meshHorizonteExt);
-      this.geometriasVivas++;
-    } else {
-      this.horizonteExtPosAttr.needsUpdate = true;
-      this.horizonteExtColAttr.needsUpdate = true;
-      this.horizonteExtNormAttr.needsUpdate = true;
-      this.horizonteExtGeo.setDrawRange(0, vertCountExt);
-      if (this.meshHorizonteExt) this.meshHorizonteExt.visible = true;
+      if (this.meshHorizonte) {
+        this.meshHorizonte.visible = true;
+      }
     }
   }
 
@@ -3336,9 +2916,6 @@ export class StreamingMundo {
       orcamentoUploadMsAtual: Number(this.orcamentoUploadMsAtual.toFixed(2)),
       maxUploadsFrameAtual: this.maxUploadsFrameAtual,
       fpsEstimado: Math.round(this.fpsEstimado),
-      raioHorizonteChunks: this.raioHorizonteChunks,
-      horizonteReconstrucoes: this.horizonteReconstrucoes,
-      horizonteReusos: this.horizonteReusos,
       chunksLru: this.lruDados.size,
       memoriaLruMb: Number((this.bytesLruTotal / (1024 * 1024)).toFixed(2)),
       geometriasVivas: this.geometriasVivas,

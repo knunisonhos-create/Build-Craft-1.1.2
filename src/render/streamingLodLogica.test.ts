@@ -13,10 +13,8 @@ import {
   OFFSET_SETTLE_ENTRADA_BLOCOS,
   RAIO_SEGURANCA_SEM_CANCELAR,
   avaliarVisibilidadeComHisterese,
-  calcularJanelaReusoCacheHorizonte,
   calcularLimitesLod,
   calcularLodAlvoComHisterese,
-  calcularMargemRecenterHorizonte,
   calcularOffsetSettleEntrada,
   calcularOrcamentoUploadAdaptativo,
   calcularPredicaoPrefetch,
@@ -185,30 +183,5 @@ test('geração procedural permanece determinística após remesh de LOD e não 
   // Dados base continuam bit-a-bit idênticos à geração original
   assert.deepEqual(a.dados.lajes, b.dados.lajes);
   assert.deepEqual(a.dados.tile, b.dados.tile);
-});
-
-test('limites de LOD concentram detalhe próximo e cache de horizonte reaproveita janela deslizante', () => {
-  const lim = calcularLimitesLod(25, 25, false);
-  assert.ok(lim.limLod1 <= 7.5, `LOD 1 deve permanecer próximo ao jogador (recebeu ${lim.limLod1})`);
-  assert.ok(lim.limLod2 > lim.limLod1);
-
-  const margem = calcularMargemRecenterHorizonte(36, 15);
-  assert.ok(margem >= 6 && margem <= 18);
-
-  // Deslocamento positivo de +6 células numa grade 72x72 reaproveita 66 células de largura (>91%)
-  const posShift = calcularJanelaReusoCacheHorizonte(10, 16, 72);
-  assert.equal(posShift.srcXIni, 6);
-  assert.equal(posShift.dstXIni, 0);
-  assert.equal(posShift.largura, 66);
-
-  // Deslocamento negativo de -6 células reaproveita 66 células em destino deslocado
-  const negShift = calcularJanelaReusoCacheHorizonte(16, 10, 72);
-  assert.equal(negShift.srcXIni, 0);
-  assert.equal(negShift.dstXIni, 6);
-  assert.equal(negShift.largura, 66);
-
-  // Teleporte maior que lado descarta cache antigo
-  const tele = calcularJanelaReusoCacheHorizonte(0, 100, 72);
-  assert.equal(tele.largura, 0);
 });
 

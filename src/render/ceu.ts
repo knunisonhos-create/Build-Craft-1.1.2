@@ -145,25 +145,24 @@ const FRAGMENT_DOMO_CEU = /* glsl */ `
     vec3 d = normalize(vDir);
     float y = clamp(d.y, 0.0, 1.0);
 
-    // Gradiente atmosférico contínuo em 3 faixas do horizonte ao zênite
-    vec3 col = mix(uCorHorizonte, uCorMeio, pow(y, 0.44));
-    col = mix(col, uCorZenite, pow(y, 1.28));
+    // Gradiente de 3 faixas idêntico ao céu vibrante de azul-cobalto até ciano luminoso no horizonte
+    vec3 col = mix(uCorHorizonte, uCorMeio, pow(y, 0.42));
+    col = mix(col, uCorZenite, pow(y, 1.25));
 
-    // Névoa atmosférica suave junto ao horizonte para emendar sem corte com o mar e o terreno distante
-    float faixaHoriz = smoothstep(0.22, 0.0, abs(d.y));
-    float brumaDourada = pow(max(dot(d, normalize(uDirSolVisual)), 0.0), 1.6) * faixaHoriz * (1.0 - uFatorNoite * 0.8);
-    col = mix(col, mix(uCorHorizonte, uCorGlowSol * 0.92, brumaDourada * 0.32), faixaHoriz * 0.62);
+    // Faixa suave exatamente no horizonte para emendar sem corte com a neblina do terreno
+    float faixaHoriz = smoothstep(0.18, 0.0, abs(d.y));
+    col = mix(col, uCorHorizonte, faixaHoriz * 0.52);
 
     // Halo atmosférico suave ao redor do sol em movimento
     float cosSol = max(dot(d, normalize(uDirSolVisual)), 0.0);
-    float haloAmplo = pow(cosSol, 4.0) * 0.24;
-    float haloMedio = pow(cosSol, 18.0) * 0.44;
+    float haloAmplo = pow(cosSol, 4.0) * 0.22;
+    float haloMedio = pow(cosSol, 18.0) * 0.42;
     float visSol = smoothstep(-0.14, 0.12, uDirSolVisual.y);
     col += uCorGlowSol * (haloAmplo + haloMedio) * visSol * (1.0 - uFatorNoite * 0.85);
 
     // Brilho direcional no horizonte durante nascer (roxo/lilás) e pôr do sol (laranja)
-    float horizSol = pow(cosSol, 2.2) * smoothstep(0.48, -0.02, y) * uFatorCrepusculo;
-    col = mix(col, uCorGlowSol * 1.15, clamp(horizSol * 0.56, 0.0, 0.68));
+    float horizSol = pow(cosSol, 2.2) * smoothstep(0.45, -0.02, y) * uFatorCrepusculo;
+    col = mix(col, uCorGlowSol * 1.15, clamp(horizSol * 0.52, 0.0, 0.65));
 
     // Estrelas sutis cintilando à noite
     if (uFatorNoite > 0.04 && d.y > 0.03) {
@@ -256,26 +255,20 @@ const FRAGMENT_NUVEM_LOWPOLY = /* glsl */ `
 
   void main() {
     vec3 n = normalize(vNormal);
-    vec3 dirSolN = normalize(uDirSolVisual);
-    float ndl = dot(n, dirSolN);
+    float ndl = dot(n, normalize(uDirSolVisual));
     float ladoSuave = smoothstep(-0.35, 0.72, ndl);
     float ladoDegrau = floor(clamp(ndl * 0.5 + 0.5, 0.0, 0.999) * 4.0) / 3.0;
-    float ladoLuz = mix(ladoSuave, ladoDegrau, 0.28);
-    float topoBoost = smoothstep(0.28, 0.92, n.y) * 0.32;
-    float sombraBase = smoothstep(-0.12, -0.82, n.y) * 0.72;
+    float ladoLuz = mix(ladoSuave, ladoDegrau, 0.32);
+    float topoBoost = smoothstep(0.32, 0.92, n.y) * 0.30;
+    float sombraBase = smoothstep(-0.12, -0.82, n.y) * 0.78;
 
-    // Luz de borda sutil (silver lining) quando o sol ilumina atrás/ao lado da nuvem e bounce do horizonte na base
-    float contraLuz = pow(max(dot(vDir, dirSolN), 0.0), 5.0) * (1.0 - abs(n.y) * 0.45);
-    float bounceHoriz = smoothstep(0.15, -0.75, n.y) * 0.18;
-
-    float fLuz = clamp(ladoLuz * 0.84 + topoBoost - sombraBase + bounceHoriz, 0.0, 1.0);
+    float fLuz = clamp(ladoLuz * 0.84 + topoBoost - sombraBase, 0.0, 1.0);
     vec3 col = mix(uCorSombra, uCorLuz, fLuz);
-    col += uCorLuz * contraLuz * 0.24;
 
     // Dissolve nuvens distantes exatamente na cor do céu naquela direção (sem popping ou erros de transparência)
     float ySky = clamp(vDir.y, 0.0, 1.0);
-    vec3 corCeu = mix(uCorHorizonte, uCorMeio, pow(ySky, 0.44));
-    corCeu = mix(corCeu, uCorZenite, pow(ySky, 1.28));
+    vec3 corCeu = mix(uCorHorizonte, uCorMeio, pow(ySky, 0.42));
+    corCeu = mix(corCeu, uCorZenite, pow(ySky, 1.25));
     float distFade = smoothstep(320.0, 540.0, vDistXZ);
     col = mix(col, corCeu, distFade);
 
@@ -311,7 +304,7 @@ export class ControladorCeuELuz {
   readonly dirLuaVisual = new THREE.Vector3(-0.5, 0.5, -0.34).normalize();
   readonly grupoCeu = new THREE.Group();
 
-  readonly fog: THREE.Fog;
+  private readonly fog: THREE.Fog;
   private readonly scene: THREE.Scene;
   private modoFP = false;
 
@@ -560,7 +553,6 @@ export class ControladorCeuELuz {
 
   private ultimoTamanhoMapa = 256;
   private ultimoRaioChunksFog = 15;
-  private ultimoRaioHorizonteFog = 56;
 
   /**
    * Calibra o alcance da neblina linear para a câmera ativa e alterna visibilidade do céu 3D.
@@ -570,47 +562,31 @@ export class ControladorCeuELuz {
     this.ultimoTamanhoMapa = tamanhoMapa;
     this.grupoCeu.visible = ativo;
     if (ativo) {
-      this.definirAlcanceFogChunks(this.ultimoRaioChunksFog, false, this.ultimoRaioHorizonteFog);
+      this.definirAlcanceFogChunks(this.ultimoRaioChunksFog, false);
     } else {
       this.fog.near = 1900;
       this.fog.far = 4200;
     }
   }
 
-  definirAlcanceFogChunks(
-    raioChunksEfetivo: number,
-    voando = false,
-    raioHorizonteChunks?: number,
-  ): void {
+  definirAlcanceFogChunks(raioChunksEfetivo: number, voando = false): void {
     if (!voando) {
       this.ultimoRaioChunksFog = Math.max(4, raioChunksEfetivo);
     }
-    if (raioHorizonteChunks !== undefined && Number.isFinite(raioHorizonteChunks)) {
-      this.ultimoRaioHorizonteFog = Math.max(18, raioHorizonteChunks);
-    }
     if (!this.modoFP) return;
-    const alcanceChunks = Math.max(
-      raioChunksEfetivo + (voando ? 8 : 6),
-      this.ultimoRaioHorizonteFog,
-    );
     if (voando) {
-      const far = Math.max(960, TAMANHO_CHUNK * (alcanceChunks + 4));
-      this.fog.far = far;
-      this.fog.near = Math.max(240, Math.round(far * 0.28));
+      this.fog.near = 260;
+      this.fog.far = Math.max(760, TAMANHO_CHUNK * (raioChunksEfetivo + 6));
     } else {
-      const baseMapa = Math.max(360, Math.min(540, this.ultimoTamanhoMapa * 0.72));
-      const far = Math.max(baseMapa, TAMANHO_CHUNK * alcanceChunks);
+      const baseMapa = Math.max(320, Math.min(540, this.ultimoTamanhoMapa * 0.72));
+      const far = Math.max(baseMapa, TAMANHO_CHUNK * (this.ultimoRaioChunksFog + 2));
       this.fog.far = far;
-      this.fog.near = Math.max(120, Math.round(far * 0.28));
+      this.fog.near = Math.max(96, Math.round(far * 0.25));
     }
   }
 
   definirAlcanceFogVoo(voando: boolean): void {
-    this.definirAlcanceFogChunks(
-      voando ? Math.max(30, this.ultimoRaioChunksFog) : this.ultimoRaioChunksFog,
-      voando,
-      this.ultimoRaioHorizonteFog,
-    );
+    this.definirAlcanceFogChunks(voando ? Math.max(30, this.ultimoRaioChunksFog) : this.ultimoRaioChunksFog, voando);
   }
 
   /**

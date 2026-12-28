@@ -136,13 +136,6 @@ export function ehPropElegivelDistante(tipo: TipoProp): boolean {
   return cat === 'arvore' || cat === 'rocha_grande';
 }
 
-export interface ModificadoresVisibilidadeObjetos {
-  escalaGrandes?: number;
-  escalaPequenos?: number;
-  escalaGrama?: number;
-  sombrasAtivas?: boolean;
-}
-
 /**
  * Calcula distâncias independentes (em chunks) para cada categoria visual.
  * Valores de referência em `raioEfetivo = 15` (caminhando):
@@ -155,21 +148,16 @@ export interface ModificadoresVisibilidadeObjetos {
 export function calcularDistanciasVisibilidadeObjetos(
   raioEfetivo: number,
   modoVooAtivo: boolean,
-  modificadores?: ModificadoresVisibilidadeObjetos,
 ): DistanciasVisibilidadeObjetos {
   const r = Math.max(4, Number.isFinite(raioEfetivo) ? raioEfetivo : 10);
-  const escGrandes = clamp(modificadores?.escalaGrandes ?? 1, 0.45, 1.25);
-  const escPequenos = clamp(modificadores?.escalaPequenos ?? 1, 0, 1.15);
-  const escGrama = clamp(modificadores?.escalaGrama ?? 1, 0, 1.15);
-  const sombrasAtivas = modificadores?.sombrasAtivas ?? true;
 
   if (modoVooAtivo) {
-    const arvore = clamp(r * 0.72 * escGrandes, 6.0, 20.0);
+    const arvore = clamp(r * 0.72, 8.0, 18.0);
     const arvoreDetalhe = Math.min(arvore, clamp(arvore * 0.42, 3.0, 6.5));
-    const arvoreSombra = sombrasAtivas ? Math.min(arvoreDetalhe, 3.5) : 0;
-    const rocha = clamp(r * 0.56 * escGrandes, 5.0, 16.0);
+    const arvoreSombra = Math.min(arvoreDetalhe, 3.5);
+    const rocha = clamp(r * 0.56, 6.0, 14.0);
     const rochaDetalhe = Math.min(rocha, clamp(rocha * 0.45, 2.5, 6.0));
-    const rochaSombra = sombrasAtivas ? Math.min(rochaDetalhe, 3.2) : 0;
+    const rochaSombra = Math.min(rochaDetalhe, 3.2);
     return {
       arvore,
       arvoreDetalhe,
@@ -185,24 +173,20 @@ export function calcularDistanciasVisibilidadeObjetos(
     };
   }
 
-  const arvore = clamp(r * 0.94 * escGrandes, 4.5, 20.5);
-  const arvoreDetalhe = Math.min(arvore, clamp(r * 0.433 * Math.min(1.05, escGrandes), 3.0, 6.8));
-  const arvoreSombra = sombrasAtivas ? Math.min(arvoreDetalhe, clamp(r * 0.28, 2.2, 4.5)) : 0;
+  const arvore = clamp(r * 0.94, 5.0, 18.0);
+  const arvoreDetalhe = Math.min(arvore, clamp(r * 0.433, 3.5, 6.8));
+  const arvoreSombra = Math.min(arvoreDetalhe, clamp(r * 0.28, 2.5, 4.5));
 
-  const rocha = clamp(r * 0.84 * escGrandes, 4.0, 18.0);
-  const rochaDetalhe = Math.min(rocha, clamp(r * 0.4 * Math.min(1.05, escGrandes), 2.8, 6.2));
-  const rochaSombra = sombrasAtivas ? Math.min(rochaDetalhe, clamp(r * 0.267, 2.0, 4.2)) : 0;
+  const rocha = clamp(r * 0.84, 4.5, 16.0);
+  const rochaDetalhe = Math.min(rocha, clamp(r * 0.4, 3.2, 6.2));
+  const rochaSombra = Math.min(rochaDetalhe, clamp(r * 0.267, 2.2, 4.2));
 
-  const arbusto = escPequenos <= 0.02 ? 0 : clamp(r * 0.54 * escPequenos, 2.0, 8.5);
-  const arbustoDetalhe = arbusto <= 0 ? 0 : Math.min(arbusto, clamp(r * 0.32 * escPequenos, 1.5, 5.0));
-  const arbustoSombra = sombrasAtivas && arbustoDetalhe > 0
-    ? Math.min(arbustoDetalhe, clamp(r * 0.2, 1.5, 3.2))
-    : 0;
+  const arbusto = clamp(r * 0.54, 3.5, 8.5);
+  const arbustoDetalhe = Math.min(arbusto, clamp(r * 0.32, 2.6, 5.0));
+  const arbustoSombra = Math.min(arbustoDetalhe, clamp(r * 0.2, 1.8, 3.2));
 
-  const recursoPequeno = escPequenos <= 0.02 ? 0 : clamp(r * 0.42 * escPequenos, 1.4, 6.5);
-  const grama = escGrama <= 0.02
-    ? 0
-    : Math.min(recursoPequeno > 0 ? recursoPequeno : 6.0, clamp(r * 0.38 * escGrama, 1.2, 6.0));
+  const recursoPequeno = clamp(r * 0.42, 2.5, 6.5);
+  const grama = Math.min(recursoPequeno - 0.15, clamp(r * 0.38, 2.2, 6.0));
 
   return {
     arvore,

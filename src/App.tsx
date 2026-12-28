@@ -1157,7 +1157,6 @@ export default function App() {
     arSeg: AR_MAX_SUBMERSO_SEG,
   });
   const [fpsAtual, setFpsAtual] = useState(0);
-  const fpsAtualRef = useRef(0);
   const timerFlashRef = useRef<number | null>(null);
   const timerAvisoRef = useRef<number | null>(null);
   const rafSonoRef = useRef<number | null>(null);
@@ -1547,7 +1546,6 @@ export default function App() {
         onHoverTile: () => {},
         onCliqueTile: () => {},
         onTelemetria: (fps) => {
-          fpsAtualRef.current = fps;
           setFpsAtual((prev) => (prev === fps ? prev : fps));
         },
         onCantosMinimap: (cantos) => {
@@ -2915,11 +2913,6 @@ export default function App() {
       return;
     }
     engineRef.current = engine;
-    (window as unknown as { __bcMetrics?: () => unknown }).__bcMetrics = () => ({
-      render: engine.obterMetricasRender(),
-      streaming: engine.obterTelemetriaStreaming(),
-      fpsHud: fpsAtualRef.current,
-    });
     engine.definirModo(ModoVisualizacao.TilesFinais);
     engine.definirMargemEsquerda(0);
     engine.definirQualidade(qualidadeRef.current);
@@ -3469,7 +3462,6 @@ export default function App() {
       fallbackGeracaoRef.current = null;
       workerRef.current?.terminate();
       workerRef.current = null;
-      delete (window as unknown as { __bcMetrics?: unknown }).__bcMetrics;
       engine.dispose();
       engineRef.current = null;
     };
@@ -4985,7 +4977,6 @@ export default function App() {
     workerRef.current = null;
 
     if (engine) {
-      delete (window as unknown as { __bcMetrics?: unknown }).__bcMetrics;
       engine.sairPointerLock();
       engine.definirModoConstrucao(false);
       engine.definirModoJogo(false);

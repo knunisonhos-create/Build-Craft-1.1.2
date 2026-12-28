@@ -131,12 +131,7 @@ import {
   construirMalhaCulturaHex,
   descartarGeometriasCultura,
 } from './plantacoes3D';
-import {
-  ControladorReflexoAguaPlanar,
-  criarMaterialAgua,
-  criarOceanoInfinito,
-  type UniformsAgua,
-} from './agua';
+import { criarMaterialAgua, criarOceanoInfinito, type UniformsAgua } from './agua';
 import { criarAtlasTexturas } from './atlas';
 import {
   SistemaConstrucao,
@@ -248,24 +243,13 @@ import { GerenciadorProps } from './props';
 import { RecursosChao, type SubtipoRecursoChao } from './recursosChao';
 import { StreamingMundo, type TelemetriaStreaming } from './streamingMundo';
 import {
-  RAIO_HORIZONTE_PADRAO,
-  RAIO_HORIZONTE_VOO_MAX,
-  atualizarControladorAlcance,
-  calcularConfigReflexoAgua,
+  atualizarOtimizacaoDinamicaFps,
   calcularRaioPequenosEColetaveisChunks,
-  criarControladorAlcance,
   criarEstadoOtimizacaoDinamica,
-  definirBaseControladorAlcance,
-  definirHabilitadoControladorAlcance,
   definirHabilitadaOtimizacaoDinamica,
   definirRaioBaseOtimizacao,
   limitarRaioChunks,
-  suavizarAlcanceVisual,
-  type EstadoControladorAlcance,
   type EstadoOtimizacaoDinamica,
-  type FaixaDesempenhoControlador,
-  type ModoReflexoAgua,
-  type NivelProtecaoFps,
 } from './otimizacaoDinamicaLogica';
 import { centroGlobalChunkJanela } from './exclusaoJanelaLogica';
 import { calcularDistanciasVisibilidadeObjetos } from './visibilidadeObjetosLogica';
@@ -598,7 +582,6 @@ interface UniformsTerreno {
   uUsarDebug: { value: number };
   uTamanhoMapa: { value: number };
   uLodDistante: { value: number };
-  uForcaBump: { value: number };
   uNumZonasChuva: { value: number };
   uZonasChuva: { value: THREE.Vector4[] };
 }
@@ -614,7 +597,6 @@ function criarMaterialTerreno(
     uUsarDebug: { value: 0 },
     uTamanhoMapa: { value: tamanhoMapa },
     uLodDistante: { value: 0 },
-    uForcaBump: { value: 1 },
     uNumZonasChuva: { value: 0 },
     uZonasChuva: {
       value: Array.from({ length: MAX_ZONAS_CHUVA }, () => new THREE.Vector4(0, 0, 0, 0)),
@@ -623,20 +605,18 @@ function criarMaterialTerreno(
 
   const material = new THREE.MeshStandardMaterial({
     map: atlas,
-    bumpMap,
-    bumpScale: 0.026,
     vertexColors: true,
-    roughness: 0.90,
+    roughness: 1.0,
     metalness: 0.0,
     envMapIntensity: 0.65,
   });
+  void bumpMap;
 
   material.onBeforeCompile = (shader) => {
     shader.uniforms.uMapaDebug = uniforms.uMapaDebug;
     shader.uniforms.uUsarDebug = uniforms.uUsarDebug;
     shader.uniforms.uTamanhoMapa = uniforms.uTamanhoMapa;
     shader.uniforms.uLodDistante = uniforms.uLodDistante;
-    shader.uniforms.uForcaBump = uniforms.uForcaBump;
     shader.uniforms.uNumZonasChuva = uniforms.uNumZonasChuva;
     shader.uniforms.uZonasChuva = uniforms.uZonasChuva;
 
@@ -646,7 +626,6 @@ function criarMaterialTerreno(
         /* glsl */ `
         #include <common>
         varying vec2 vWorldXZ;
-        varying float vWorldY;
         varying float vNormalY;
         attribute vec2 aTransLocal;
         attribute float aTransTopo;
@@ -667,7 +646,6 @@ function criarMaterialTerreno(
         #include <begin_vertex>
         vec4 wpTerreno = modelMatrix * vec4(transformed, 1.0);
         vWorldXZ = wpTerreno.xz;
-        vWorldY = wpTerreno.y;
         vNormalY = normal.y;
         vTransLocal = aTransLocal;
         vTransTopo = aTransTopo;
@@ -688,11 +666,9 @@ function criarMaterialTerreno(
         uniform float uUsarDebug;
         uniform float uTamanhoMapa;
         uniform float uLodDistante;
-        uniform float uForcaBump;
         uniform float uNumZonasChuva;
         uniform vec4 uZonasChuva[${MAX_ZONAS_CHUVA}];
         varying vec2 vWorldXZ;
-        varying float vWorldY;
         varying float vNormalY;
         varying vec2 vTransLocal;
         varying float vTransTopo;
@@ -758,7 +734,6 @@ function criarMaterialTerreno(
           }
         }
         #endif
-        float maskChuvaTerreno = 0.0;
         if (uUsarDebug < 0.5 && uNumZonasChuva > 0.5) {
           float maskChuva = 0.0;
           for (int k = 0; k < ${MAX_ZONAS_CHUVA}; k++) {
@@ -768,7 +743,6 @@ function criarMaterialTerreno(
               maskChuva = max(maskChuva, m);
             }
           }
-          maskChuvaTerreno = maskChuva;
           if (maskChuva > 0.005) {
             diffuseColor.rgb *= mix(vec3(1.0), vec3(0.68, 0.75, 0.85), maskChuva * 0.65);
           }
@@ -779,12 +753,7 @@ function criarMaterialTerreno(
           if (vNormalY < 0.2) dbgLin *= 0.76;
           diffuseColor.rgb = mix(diffuseColor.rgb, dbgLin, uUsarDebug);
         }
-        // Sutil riqueza de profundidade entre vales e encostas sem escurecer o chão
-        float ehRochaOuLado = clamp(1.0 - smoothstep(0.35, 0.72, vNormalY), 0.0, 1.0) * (1.0 - uUsarDebug);
-        float profElev = clamp(0.96 + (vWorldY - 4.0) * 0.004, 0.92, 1.04);
-        diffuseColor.rgb *= mix(1.0, profElev, 1.0 - uUsarDebug);
-
-        // Apenas tiles de neve/gelo (face superior clara e levemente fria) recebem brilho intenso
+        // Apenas tiles de neve/gelo (face superior clara e levemente fria) recebem brilho de luz
         float lumTerreno = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
         float ehNeveGelo = smoothstep(0.42, 0.56, lumTerreno)
           * smoothstep(-0.01, 0.04, diffuseColor.b - diffuseColor.r)
@@ -807,36 +776,23 @@ function criarMaterialTerreno(
         '#include <roughnessmap_fragment>',
         /* glsl */ `
         #include <roughnessmap_fragment>
-        float rugTerrenoBase = mix(0.90, 0.78, ehRochaOuLado);
-        rugTerrenoBase = mix(rugTerrenoBase, 0.36, maskChuvaTerreno * 0.85);
-        roughnessFactor = mix(rugTerrenoBase, 0.26, ehNeveGelo);
-        `,
-      )
-      .replace(
-        '#include <normal_fragment_maps>',
-        /* glsl */ `
-        #if defined( USE_BUMPMAP )
-        if (uForcaBump > 0.02 && uUsarDebug < 0.5) {
-          normal = perturbNormalArb( - vViewPosition, normal, dHdxy_fwd() * uForcaBump, faceDirection );
-        }
-        #endif
+        roughnessFactor = mix(1.0, 0.28, ehNeveGelo);
         `,
       )
       .replace(
         '#include <lights_fragment_maps>',
-        `float iblTerreno = clamp(mix(0.14, 0.68, ehNeveGelo) + maskChuvaTerreno * 0.34 * (1.0 - ehNeveGelo) + ehRochaOuLado * 0.04, 0.0, 0.85) * (1.0 - uUsarDebug);\n` +
         THREE.ShaderChunk.lights_fragment_maps
           .replace(
             'irradiance += getIBLIrradiance( geometryNormal );',
-            'irradiance += getIBLIrradiance( geometryNormal ) * iblTerreno;',
+            'irradiance += getIBLIrradiance( geometryNormal ) * ehNeveGelo;',
           )
           .replace(
             'radiance += iblRadiance;',
-            'radiance += iblRadiance * iblTerreno;',
+            'radiance += iblRadiance * ehNeveGelo;',
           ),
       );
   };
-  material.customProgramCacheKey = () => 'terreno-atlas-debug-transicao-v6';
+  material.customProgramCacheKey = () => 'terreno-atlas-debug-transicao-v5';
   return { material, uniforms };
 }
 
@@ -1107,11 +1063,6 @@ export class EngineIlha {
   private readonly uniformsTerreno: UniformsTerreno;
   private readonly matAgua: THREE.ShaderMaterial;
   private readonly uniformsAgua: UniformsAgua;
-  private readonly texFallbackAgua: THREE.DataTexture;
-  private readonly reflexoAgua = new ControladorReflexoAguaPlanar();
-  private readonly objetosOcultosReflexo: THREE.Object3D[] = [];
-  private ultimoModoReflexoAgua: ModoReflexoAgua = 'ceu';
-  private shadowTypeAtual: THREE.ShadowMapType = THREE.PCFShadowMap;
   private oceanoInfinito: THREE.Mesh;
   private readonly streaming: StreamingMundo;
   private origemJanelaX = 0;
@@ -1121,17 +1072,6 @@ export class EngineIlha {
   private raioRenderAtual = 15;
   private uploadsPorFrameBase = 2;
   private otimizacaoDinamica: EstadoOtimizacaoDinamica = criarEstadoOtimizacaoDinamica(15);
-  private controladorAlcance: EstadoControladorAlcance = criarControladorAlcance(
-    15,
-    true,
-    RAIO_HORIZONTE_PADRAO,
-  );
-  private raioHorizonteSuave = RAIO_HORIZONTE_PADRAO;
-  private cpuFrameMsSuave = 8.0;
-  private gpuFrameMsSuave: number | null = null;
-  private gpuTimerExt: { TIME_ELAPSED_EXT: number; GPU_DISJOINT_EXT: number } | null = null;
-  private gpuTimerQueryAtiva: WebGLQuery | null = null;
-  private gpuTimerQueryPendente: WebGLQuery | null = null;
   private otimizacaoDinamicaAquecerAteMs = 0;
   private adaptadorGpu: EstadoAdaptadorGpu = criarEstadoAdaptadorGpu();
   private ultimaShadowUpdateMs = -1;
@@ -1227,7 +1167,6 @@ export class EngineIlha {
 
     this.renderer.domElement.addEventListener('webglcontextlost', this.onContextLost, false);
     this.renderer.domElement.addEventListener('webglcontextrestored', this.onContextRestored, false);
-    this.inicializarTimerGpu();
 
     this.scene = new THREE.Scene();
 
@@ -1256,7 +1195,6 @@ export class EngineIlha {
     const agua = criarMaterialAgua(this.mapaDebugTex, 256);
     this.matAgua = agua.material;
     this.uniformsAgua = agua.uniforms;
-    this.texFallbackAgua = agua.texFallback;
 
     this.oceanoInfinito = criarOceanoInfinito(256, this.matAgua);
     this.scene.add(this.oceanoInfinito);
@@ -1347,7 +1285,6 @@ export class EngineIlha {
     (this.destaqueFixo.material as THREE.LineBasicMaterial).color.set('#ffffff');
     this.scene.add(this.destaqueHover);
     this.scene.add(this.destaqueFixo);
-    this.atualizarListaOcultosReflexo();
 
     this.cameraCtrl = new ControladorCameraIsometrica(
       this.renderer.domElement,
@@ -1480,14 +1417,12 @@ export class EngineIlha {
   private readonly onContextLost = (e: Event) => {
     e.preventDefault();
     this.contextoPerdido = true;
-    this.liberarTimersGpu();
     this.callbacks.onContextoPerdido(true);
   };
 
   private readonly onContextRestored = () => {
     if (this.destruido) return;
     this.contextoPerdido = false;
-    this.inicializarTimerGpu();
     this.atlas.needsUpdate = true;
     this.atlasBump.needsUpdate = true;
     this.mapaDebugTex.needsUpdate = true;
@@ -1496,64 +1431,6 @@ export class EngineIlha {
     this.callbacks.onContextoPerdido(false);
     this.agendarProximoFrame();
   };
-
-  private inicializarTimerGpu(): void {
-    this.gpuTimerExt = null;
-    this.gpuTimerQueryAtiva = null;
-    this.gpuTimerQueryPendente = null;
-    if (this.isSoftwareGl) return;
-    try {
-      const gl = this.renderer.getContext() as WebGL2RenderingContext;
-      if (typeof gl.createQuery !== 'function' || typeof gl.getExtension !== 'function') return;
-      const ext = gl.getExtension('EXT_disjoint_timer_query_webgl2') as {
-        TIME_ELAPSED_EXT: number;
-        GPU_DISJOINT_EXT: number;
-      } | null;
-      if (ext && typeof ext.TIME_ELAPSED_EXT === 'number' && typeof ext.GPU_DISJOINT_EXT === 'number') {
-        this.gpuTimerExt = ext;
-      }
-    } catch {
-      this.gpuTimerExt = null;
-    }
-  }
-
-  private coletarTimerGpuPendente(gl: WebGL2RenderingContext): void {
-    if (!this.gpuTimerQueryPendente || !this.gpuTimerExt) return;
-    try {
-      const disponivel = Boolean(
-        gl.getQueryParameter(this.gpuTimerQueryPendente, gl.QUERY_RESULT_AVAILABLE),
-      );
-      if (!disponivel) return;
-      const disjoint = Boolean(gl.getParameter(this.gpuTimerExt.GPU_DISJOINT_EXT));
-      if (!disjoint) {
-        const ns = Number(gl.getQueryParameter(this.gpuTimerQueryPendente, gl.QUERY_RESULT));
-        if (Number.isFinite(ns) && ns > 0) {
-          const gpuMs = clamp(ns * 1e-6, 0.2, 200);
-          this.gpuFrameMsSuave =
-            this.gpuFrameMsSuave === null ? gpuMs : this.gpuFrameMsSuave * 0.7 + gpuMs * 0.3;
-        }
-      }
-      gl.deleteQuery(this.gpuTimerQueryPendente);
-      this.gpuTimerQueryPendente = null;
-    } catch {
-      this.liberarTimersGpu();
-    }
-  }
-
-  private liberarTimersGpu(): void {
-    try {
-      const gl = this.renderer.getContext() as WebGL2RenderingContext;
-      if (gl && typeof gl.deleteQuery === 'function' && !gl.isContextLost()) {
-        if (this.gpuTimerQueryAtiva) gl.deleteQuery(this.gpuTimerQueryAtiva);
-        if (this.gpuTimerQueryPendente) gl.deleteQuery(this.gpuTimerQueryPendente);
-      }
-    } catch {
-      // ignora erro ao descartar queries
-    }
-    this.gpuTimerQueryAtiva = null;
-    this.gpuTimerQueryPendente = null;
-    this.gpuTimerExt = null;
-  }
 
   private montarInfoTile(gx: number, gz: number): InfoTileInspecionado | null {
     const m = this.mapaAtual;
@@ -1711,7 +1588,6 @@ export class EngineIlha {
     this.oceanoInfinito.geometry.dispose();
     this.oceanoInfinito = criarOceanoInfinito(Math.max(tam, 1600), this.matAgua);
     this.scene.add(this.oceanoInfinito);
-    this.atualizarListaOcultosReflexo();
 
     // Alinha grupos da janela central ao espaço de cena (chunks usam coordenadas globais de mundo)
     this.grupoTerreno.position.set(offsetCenaX, 0, offsetCenaZ);
@@ -1884,30 +1760,24 @@ export class EngineIlha {
       MUNDO_MAX_Z - MARGEM_BLOQUEIO_BORDA + this.offsetCenaZ,
     );
     this.ceu.definirModoPrimeiraPessoa(this.modoJogo, tam);
-    const agoraCfg = performance.now();
-    this.otimizacaoDinamica = definirRaioBaseOtimizacao(
-      this.otimizacaoDinamica,
-      this.otimizacaoDinamica.raioBaseChunks,
-      agoraCfg,
-    );
-    this.controladorAlcance = definirBaseControladorAlcance(
-      this.controladorAlcance,
-      this.controladorAlcance.raioBaseChunksDetalhados,
-      agoraCfg,
-    );
-    this.raioHorizonteSuave = this.controladorAlcance.raioHorizonteChunks;
-    this.aplicarEstadoAlcanceNoMotor(true, true);
     if (this.modoJogo) {
-      this.uniformsAgua.uFogNear.value = this.ceu.fog.near;
-      this.uniformsAgua.uFogFar.value = this.ceu.fog.far;
+      // Neblina sincronizada ao raio de carregamento LOD dos chunks 16×16
+      this.uniformsAgua.uFogNear.value = 84.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, this.raioRenderAtual + 2);
     } else {
       this.uniformsAgua.uFogNear.value = 1900.0;
       this.uniformsAgua.uFogFar.value = 4200.0;
     }
 
-    this.otimizacaoDinamicaAquecerAteMs = agoraCfg + 2000;
+    this.otimizacaoDinamica = definirRaioBaseOtimizacao(
+      this.otimizacaoDinamica,
+      this.otimizacaoDinamica.raioBaseChunks,
+      performance.now(),
+    );
+    this.aplicarRaioStreamingEfetivo(this.otimizacaoDinamica.raioAtualChunks, this.uploadsPorFrameBase);
+    this.otimizacaoDinamicaAquecerAteMs = performance.now() + 2000;
     this.framesJanela = 0;
-    this.inicioJanelaFps = agoraCfg;
+    this.inicioJanelaFps = performance.now();
 
     // Pré-aquecimento de shaders em GPU real (ignorado em software WebGL ou contexto perdido)
     if (!this.isSoftwareGl && !this.contextoPerdido && !this.renderer.getContext().isContextLost()) {
@@ -2002,37 +1872,6 @@ export class EngineIlha {
     this.atualizarTexturaDebug();
   }
 
-  private atualizarListaOcultosReflexo(): void {
-    this.objetosOcultosReflexo.length = 0;
-    this.objetosOcultosReflexo.push(
-      this.oceanoInfinito,
-      this.grupoAgua,
-      this.streaming.grupoAgua,
-      this.particulas.pontos,
-      this.chuva.pontos,
-      this.chuva.linhas,
-      this.chuva.nuvens,
-      this.neblinaPantano.mesh,
-      this.coberturaGrama.grupo,
-      this.recursosChao.grupo,
-      this.destaqueHover,
-      this.destaqueFixo,
-      this.nodosColeta.grupoRachaduras,
-    );
-  }
-
-  private sincronizarTipoSombra(): void {
-    const desejado: THREE.ShadowMapType =
-      !this.isSoftwareGl && this.qualidade === 'alta' && this.controladorAlcance.nivelProtecao < 2
-        ? THREE.PCFSoftShadowMap
-        : THREE.PCFShadowMap;
-    if (desejado !== this.shadowTypeAtual) {
-      this.shadowTypeAtual = desejado;
-      this.renderer.shadowMap.type = desejado;
-      this.renderer.shadowMap.needsUpdate = true;
-    }
-  }
-
   private aplicarConfigAdaptativaGpu(): void {
     const cfg = obterConfigAdaptativaRender(
       this.adaptadorGpu.nivel,
@@ -2061,8 +1900,7 @@ export class EngineIlha {
     this.qualidade = qualidade;
     this.adaptadorGpu = resetarEstadoAdaptadorGpu(performance.now());
 
-    const sombras =
-      !this.isSoftwareGl && qualidade !== 'baixa' && this.controladorAlcance.sombrasPermitidas;
+    const sombras = !this.isSoftwareGl && qualidade !== 'baixa';
     this.renderer.shadowMap.enabled = sombras;
     this.ceu.sol.castShadow = sombras;
     // Invalida o cache de visibilidade/sombras para respeitar o limite de distância em FP
@@ -2084,13 +1922,7 @@ export class EngineIlha {
       }
     }
     this.props.definirSombras(sombras);
-    this.streaming.definirParametrosStreaming(
-      this.raioRenderAtual,
-      this.controladorAlcance.nivelProtecao >= 2 ? 1 : this.uploadsPorFrameBase,
-      !this.isSoftwareGl && qualidade !== 'baixa',
-    );
     this.aplicarConfigAdaptativaGpu();
-    this.sincronizarTipoSombra();
     if (sombras) {
       this.renderer.shadowMap.needsUpdate = true;
     }
@@ -2098,83 +1930,24 @@ export class EngineIlha {
 
   private aplicarRaioStreamingEfetivo(raioChunks: number, uploadsPorFrame: number): void {
     this.raioRenderAtual = limitarRaioChunks(raioChunks);
-    const usarSombrasBase = !this.isSoftwareGl && this.qualidade !== 'baixa';
-    this.streaming.definirParametrosStreaming(this.raioRenderAtual, uploadsPorFrame, usarSombrasBase);
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+    this.streaming.definirParametrosStreaming(this.raioRenderAtual, uploadsPorFrame, usarSombras);
     if (this.modoJogo) {
       const raioEfetivo = calcularRaioRenderEfetivo(this.raioRenderAtual, this.otimizacaoVooAtiva);
-      const horizAlvo = this.otimizacaoVooAtiva
-        ? Math.min(RAIO_HORIZONTE_VOO_MAX, Math.max(this.raioHorizonteSuave, 72))
-        : this.raioHorizonteSuave;
-      this.ceu.definirAlcanceFogChunks(raioEfetivo, this.otimizacaoVooAtiva, horizAlvo);
-      if (!this.fogSubmersoAtivo) {
-        this.uniformsAgua.uFogNear.value = this.ceu.fog.near;
-        this.uniformsAgua.uFogFar.value = this.ceu.fog.far;
-      } else {
-        this.fogNearAntesSubmerso = this.ceu.fog.near;
-        this.fogFarAntesSubmerso = this.ceu.fog.far;
-      }
-      this.cameraFP.definirFarAlcance(this.ceu.fog.far + 340);
-      this.streaming.definirAlcanceHorizonte(Math.round(horizAlvo));
+      this.ceu.definirAlcanceFogChunks(raioEfetivo, this.otimizacaoVooAtiva);
+      this.uniformsAgua.uFogNear.value = this.otimizacaoVooAtiva ? 220.0 : 84.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, raioEfetivo + (this.otimizacaoVooAtiva ? 6 : 2));
     }
     this.ultimoVisChunkX = Number.NaN;
     this.ultimoVisChunkZ = Number.NaN;
     this.ultimaCelulaSelvagem = '';
   }
 
-  private calcularPressaoMemoria(tele?: TelemetriaStreaming): number {
-    const t = tele ?? this.streaming.obterTelemetria();
-    const lruRatio = clamp(t.memoriaLruMb / 64, 0, 1);
-    const geoRatio = clamp(this.renderer.info.memory.geometries / 3200, 0, 1);
-    let jsHeapRatio = 0;
-    const perfMem = (
-      performance as unknown as {
-        memory?: { usedJSHeapSize: number; jsHeapSizeLimit: number };
-      }
-    )?.memory;
-    if (perfMem && perfMem.jsHeapSizeLimit > 0) {
-      jsHeapRatio = clamp(perfMem.usedJSHeapSize / perfMem.jsHeapSizeLimit, 0, 1);
-    }
-    return clamp(Math.max(lruRatio * 0.65, geoRatio * 0.85, jsHeapRatio), 0, 1);
-  }
-
-  private aplicarEstadoAlcanceNoMotor(mudouChunks: boolean, mudouQualidade: boolean): void {
-    const ctrl = this.controladorAlcance;
-    this.streaming.definirPerfilAdaptativo({
-      escalaGrandes: ctrl.escalaObjetosGrandes,
-      escalaPequenos: ctrl.escalaObjetosPequenos,
-      escalaGrama: ctrl.escalaGrama,
-      sombrasPermitidas: ctrl.sombrasPermitidas,
-      permitirUploadReserva: ctrl.permitirUploadReserva,
-      reduzirTarefasSecundarias: ctrl.reduzirTarefasSecundarias,
-    });
-    this.streaming.definirAlcanceHorizonte(Math.round(this.raioHorizonteSuave));
-
-    if (mudouQualidade) {
-      const sombrasAtivas = !this.isSoftwareGl && this.qualidade !== 'baixa' && ctrl.sombrasPermitidas;
-      const antesSombras = this.renderer.shadowMap.enabled;
-      if (antesSombras !== sombrasAtivas) {
-        this.renderer.shadowMap.enabled = sombrasAtivas;
-        this.ceu.sol.castShadow = sombrasAtivas;
-        this.props.definirSombras(sombrasAtivas);
-        this.ultimoVisChunkX = Number.NaN;
-        this.ultimoVisChunkZ = Number.NaN;
-        if (sombrasAtivas) {
-          this.renderer.shadowMap.needsUpdate = true;
-        }
-      }
-      this.sincronizarTipoSombra();
-    }
-
-    if (mudouChunks || mudouQualidade) {
-      const uploadsEfetivos = ctrl.nivelProtecao >= 2 ? 1 : this.uploadsPorFrameBase;
-      this.aplicarRaioStreamingEfetivo(ctrl.raioChunksDetalhados, uploadsEfetivos);
-    }
-  }
-
   private atualizarOtimizacaoDinamicaPorFps(fps: number, agoraMs: number, janelaMs: number): void {
     if (
-      !this.controladorAlcance.habilitado ||
+      !this.otimizacaoDinamica.habilitada ||
       !this.modoJogo ||
+      this.otimizacaoVooAtiva ||
       (typeof document !== 'undefined' && document.hidden) ||
       agoraMs < this.otimizacaoDinamicaAquecerAteMs ||
       janelaMs > 2000 ||
@@ -2183,35 +1956,8 @@ export class EngineIlha {
       return;
     }
 
-    const tele = this.streaming.obterTelemetria();
-    const pressaoMemoria = this.calcularPressaoMemoria(tele);
-    const resCtrl = atualizarControladorAlcance(
-      this.controladorAlcance,
-      {
-        fps,
-        cpuFrameMs: this.cpuFrameMsSuave,
-        gpuFrameMs: this.gpuFrameMsSuave,
-        uploadsPendentes: tele.chunksFilaUpload,
-        chunksAtivos: tele.chunksAtivos,
-        pressaoMemoria,
-      },
-      agoraMs,
-      this.otimizacaoVooAtiva,
-    );
-    this.controladorAlcance = resCtrl.estado;
-
-    // Mantém `EstadoOtimizacaoDinamica` alinhado para compatibilidade de inspeção
-    this.otimizacaoDinamica = {
-      ...this.otimizacaoDinamica,
-      raioAtualChunks: resCtrl.estado.raioChunksDetalhados,
-      otimizacaoAtiva:
-        resCtrl.estado.raioChunksDetalhados < resCtrl.estado.raioBaseChunksDetalhados ||
-        resCtrl.estado.nivelProtecao > 0,
-      ultimoAjusteMs: resCtrl.estado.ultimoAjusteMs,
-    };
-
-    // Escala adaptação pesada de GPU (pixelRatio/composer) apenas quando degraus leves não bastaram ou para recuperar >40 FPS
-    if (!this.isSoftwareGl && (resCtrl.estado.nivelProtecao >= 3 || fps < 26 || fps > 40)) {
+    // 1. Primeiro reduz custo de preenchimento/pós-processamento/cadência de sombras (sem reduzir distância)
+    if (!this.isSoftwareGl) {
       const resAdapt = atualizarEstadoAdaptadorGpu(this.adaptadorGpu, fps, agoraMs, true);
       this.adaptadorGpu = resAdapt.estado;
       if (resAdapt.mudouNivel) {
@@ -2219,49 +1965,44 @@ export class EngineIlha {
       }
     }
 
-    if (resCtrl.mudouChunks || resCtrl.mudouQualidade || resCtrl.mudouHorizonte) {
-      this.aplicarEstadoAlcanceNoMotor(resCtrl.mudouChunks, resCtrl.mudouQualidade);
+    // 2. Reduz distância de chunks apenas se já estiver no nível adaptativo máximo (ou qualidade baixa);
+    //    sempre permite restaurar distância quando o FPS sobe.
+    const podeReduzirRaio =
+      fps >= 30 || this.isSoftwareGl || this.qualidade === 'baixa' || this.adaptadorGpu.nivel >= 4;
+    if (!podeReduzirRaio) return;
+
+    const res = atualizarOtimizacaoDinamicaFps(this.otimizacaoDinamica, fps, agoraMs);
+    this.otimizacaoDinamica = res.estado;
+    if (res.mudouRaio) {
+      const uploadsEfetivos = res.estado.otimizacaoAtiva ? 1 : this.uploadsPorFrameBase;
+      this.aplicarRaioStreamingEfetivo(res.estado.raioAtualChunks, uploadsEfetivos);
     }
   }
 
   definirRenderChunkDinamico(ativo: boolean): void {
     const agora = performance.now();
-    const raioAntes = this.controladorAlcance.raioChunksDetalhados;
+    const raioAntes = this.otimizacaoDinamica.raioAtualChunks;
     this.otimizacaoDinamica = definirHabilitadaOtimizacaoDinamica(
       this.otimizacaoDinamica,
       ativo,
       agora,
     );
-    this.controladorAlcance = definirHabilitadoControladorAlcance(
-      this.controladorAlcance,
-      ativo,
-      agora,
-    );
     if (ativo) {
       this.otimizacaoDinamicaAquecerAteMs = agora + 1500;
-    } else {
-      this.raioHorizonteSuave = this.controladorAlcance.raioHorizonteChunks;
     }
-    if (this.controladorAlcance.raioChunksDetalhados !== raioAntes || !ativo) {
-      this.aplicarEstadoAlcanceNoMotor(true, true);
+    if (this.otimizacaoDinamica.raioAtualChunks !== raioAntes || !ativo) {
+      this.aplicarRaioStreamingEfetivo(this.otimizacaoDinamica.raioAtualChunks, this.uploadsPorFrameBase);
     }
   }
 
   definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number): void {
-    const agora = performance.now();
     this.uploadsPorFrameBase = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
     this.otimizacaoDinamica = definirRaioBaseOtimizacao(
       this.otimizacaoDinamica,
       raioRenderChunks,
-      agora,
+      performance.now(),
     );
-    this.controladorAlcance = definirBaseControladorAlcance(
-      this.controladorAlcance,
-      raioRenderChunks,
-      agora,
-    );
-    this.raioHorizonteSuave = this.controladorAlcance.raioHorizonteChunks;
-    this.aplicarEstadoAlcanceNoMotor(true, true);
+    this.aplicarRaioStreamingEfetivo(this.otimizacaoDinamica.raioAtualChunks, this.uploadsPorFrameBase);
   }
 
   obterTelemetriaStreaming(): TelemetriaStreaming {
@@ -2280,25 +2021,6 @@ export class EngineIlha {
     fxaaAtivo: boolean;
     sombrasAtivas: boolean;
     raioChunksAtual: number;
-    raioHorizonteChunks: number;
-    raioHorizonteSuave: number;
-    nivelProtecao: NivelProtecaoFps;
-    faixaDesempenho: FaixaDesempenhoControlador;
-    cpuFrameMs: number;
-    gpuFrameMs: number | null;
-    chunksAtivos: number;
-    uploadsPendentes: number;
-    pressaoMemoria: number;
-    escalaObjetosGrandes: number;
-    escalaObjetosPequenos: number;
-    escalaGrama: number;
-    reduzirTarefasSecundarias: boolean;
-    reflexoAguaModo: ModoReflexoAgua;
-    reflexoAguaRtRes: string;
-    tipoSombra: 'PCFSoft' | 'PCF';
-    ventoVegetacaoAtivo: boolean;
-    particulasEscala: number;
-    bumpTerrenoAtivo: boolean;
   } {
     const cfg = obterConfigAdaptativaRender(
       this.adaptadorGpu.nivel,
@@ -2306,7 +2028,6 @@ export class EngineIlha {
       typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1,
       this.isSoftwareGl,
     );
-    const tele = this.streaming.obterTelemetria();
     return {
       drawCalls: this.renderer.info.render.calls,
       triangles: this.renderer.info.render.triangles,
@@ -2318,25 +2039,6 @@ export class EngineIlha {
       fxaaAtivo: cfg.usarFxaa,
       sombrasAtivas: this.renderer.shadowMap.enabled,
       raioChunksAtual: this.raioRenderAtual,
-      raioHorizonteChunks: this.controladorAlcance.raioHorizonteChunks,
-      raioHorizonteSuave: Number(this.raioHorizonteSuave.toFixed(2)),
-      nivelProtecao: this.controladorAlcance.nivelProtecao,
-      faixaDesempenho: this.controladorAlcance.faixaAtual,
-      cpuFrameMs: Number(this.cpuFrameMsSuave.toFixed(2)),
-      gpuFrameMs: this.gpuFrameMsSuave !== null ? Number(this.gpuFrameMsSuave.toFixed(2)) : null,
-      chunksAtivos: tele.chunksAtivos,
-      uploadsPendentes: tele.chunksFilaUpload,
-      pressaoMemoria: Number(this.calcularPressaoMemoria(tele).toFixed(2)),
-      escalaObjetosGrandes: this.controladorAlcance.escalaObjetosGrandes,
-      escalaObjetosPequenos: this.controladorAlcance.escalaObjetosPequenos,
-      escalaGrama: this.controladorAlcance.escalaGrama,
-      reduzirTarefasSecundarias: this.controladorAlcance.reduzirTarefasSecundarias,
-      reflexoAguaModo: this.ultimoModoReflexoAgua,
-      reflexoAguaRtRes: this.reflexoAgua.obterResolucaoAtual(),
-      tipoSombra: this.shadowTypeAtual === THREE.PCFSoftShadowMap ? 'PCFSoft' : 'PCF',
-      ventoVegetacaoAtivo: this.controladorAlcance.ventoVegetacaoPermitido,
-      particulasEscala: this.controladorAlcance.particulasExtrasEscala,
-      bumpTerrenoAtivo: this.controladorAlcance.bumpTerrenoPermitido,
     };
   }
 
@@ -3225,16 +2927,11 @@ export class EngineIlha {
     }
     this.streaming.definirModoVoo(ativo);
     const raioEfetivoVoo = calcularRaioRenderEfetivo(this.raioRenderAtual, ativo);
-    const horizVoo = ativo
-      ? Math.min(RAIO_HORIZONTE_VOO_MAX, Math.max(this.controladorAlcance.raioHorizonteChunks, 72))
-      : this.controladorAlcance.raioHorizonteChunks;
-    this.ceu.definirAlcanceFogChunks(raioEfetivoVoo, ativo, horizVoo);
+    this.ceu.definirAlcanceFogChunks(raioEfetivoVoo, ativo);
     this.cameraFP.definirFarVoo(ativo);
-    this.cameraFP.definirFarAlcance(this.ceu.fog.far + 340);
-    this.streaming.definirAlcanceHorizonte(Math.round(horizVoo));
     if (this.modoJogo) {
-      this.uniformsAgua.uFogNear.value = this.ceu.fog.near;
-      this.uniformsAgua.uFogFar.value = this.ceu.fog.far;
+      this.uniformsAgua.uFogNear.value = ativo ? 220.0 : 84.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, raioEfetivoVoo + (ativo ? 6 : 2));
     }
     this.ultimoVisChunkX = Number.NaN;
     this.ultimoVisChunkZ = Number.NaN;
@@ -6860,13 +6557,6 @@ export class EngineIlha {
     if (celulaKey === this.ultimaCelulaSelvagem) return;
     this.ultimaCelulaSelvagem = celulaKey;
 
-    if (this.controladorAlcance.escalaObjetosPequenos <= 0.02) {
-      for (const key of Array.from(this.culturasSelvagens.keys())) {
-        this.removerCulturaSelvagem(key, false);
-      }
-      return;
-    }
-
     const raioMetadeBlocos =
       calcularRaioPequenosEColetaveisChunks(this.raioRenderAtual, this.otimizacaoVooAtiva) * TAMANHO_CHUNK;
     const raioCells = Math.max(2, Math.min(7, Math.floor(raioMetadeBlocos / passo)));
@@ -7661,11 +7351,8 @@ export class EngineIlha {
     this.ceu.definirModoPrimeiraPessoa(ativo, tam);
 
     if (ativo) {
-      const raioEf = calcularRaioRenderEfetivo(this.raioRenderAtual, this.otimizacaoVooAtiva);
-      this.ceu.definirAlcanceFogChunks(raioEf, this.otimizacaoVooAtiva, this.raioHorizonteSuave);
-      this.uniformsAgua.uFogNear.value = this.ceu.fog.near;
-      this.uniformsAgua.uFogFar.value = this.ceu.fog.far;
-      this.cameraFP.definirFarAlcance(this.ceu.fog.far + 340);
+      this.uniformsAgua.uFogNear.value = 90.0;
+      this.uniformsAgua.uFogFar.value = TAMANHO_CHUNK * Math.max(6, this.raioRenderAtual + 2);
       this.otimizacaoDinamicaAquecerAteMs = performance.now() + 2000;
       this.framesJanela = 0;
       this.inicioJanelaFps = performance.now();
@@ -7941,28 +7628,6 @@ export class EngineIlha {
       this.resetarEstadoMergulho();
     }
 
-    // Suavização contínua do alcance do horizonte e da neblina (impede saltos visuais bruscos)
-    if (emFP) {
-      const horizAlvo = this.otimizacaoVooAtiva
-        ? Math.min(RAIO_HORIZONTE_VOO_MAX, Math.max(this.controladorAlcance.raioHorizonteChunks, 72))
-        : this.controladorAlcance.raioHorizonteChunks;
-      const prevHoriz = this.raioHorizonteSuave;
-      this.raioHorizonteSuave = suavizarAlcanceVisual(this.raioHorizonteSuave, horizAlvo, dt, 2.8);
-      if (Math.abs(this.raioHorizonteSuave - prevHoriz) > 0.015) {
-        const raioEf = calcularRaioRenderEfetivo(this.raioRenderAtual, this.otimizacaoVooAtiva);
-        this.ceu.definirAlcanceFogChunks(raioEf, this.otimizacaoVooAtiva, this.raioHorizonteSuave);
-        if (!this.fogSubmersoAtivo) {
-          this.uniformsAgua.uFogNear.value = this.ceu.fog.near;
-          this.uniformsAgua.uFogFar.value = this.ceu.fog.far;
-        } else {
-          this.fogNearAntesSubmerso = this.ceu.fog.near;
-          this.fogFarAntesSubmerso = this.ceu.fog.far;
-        }
-        this.cameraFP.definirFarAlcance(this.ceu.fog.far + 340);
-        this.streaming.definirAlcanceHorizonte(Math.round(this.raioHorizonteSuave));
-      }
-    }
-
     if (this.scene.fog instanceof THREE.Fog) {
       if (emFP && this.estadoMergulho.submerso) {
         if (!this.fogSubmersoAtivo) {
@@ -7985,10 +7650,6 @@ export class EngineIlha {
     this.uniformsAgua.uAnimar.value = animar ? 1 : 0;
     this.uniformsAgua.uDirSol.value.copy(this.ceu.dirSol);
     this.uniformsAgua.uDirVisao.value.copy(dirVisao);
-    this.uniformsAgua.uCamPos.value.copy(
-      emFP ? this.cameraFP.camera.position : this.cameraCtrl.camera.position,
-    );
-    this.uniformsAgua.uModoOrtho.value = emFP ? 0 : 1;
     this.uniformsAgua.uCorSol.value.copy(this.ceu.estado.corSol);
     this.uniformsAgua.uCorCeu.value.copy(this.ceu.estado.corCeu);
     this.uniformsAgua.uCorNeblina.value.copy(
@@ -7996,12 +7657,10 @@ export class EngineIlha {
     );
     this.uniformsAgua.uBrilhoSol.value = this.ceu.estado.brilhoAgua;
 
-    // LOD distante e bump adaptativo no terreno (zero recompilação de shader)
+    // LOD distante no terreno (nunca ativado em primeira pessoa)
     this.uniformsTerreno.uLodDistante.value = emFP ? 0 : clamp((0.18 - zoom) / 0.08, 0, 1);
-    this.uniformsTerreno.uForcaBump.value = this.controladorAlcance.bumpTerrenoPermitido ? 1.0 : 0.0;
 
-    // Atualiza vento (pausado preventivamente abaixo de 35 FPS), cristais e LOD dos props
-    const ventoAtivo = animar && this.controladorAlcance.ventoVegetacaoPermitido;
+    // Atualiza vento, cristais e LOD dos props
     this.props.atualizar(
       this.tempoAcumulado,
       this.ventoX,
@@ -8009,10 +7668,9 @@ export class EngineIlha {
       this.ceu.estado.fatorNoite,
       zoom,
       modoNormal,
-      ventoAtivo,
+      animar,
       alvoX,
       alvoZ,
-      this.controladorAlcance.escalaObjetosPequenos > 0.02,
     );
 
     // Atualiza streaming infinito de chunks 16×16 + horizonte macro com prioridade na frente da câmera
@@ -8023,8 +7681,7 @@ export class EngineIlha {
     this.oceanoInfinito.position.set(Math.floor(alvoX / 32) * 32, 0, Math.floor(alvoZ / 32) * 32);
 
     // LOD e carregamento por proximidade dos chunks 16×16 (recalcula apenas quando câmera se desloca > 2 tiles ou muda modo)
-    const usarSombras =
-      !this.isSoftwareGl && this.qualidade !== 'baixa' && this.controladorAlcance.sombrasPermitidas;
+    const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
     const dVisX = alvoX - this.ultimoVisChunkX;
     const dVisZ = alvoZ - this.ultimoVisChunkZ;
     if (emFP !== this.ultimoVisChunkEmFP || Number.isNaN(dVisX) || dVisX * dVisX + dVisZ * dVisZ > 4) {
@@ -8062,19 +7719,14 @@ export class EngineIlha {
     }
 
     if (!this.otimizacaoVooAtiva) {
-      const distsGrama = calcularDistanciasVisibilidadeObjetos(this.raioRenderAtual, false, {
-        escalaGrandes: this.controladorAlcance.escalaObjetosGrandes,
-        escalaPequenos: this.controladorAlcance.escalaObjetosPequenos,
-        escalaGrama: this.controladorAlcance.escalaGrama,
-        sombrasAtivas: this.controladorAlcance.sombrasPermitidas,
-      });
-      const raioBlocosGrama = distsGrama.grama * TAMANHO_CHUNK;
+      const raioBlocosGrama =
+        calcularDistanciasVisibilidadeObjetos(this.raioRenderAtual, false).grama * TAMANHO_CHUNK;
       this.coberturaGrama.atualizar(
         this.tempoAcumulado,
         this.ventoX,
         this.ventoZ,
-        modoNormal && (emFP || zoom >= 0.56) && this.controladorAlcance.escalaGrama > 0.02,
-        ventoAtivo,
+        modoNormal && (emFP || zoom >= 0.56),
+        animar,
         alvoX,
         alvoZ,
         emFP,
@@ -8432,7 +8084,6 @@ export class EngineIlha {
       zoom,
       this.renderer.getPixelRatio(),
       mostrarEfeitos && animar,
-      this.controladorAlcance.particulasExtrasEscala,
     );
     let intensidadeChuvaFrame = 0;
     const nZonasFrame = this.uniformsTerreno.uNumZonasChuva.value;
@@ -8565,8 +8216,7 @@ export class EngineIlha {
         );
       }
 
-      // Atualiza quadrilátero / cone de visão no minimapa (reduz cadência quando CPU/GPU está apertado)
-      const intervaloMinimapMs = this.controladorAlcance.reduzirTarefasSecundarias ? 180 : 75;
+      // Atualiza quadrilátero / cone de visão no minimapa (limitado a ~13 Hz ou movimento/rotação real)
       if (emFP && this.callbacks.onViewportMinimap) {
         const mx = this.cameraFP.posicao.x - this.offsetCenaX;
         const mz = this.cameraFP.posicao.z - this.offsetCenaZ;
@@ -8575,11 +8225,11 @@ export class EngineIlha {
         const dmmX = mx - this.ultimoMinimapX;
         const dmmZ = mz - this.ultimoMinimapZ;
         if (
-          agora - this.ultimoMinimapMs >= intervaloMinimapMs ||
+          agora - this.ultimoMinimapMs >= 75 ||
           versaoChunks !== this.ultimoMinimapVersao ||
           Number.isNaN(dmmX) ||
-          dmmX * dmmX + dmmZ * dmmZ > (this.controladorAlcance.reduzirTarefasSecundarias ? 1.5 : 0.12) ||
-          Math.abs(yaw - this.ultimoMinimapYaw) > (this.controladorAlcance.reduzirTarefasSecundarias ? 0.12 : 0.04)
+          dmmX * dmmX + dmmZ * dmmZ > 0.12 ||
+          Math.abs(yaw - this.ultimoMinimapYaw) > 0.04
         ) {
           this.ultimoMinimapMs = agora;
           this.ultimoMinimapX = mx;
@@ -8763,52 +8413,6 @@ export class EngineIlha {
         this.ultimaHoraSombra = this.hora;
       }
     }
-    const gl2 = gl as WebGL2RenderingContext;
-    if (this.gpuTimerExt) {
-      this.coletarTimerGpuPendente(gl2);
-      if (!this.gpuTimerQueryPendente && !this.gpuTimerQueryAtiva && typeof gl2.createQuery === 'function') {
-        try {
-          const q = gl2.createQuery();
-          if (q) {
-            gl2.beginQuery(this.gpuTimerExt.TIME_ELAPSED_EXT, q);
-            this.gpuTimerQueryAtiva = q;
-          }
-        } catch {
-          this.liberarTimersGpu();
-        }
-      }
-    }
-    const cfgReflexo = calcularConfigReflexoAgua(
-      this.controladorAlcance.nivelReflexoAgua,
-      this.qualidade,
-      this.isSoftwareGl,
-      emFP && this.estadoMergulho.submerso,
-      emFP && modoNormal,
-    );
-    this.ultimoModoReflexoAgua = cfgReflexo.modo;
-    if (emFP) {
-      const vpW = Math.max(1, this.container.clientWidth || window.innerWidth);
-      const vpH = Math.max(1, this.container.clientHeight || window.innerHeight);
-      this.reflexoAgua.atualizar({
-        renderer: this.renderer,
-        scene: this.scene,
-        camera: this.cameraFP.camera,
-        uniforms: this.uniformsAgua,
-        texFallback: this.texFallbackAgua,
-        cfg: cfgReflexo,
-        qualidade: this.qualidade,
-        viewportLargura: vpW,
-        viewportAltura: vpH,
-        agoraMs: agora,
-        hora: this.hora,
-        ocultarDuranteReflexo: this.objetosOcultosReflexo,
-      });
-    } else {
-      this.uniformsAgua.uReflexoAtivo.value = 1;
-      this.uniformsAgua.uForcaReflexoPlanar.value = 0;
-      this.uniformsAgua.uTexReflexo.value = this.texFallbackAgua;
-    }
-
     if (cfgAdapt.usarComposer) {
       const posProc = this.garantirPosProc(cameraAtiva);
       posProc.definirFxaaAtivo(cfgAdapt.usarFxaa);
@@ -8824,18 +8428,6 @@ export class EngineIlha {
       this.renderer.render(this.armaFP.cena, this.armaFP.camera);
       this.renderer.autoClear = autoClearAntes;
     }
-    if (this.gpuTimerQueryAtiva && this.gpuTimerExt) {
-      try {
-        gl2.endQuery(this.gpuTimerExt.TIME_ELAPSED_EXT);
-        this.gpuTimerQueryPendente = this.gpuTimerQueryAtiva;
-      } catch {
-        this.liberarTimersGpu();
-      }
-      this.gpuTimerQueryAtiva = null;
-    }
-
-    const cpuTickMs = clamp(performance.now() - agora, 0.2, 200);
-    this.cpuFrameMsSuave = this.cpuFrameMsSuave * 0.8 + cpuTickMs * 0.2;
 
     // Telemetria (FPS e coordenadas da câmera atualizados a cada 350 ms)
     this.framesJanela++;
@@ -8867,7 +8459,6 @@ export class EngineIlha {
   dispose(): void {
     if (this.destruido) return;
     this.destruido = true;
-    this.liberarTimersGpu();
     this.resetarEstadoMergulho();
     this.cameraFP.sairPointerLock();
     cancelAnimationFrame(this.frameId);
@@ -8938,8 +8529,6 @@ export class EngineIlha {
     this.mapaMetaTex.dispose();
     this.matTerreno.dispose();
     this.matAgua.dispose();
-    this.reflexoAgua.dispose();
-    this.texFallbackAgua.dispose();
     this.envRT?.dispose();
     this.envRT = null;
     this.ceu.dispose();
