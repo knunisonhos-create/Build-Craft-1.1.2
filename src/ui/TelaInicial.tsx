@@ -28,7 +28,7 @@ import imgDeserto from '../assets/images/bioma_deserto_hex_1797801015634.jpg';
 import imgTaiga from '../assets/images/bioma_taiga_v3_1797801046164.jpg';
 import imgMontanhaRoxa from '../assets/images/bioma_montanha_roxa_v3_1797801048058.jpg';
 
-const LOGO_URL = '/assets/aistudio/Create_stone_watchtower_logo_dc04572b_380aa465.jpg';
+const LOGO_URL = '/assets/aistudio/image__3__df43c317.jpg';
 
 export type TelaMenu = 'titulo' | 'menu' | 'novo_jogo';
 
