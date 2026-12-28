@@ -289,6 +289,7 @@ export interface CallbacksPrimeiraPessoaEngine {
 export interface ViewportMinimap {
   mundoX: number;
   mundoZ: number;
+  yaw?: number;
   cantosMundo: Array<[number, number]>;
   versaoChunks: number;
   seedKey: string;
@@ -3128,14 +3129,24 @@ export class EngineIlha {
     this.cameraFP.definirMultiplicadorCustoEnergia(this.custoEnergiaClimaMult);
   }
 
+  private calcularRaioRadarMonstros(raioBase = RAIO_RADAR_MONSTROS_BRINCOS): number {
+    if (this.adornoEfeitos.mostraMonstrosMapa || this.luzGuiaAtiva) {
+      return Math.round(raioBase * this.habSentidoPerigoMult);
+    }
+    if (this.habSentidoPerigo) {
+      // Nível 1 da habilidade mostra em alcance 3x menor (16 tiles); potencializada dobra (32 tiles).
+      const raioNivel1 = Math.max(8, Math.round(raioBase / 3));
+      return this.habSentidoPerigoMult >= 2 ? raioNivel1 * 2 : raioNivel1;
+    }
+    return 0;
+  }
+
   /** Retorna monstros hostis próximos quando Brincos de prata, Luz Guia ou Sentido do Perigo estão ativos. */
   listarMonstrosProximosAdorno(
     raio = RAIO_RADAR_MONSTROS_BRINCOS,
   ): Array<{ mundoX: number; mundoZ: number }> {
-    if (!this.adornoEfeitos.mostraMonstrosMapa && !this.luzGuiaAtiva && !this.habSentidoPerigo) {
-      return [];
-    }
-    const raioEf = Math.round(raio * this.habSentidoPerigoMult);
+    const raioEf = this.calcularRaioRadarMonstros(raio);
+    if (raioEf <= 0) return [];
     const mx = this.cameraFP.posicao.x - this.offsetCenaX;
     const mz = this.cameraFP.posicao.z - this.offsetCenaZ;
     return this.criaturas.listarMonstrosProximos(
@@ -3221,21 +3232,28 @@ export class EngineIlha {
   exportarEstadoColeta(): {
     nodosEsgotados: string[];
     recursosChaoColetados: string[];
+    gramaColetada: string[];
   } {
     const est = this.nodosColeta.exportarEstado();
     return {
       nodosEsgotados: est.esgotados,
       recursosChaoColetados: this.recursosChao.exportarColetados(),
+      gramaColetada: this.coberturaGrama.exportarColetados(),
     };
   }
 
   importarEstadoColeta(dados?: {
     nodosEsgotados?: string[];
     recursosChaoColetados?: string[];
+    gramaColetada?: string[];
   }): void {
     if (!dados) return;
     this.nodosColeta.importarEstado(dados.nodosEsgotados);
+    if (dados.nodosEsgotados && dados.nodosEsgotados.length > 0) {
+      this.colisaoProps.removerPorIds(dados.nodosEsgotados);
+    }
     this.recursosChao.importarColetados(dados.recursosChaoColetados);
+    this.coberturaGrama.importarColetados(dados.gramaColetada);
   }
 
     colocarFornoNaFrente(fornoId: string): boolean {
@@ -4188,7 +4206,7 @@ export class EngineIlha {
           alcance,
           raioGolpe,
           dano: danoFinal,
-          forcaEmpurrao: 6.0,
+          forcaEmpurrao: 8.0,
           decorrido: 0,
           tempoImpacto,
         });
@@ -4225,7 +4243,7 @@ export class EngineIlha {
           alcance: 2.2,
           raioGolpe: 0.25,
           dano: danoSoco,
-          forcaEmpurrao: 4.5,
+          forcaEmpurrao: 6.0,
           decorrido: 0,
           tempoImpacto: 0.18,
         });
@@ -7685,6 +7703,7 @@ export class EngineIlha {
           if (g.esgotou) {
             const finalizado = this.nodosColeta.finalizarEsgotamento(g.nodoId, this.horaTotalJogo);
             if (finalizado) {
+              this.colisaoProps.removerPorIds([finalizado.id]);
               this.colisaoProps.removerCilindroProximo(finalizado.x, finalizado.z, 0.9);
               const extrasArv = obterExtrasVisuaisArvore(
                 finalizado.tipo,
@@ -8075,6 +8094,7 @@ export class EngineIlha {
           this.callbacks.onViewportMinimap({
             mundoX: mx,
             mundoZ: mz,
+            yaw,
             cantosMundo: this.cantosMundoTemp,
             versaoChunks,
             seedKey: `${this.mapaAtual.parametros.seed}#${this.mapaVersao}`,
@@ -8090,16 +8110,18 @@ export class EngineIlha {
             cidades: this.obterTodasCidadesMapa(),
             acampamentosBandidos: this.obterTodosAcampamentosBandidosMapa(),
             vilarejoRuinas: null,
-            monstros:
-              this.adornoEfeitos.mostraMonstrosMapa || this.luzGuiaAtiva || this.habSentidoPerigo
+            monstros: (() => {
+              const raioRadar = this.calcularRaioRadarMonstros();
+              return raioRadar > 0
                 ? this.criaturas.listarMonstrosProximos(
                     mx,
                     mz,
-                    Math.round(RAIO_RADAR_MONSTROS_BRINCOS * this.habSentidoPerigoMult),
+                    raioRadar,
                     this.offsetCenaX,
                     this.offsetCenaZ,
                   )
-                : undefined,
+                : undefined;
+            })(),
           });
         }
       } else if (agora - this.ultimoMinimapMs >= 75) {

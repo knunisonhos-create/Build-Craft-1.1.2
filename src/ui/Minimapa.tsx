@@ -311,14 +311,15 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
         const rawY = LADO_PX * 0.5 + (am.mundoZ - vp.mundoZ) * esc;
         const raioPx = Math.max(8, am.raio * esc);
 
-        if (am.tipoVisual === 'area_laranja') {
+        if (am.tipoVisual === 'area_laranja' || am.tipoVisual === 'coleta_recurso') {
+          const ehColeta = am.tipoVisual === 'coleta_recurso';
           ctx.save();
           ctx.beginPath();
           ctx.arc(rawX, rawY, raioPx, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(249, 115, 22, 0.28)';
+          ctx.fillStyle = ehColeta ? 'rgba(16, 185, 129, 0.28)' : 'rgba(249, 115, 22, 0.28)';
           ctx.fill();
           ctx.lineWidth = 1.8;
-          ctx.strokeStyle = '#fb923c';
+          ctx.strokeStyle = ehColeta ? '#34d399' : '#fb923c';
           ctx.stroke();
           ctx.restore();
         }
@@ -343,7 +344,9 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
             ? '#38bdf8'
             : am.tipoVisual === 'item_perdido'
               ? '#facc15'
-              : '#f97316';
+              : am.tipoVisual === 'coleta_recurso'
+                ? '#10b981'
+                : '#f97316';
         ctx.beginPath();
         ctx.arc(mx, my, foraM ? 5.2 : 4.2, 0, Math.PI * 2);
         ctx.fillStyle = corMarcador;

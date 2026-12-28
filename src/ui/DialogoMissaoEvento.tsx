@@ -56,7 +56,7 @@ export function DialogoMissaoEvento({
 
   const progressoAtual = (() => {
     if (!missao) return 0;
-    if (missao.tipo === 'trazer_carne' && missao.itemAlvo) {
+    if ((missao.tipo === 'trazer_carne' || missao.tipo === 'coletar_argila_rio') && missao.itemAlvo) {
       return Math.min(missao.alvo, contarItemNaMochila(inventario, missao.itemAlvo));
     }
     return Math.min(missao.alvo, missao.progresso);
@@ -65,9 +65,11 @@ export function DialogoMissaoEvento({
   const dicaMapa = missao?.areaMapa
     ? missao.areaMapa.tipoVisual === 'area_laranja'
       ? 'Área laranja marcada no minimapa e no mapa (M)'
-      : missao.areaMapa.tipoVisual === 'outra_vila'
-        ? 'Outra vila marcada no minimapa e no mapa (M)'
-        : 'Local distante marcado no minimapa e no mapa (M)'
+      : missao.areaMapa.tipoVisual === 'coleta_recurso'
+        ? 'Área verde de coleta marcada no minimapa e no mapa (M)'
+        : missao.areaMapa.tipoVisual === 'outra_vila'
+          ? 'Outra vila marcada no minimapa e no mapa (M)'
+          : 'Local distante marcado no minimapa e no mapa (M)'
     : null;
 
   return (
@@ -219,7 +221,9 @@ export function DialogoMissaoEvento({
                         ? progressoAtual +
                           '/' +
                           missao.alvo +
-                          (missao.tipo === 'vender_loja' || missao.tipo === 'trazer_carne'
+                          (missao.tipo === 'vender_loja' ||
+                          missao.tipo === 'trazer_carne' ||
+                          missao.tipo === 'coletar_argila_rio'
                             ? ' un.'
                             : '')
                         : estado.status === 'disponivel'
@@ -229,7 +233,13 @@ export function DialogoMissaoEvento({
                 </div>
                 <p className="mt-1 text-sm font-semibold text-slate-100">{missao.pedidoResumo}</p>
                 {dicaMapa && (
-                  <div className="mt-2 flex items-center gap-1.5 text-xs text-orange-300">
+                  <div
+                    className={
+                      missao.areaMapa?.tipoVisual === 'coleta_recurso'
+                        ? 'mt-2 flex items-center gap-1.5 text-xs text-emerald-300'
+                        : 'mt-2 flex items-center gap-1.5 text-xs text-orange-300'
+                    }
+                  >
                     <MapPin className="h-3.5 w-3.5 shrink-0" />
                     <span>{dicaMapa}</span>
                   </div>

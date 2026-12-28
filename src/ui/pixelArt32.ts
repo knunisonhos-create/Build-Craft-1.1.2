@@ -1002,7 +1002,7 @@ const SPRITES_BASE_32: Record<TipoItemId, SpritePixelArtDef> = {
   cranio: pCranio(RAMPA.osso, RAMPA.preto[0], 571),
 
   // === Madeira, couro, fibra, drops de criaturas ===
-  muda_arvore: pMudaArvore(),
+
   madeira_nobre: pTronco(RAMPA.madeiraNobre, 575),
   resina: pResina(),
   tigela_madeira: pTigela(),

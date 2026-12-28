@@ -740,12 +740,11 @@ export function calcularDropsColetaNodo(
     case 'junco':
       return [
         { itemId: 'fibra_grama', quantidade: 1 + (sementeAleatoria > 0.6 ? 1 : 0) },
-        ...(sementeAleatoria < 0.35 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
+        ...(sementeAleatoria < 0.03 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
       ];
     case 'arvore': {
       const drops: DropColeta[] = [
         { itemId: 'madeira', quantidade: obterRendimentoMadeiraArvore(f.tipo === 'machado' ? f.tier : 1) },
-        { itemId: 'muda_arvore', quantidade: 1 },
       ];
       if (sementeAleatoria < 0.45) {
         drops.push({ itemId: 'resina', quantidade: mult });
@@ -776,7 +775,6 @@ export function calcularDropsColetaNodo(
         { itemId: 'madeira_nobre', quantidade: tierNobre >= 3 ? 14 : 10 },
         { itemId: 'madeira', quantidade: tierNobre >= 3 ? 5 : 3 },
         { itemId: 'resina', quantidade: tierNobre >= 3 ? 3 : 2 },
-        { itemId: 'muda_arvore', quantidade: 1 },
       ];
       if (extrasArvore !== undefined) {
         if (extrasArvore.includes('mel_silvestre')) {
@@ -869,14 +867,14 @@ export function calcularDropsColetaNodo(
         dropFruta,
         { itemId: 'fibra_grama', quantidade: 2 * mult },
         { itemId: 'erva_medicinal', quantidade: mult },
-        { itemId: 'semente', quantidade: mult },
+        ...(sementeAleatoria < 0.04 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
       ];
     }
     case 'moita': {
       const m = f.tipo === 'foice' ? mult : 1;
       const drops: DropColeta[] = [
         { itemId: 'fibra_grama', quantidade: 2 * m },
-        { itemId: 'semente', quantidade: m },
+        ...(sementeAleatoria < 0.04 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
       ];
       if (f.tipo === 'foice' || sementeAleatoria < 0.4) {
         drops.push({ itemId: 'erva_medicinal', quantidade: 1 });
@@ -1977,7 +1975,7 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
       { itemId: 'couro', quantidade: 10 },
     ],
     requerMartelo: false,
-    nota: 'Equipado no slot da mão esquerda (fica no cinto, sem aparecer na câmera). Amplia ferramentas de 2 para 4 slots.',
+    nota: 'Equipado no slot de adorno (fica na cintura). Amplia ferramentas de 2 para 4 slots.',
   },
   {
     id: 'artesanato_amuleto_ouro',

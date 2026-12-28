@@ -29,7 +29,7 @@ import {
   criarContextoGeracaoMundo,
   gerarDadosChunkPuro,
 } from '../gen/mundo/alturaChunk';
-import { AGUA_NENHUMA } from '../gen/rios';
+import { AGUA_FOZ, AGUA_LAGOA, AGUA_NENHUMA, AGUA_OASIS, AGUA_RIO } from '../gen/rios';
 import { hashSeed, mulberry32 } from '../gen/ruido';
 import type { TipoCriatura } from '../render/criaturas/catalogo';
 import {
@@ -55,6 +55,7 @@ import {
 export type NivelMissaoEvento = 1 | 2;
 
 export type TipoMissaoNivel1 =
+  | 'coletar_argila_rio'
   | 'construir_estacao'
   | 'eliminar_goblins'
   | 'eliminar_lobos'
@@ -69,6 +70,7 @@ export type TipoMissaoNivel2 =
 export type TipoMissaoEvento = TipoMissaoNivel1 | TipoMissaoNivel2;
 
 export const TIPOS_MISSAO_NIVEL_1: readonly TipoMissaoNivel1[] = [
+  'coletar_argila_rio',
   'construir_estacao',
   'eliminar_goblins',
   'eliminar_lobos',
@@ -98,7 +100,7 @@ export interface AreaMapaMissao {
   mundoX: number;
   mundoZ: number;
   raio: number;
-  tipoVisual: 'area_laranja' | 'item_perdido' | 'outra_vila';
+  tipoVisual: 'area_laranja' | 'coleta_recurso' | 'item_perdido' | 'outra_vila';
   rotulo: string;
 }
 
@@ -318,6 +320,64 @@ export function garantirAreaMissaoCacada(
   };
 }
 
+/**
+ * Garante que missões salvas de coleta (argila no rio, venda de recursos ou caçada)
+ * tenham área de recurso marcada no mapa.
+ */
+export function garantirAreaMissaoColeta(
+  missao: MissaoEvento,
+  seed: string,
+  vilaMundoX: number,
+  vilaMundoZ: number,
+  parametros?: ParametrosGeracao,
+): MissaoEvento {
+  if (missao.tipo === 'trazer_carne') {
+    return garantirAreaMissaoCacada(missao, seed, vilaMundoX, vilaMundoZ, parametros);
+  }
+  if (missao.areaMapa) return missao;
+  if (missao.tipo === 'coletar_argila_rio') {
+    const loc = escolherLocalBeiraRioNoMundo(
+      parametros,
+      vilaMundoX,
+      vilaMundoZ,
+      16,
+      128,
+      'dia-' + missao.diaGerada + '-argila-rio',
+    );
+    return {
+      ...missao,
+      areaMapa: {
+        mundoX: loc.mundoX,
+        mundoZ: loc.mundoZ,
+        raio: 16,
+        tipoVisual: 'coleta_recurso',
+        rotulo: 'Argila (Beira do Rio)',
+      },
+    };
+  }
+  if (missao.tipo === 'vender_loja' && missao.itemAlvo) {
+    const nome = missao.nomeItemAlvo ?? missao.itemAlvo;
+    const loc = escolherLocalRecursoNoMundo(
+      parametros,
+      missao.itemAlvo,
+      vilaMundoX,
+      vilaMundoZ,
+      'dia-' + missao.diaGerada + '-recurso-' + missao.itemAlvo,
+    );
+    return {
+      ...missao,
+      areaMapa: {
+        mundoX: loc.mundoX,
+        mundoZ: loc.mundoZ,
+        raio: 16,
+        tipoVisual: 'coleta_recurso',
+        rotulo: nome + ' (Coleta)',
+      },
+    };
+  }
+  return missao;
+}
+
 const MONSTROS_FORTES_NIVEL_2: ReadonlyArray<{
   tipo: TipoCriatura;
   nome: string;
@@ -515,6 +575,224 @@ export function escolherLocalSecoDistanteNoMundo(
 }
 
 /**
+ * Biomas que favorecem a coleta de cada recurso em missões da loja (alinhado com propsChunk.ts).
+ */
+const BIOMAS_RECURSO_MISSAO: Partial<Record<TipoItemId, ReadonlySet<number>>> = {
+  cogumelo: new Set([0, 1, 5, 6, 9, 10, 13]), // florestas, pântano, taiga, outonal, bambu, nevada
+  amora_roxa: new Set([0, 1, 4, 9, 20]), // florestas, planície, outonal, pradaria florida
+  madeira: new Set([0, 1, 6, 9, 10, 14, 23]), // biomas arborizados
+  pedra: new Set([3, 7, 15, 16, 17, 21, 22]), // áridos, montanha, estepe, chapada, cânion, pico, vulcânico
+  couro: new Set([0, 2, 4, 15, 20]), // caça em planície, savana, floresta temperada, estepe, pradaria
+};
+
+/**
+ * Escolhe um ponto real na margem de um rio (priorizando AGUA_RIO, depois lagoa/foz/oásis,
+ * e por fim qualquer água) próximo da vila para a missão de coletar argila com a pá.
+ */
+export function escolherLocalBeiraRioNoMundo(
+  parametros: ParametrosGeracao | undefined,
+  origemMundoX: number,
+  origemMundoZ: number,
+  distMin = 16,
+  distMax = 128,
+  seedSal = 'argila-rio',
+): ResultadoLocalDistante {
+  const rng = mulberry32(hashSeed((parametros?.seed ?? 'mundo') + '::' + seedSal));
+  const angBase = rng() * Math.PI * 2;
+
+  if (!parametros) {
+    const dist = Math.min(distMax, Math.max(distMin, 34));
+    return {
+      mundoX: Math.round(origemMundoX + Math.cos(angBase) * dist) + 0.5,
+      mundoZ: Math.round(origemMundoZ + Math.sin(angBase) * dist) + 0.5,
+      alturaBase: 1.5,
+    };
+  }
+
+  const seedNum = hashSeed(parametros.seed);
+  const ctx = criarContextoGeracaoMundo(parametros.seed, seedNum, parametros);
+  const cacheChunks = new Map<string, DadosChunkPuro>();
+  const obterChunk = (cx: number, cz: number): DadosChunkPuro => {
+    const chave = cx + ',' + cz;
+    let c = cacheChunks.get(chave);
+    if (!c) {
+      c = gerarDadosChunkPuro(cx, cz, 0, parametros, ctx);
+      cacheChunks.set(chave, c);
+    }
+    return c;
+  };
+  const lerTile = (gx: number, gz: number) => {
+    const cx = Math.floor(gx / TAMANHO_CHUNK);
+    const cz = Math.floor(gz / TAMANHO_CHUNK);
+    const c = obterChunk(cx, cz);
+    const lx = gx - cx * TAMANHO_CHUNK;
+    const lz = gz - cz * TAMANHO_CHUNK;
+    const i = lz * TAMANHO_CHUNK + lx;
+    return {
+      agua: ehTileAguaChunk(c, lx, lz),
+      tipoAgua: c.tipoAgua[i],
+      laje: c.lajes[i],
+    };
+  };
+
+  let melhor: ResultadoLocalDistante | null = null;
+  let melhorScore = -Infinity;
+
+  const passoAnel = 8;
+  for (let raio = distMin; raio <= distMax; raio += passoAnel) {
+    const amostras = Math.max(16, Math.min(48, Math.round((Math.PI * 2 * raio) / 6)));
+    for (let k = 0; k < amostras; k++) {
+      const ang = angBase + (k / amostras) * Math.PI * 2;
+      const gx = Math.round(origemMundoX + Math.cos(ang) * raio);
+      const gz = Math.round(origemMundoZ + Math.sin(ang) * raio);
+      if (
+        gx < MUNDO_MIN_X + 24 ||
+        gx > MUNDO_MAX_X - 24 ||
+        gz < MUNDO_MIN_Z + 24 ||
+        gz > MUNDO_MAX_Z - 24
+      ) {
+        continue;
+      }
+      const centro = lerTile(gx, gz);
+      if (centro.agua) continue;
+
+      let prioridadeAgua = 0;
+      const vizinhos = [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+        [2, 0],
+        [-2, 0],
+        [0, 2],
+        [0, -2],
+        [3, 0],
+        [-3, 0],
+        [0, 3],
+        [0, -3],
+      ];
+      for (let vi = 0; vi < vizinhos.length; vi++) {
+        const t = lerTile(gx + vizinhos[vi][0], gz + vizinhos[vi][1]);
+        if (!t.agua) continue;
+        const pertoBonus = vi < 4 ? 20 : vi < 8 ? 10 : 0;
+        let p = 100;
+        if (t.tipoAgua === AGUA_RIO) p = 300;
+        else if (t.tipoAgua === AGUA_FOZ || t.tipoAgua === AGUA_LAGOA || t.tipoAgua === AGUA_OASIS) p = 220;
+        prioridadeAgua = Math.max(prioridadeAgua, p + pertoBonus);
+      }
+
+      if (prioridadeAgua <= 0) continue;
+      const score = prioridadeAgua - raio * 0.5;
+      if (score > melhorScore) {
+        melhorScore = score;
+        melhor = {
+          mundoX: gx + 0.5,
+          mundoZ: gz + 0.5,
+          alturaBase: alturaNaLaje(Math.max(0.5, centro.laje * ALTURA_LAJE)),
+        };
+        if (prioridadeAgua >= 310 && raio <= 64) {
+          return melhor;
+        }
+      }
+    }
+    if (melhor && melhorScore >= 240) return melhor;
+  }
+
+  return melhor ?? escolherLocalSecoDistanteNoMundo(parametros, origemMundoX, origemMundoZ, 26, 56, seedSal, 3);
+}
+
+/**
+ * Escolhe uma área de coleta próxima da vila coerente com o bioma do recurso solicitado
+ * (ex.: cogumelos em floresta/taiga/pântano, pedra em área elevada/rochosa, madeira em mata).
+ */
+export function escolherLocalRecursoNoMundo(
+  parametros: ParametrosGeracao | undefined,
+  itemId: TipoItemId,
+  origemMundoX: number,
+  origemMundoZ: number,
+  seedSal: string,
+): ResultadoLocalDistante {
+  const rng = mulberry32(hashSeed((parametros?.seed ?? 'mundo') + '::' + seedSal));
+  const angBase = rng() * Math.PI * 2;
+  const distMin = 28;
+  const distMax = 96;
+
+  if (!parametros) {
+    const dist = 42 + rng() * 24;
+    return {
+      mundoX: Math.round(origemMundoX + Math.cos(angBase) * dist) + 0.5,
+      mundoZ: Math.round(origemMundoZ + Math.sin(angBase) * dist) + 0.5,
+      alturaBase: 1.5,
+    };
+  }
+
+  const preferidos = BIOMAS_RECURSO_MISSAO[itemId];
+  const seedNum = hashSeed(parametros.seed);
+  const ctx = criarContextoGeracaoMundo(parametros.seed, seedNum, parametros);
+  const cacheChunks = new Map<string, DadosChunkPuro>();
+  const obterChunk = (cx: number, cz: number): DadosChunkPuro => {
+    const chave = cx + ',' + cz;
+    let c = cacheChunks.get(chave);
+    if (!c) {
+      c = gerarDadosChunkPuro(cx, cz, 0, parametros, ctx);
+      cacheChunks.set(chave, c);
+    }
+    return c;
+  };
+  const lerTile = (gx: number, gz: number) => {
+    const cx = Math.floor(gx / TAMANHO_CHUNK);
+    const cz = Math.floor(gz / TAMANHO_CHUNK);
+    const c = obterChunk(cx, cz);
+    const lx = gx - cx * TAMANHO_CHUNK;
+    const lz = gz - cz * TAMANHO_CHUNK;
+    const i = lz * TAMANHO_CHUNK + lx;
+    return {
+      agua: ehTileAguaChunk(c, lx, lz),
+      laje: c.lajes[i],
+      biomaIdx: c.bioma[i],
+    };
+  };
+
+  let melhor: ResultadoLocalDistante | null = null;
+  let melhorScore = -Infinity;
+
+  const tentativas = 36;
+  for (let t = 0; t < tentativas; t++) {
+    const ang = angBase + (t / tentativas) * Math.PI * 2 + (rng() - 0.5) * 0.15;
+    const dist = distMin + ((t % 3) / 2) * (distMax - distMin) * 0.85 + rng() * 10;
+    const gx = Math.round(
+      Math.max(MUNDO_MIN_X + 32, Math.min(MUNDO_MAX_X - 32, origemMundoX + Math.cos(ang) * dist)),
+    );
+    const gz = Math.round(
+      Math.max(MUNDO_MIN_Z + 32, Math.min(MUNDO_MAX_Z - 32, origemMundoZ + Math.sin(ang) * dist)),
+    );
+    const centro = lerTile(gx, gz);
+    if (centro.agua) continue;
+
+    let score = 0;
+    if (preferidos?.has(centro.biomaIdx)) {
+      score += 200;
+    }
+    if (itemId === 'pedra') {
+      score += Math.min(40, centro.laje * 1.5);
+    }
+    score -= Math.abs(dist - 52) * 0.35;
+
+    if (score > melhorScore) {
+      melhorScore = score;
+      melhor = {
+        mundoX: gx + 0.5,
+        mundoZ: gz + 0.5,
+        alturaBase: alturaNaLaje(Math.max(0.5, centro.laje * ALTURA_LAJE)),
+      };
+      if (score >= 190) return melhor;
+    }
+  }
+
+  return melhor ?? escolherLocalSecoDistanteNoMundo(parametros, origemMundoX, origemMundoZ, 30, 72, seedSal, 3);
+}
+
+/**
  * Escolhe o local de uma SEGUNDA VILA distante usando as MESMAS regras oficiais de geração
  * de vila (RAIO_CHECAGEM_VILA = 27 tiles, 0 tiles de água, terreno suave e bioma favorável),
  * mantendo-a bem longe da vila principal (180..280 tiles).
@@ -704,6 +982,8 @@ export function gerarMissaoEventoParaDia(
   let tipo: TipoMissaoEvento;
   if (tipoForcado) {
     tipo = tipoForcado;
+  } else if (diaAtual === 1 && !ultimoTipo) {
+    tipo = 'coletar_argila_rio';
   } else {
     let pool: TipoMissaoEvento[];
     if (nivelMax === 1) {
@@ -718,6 +998,42 @@ export function gerarMissaoEventoParaDia(
   }
 
   const id = 'evento-d' + diaAtual + '-' + tipo;
+
+  if (tipo === 'coletar_argila_rio') {
+    const loc = escolherLocalBeiraRioNoMundo(
+      parametros,
+      vilaMundoX,
+      vilaMundoZ,
+      16,
+      128,
+      'dia-' + diaAtual + '-argila-rio',
+    );
+    const qtd = 4;
+    return {
+      missao: {
+        id,
+        diaGerada: diaAtual,
+        nivel: 1,
+        tipo,
+        titulo: 'Argila na Beira do Rio',
+        historia:
+          'Precisamos reforçar as casas da vila com tijolos novos! Construa uma pá e pegue argila na beira do rio. Marquei o local no seu mapa — volte com 4 un. de Terra seca (Argila) para receber suas moedas!',
+        pedidoResumo: 'Construa uma pá e pegue ' + qtd + ' un. de argila na beira do rio',
+        recompensaMoedas: 20,
+        progresso: 0,
+        alvo: qtd,
+        itemAlvo: 'terra_seca',
+        nomeItemAlvo: 'Terra seca (Argila)',
+        areaMapa: {
+          mundoX: loc.mundoX,
+          mundoZ: loc.mundoZ,
+          raio: 16,
+          tipoVisual: 'coleta_recurso',
+          rotulo: 'Argila (Beira do Rio)',
+        },
+      },
+    };
+  }
 
   if (tipo === 'construir_estacao') {
     const est = ESTACOES_NIVEL_1[Math.floor(rng() * ESTACOES_NIVEL_1.length)];
@@ -815,6 +1131,13 @@ export function gerarMissaoEventoParaDia(
 
   if (tipo === 'vender_loja') {
     const v = VENDAS_LOJA_NIVEL_1[Math.floor(rng() * VENDAS_LOJA_NIVEL_1.length)];
+    const loc = escolherLocalRecursoNoMundo(
+      parametros,
+      v.itemId,
+      vilaMundoX,
+      vilaMundoZ,
+      'dia-' + diaAtual + '-recurso-' + v.itemId,
+    );
     return {
       missao: {
         id,
@@ -822,13 +1145,20 @@ export function gerarMissaoEventoParaDia(
         nivel: 1,
         tipo,
         titulo: 'Abastecer a Loja: ' + v.nome,
-        historia: v.historia,
+        historia: v.historia + ' Marquei no mapa a área onde você pode encontrar esse recurso.',
         pedidoResumo: 'Venda ' + v.qtd + ' un. de ' + v.nome + ' na Loja da Vila',
         recompensaMoedas: v.recompensa,
         progresso: 0,
         alvo: v.qtd,
         itemAlvo: v.itemId,
         nomeItemAlvo: v.nome,
+        areaMapa: {
+          mundoX: loc.mundoX,
+          mundoZ: loc.mundoZ,
+          raio: 16,
+          tipoVisual: 'coleta_recurso',
+          rotulo: v.nome + ' (Coleta)',
+        },
       },
     };
   }
@@ -1056,7 +1386,7 @@ export function missaoProntaParaEntrega(
   if (estado.status === 'pronta_entrega') return true;
   if (
     estado.status === 'ativa' &&
-    estado.missao.tipo === 'trazer_carne' &&
+    (estado.missao.tipo === 'trazer_carne' || estado.missao.tipo === 'coletar_argila_rio') &&
     estado.missao.itemAlvo &&
     inventario
   ) {
@@ -1226,7 +1556,10 @@ export function resgatarRecompensaMissaoEvento(
   }
 
   let invAtual = inventario;
-  if (estado.missao.tipo === 'trazer_carne' && estado.missao.itemAlvo) {
+  if (
+    (estado.missao.tipo === 'trazer_carne' || estado.missao.tipo === 'coletar_argila_rio') &&
+    estado.missao.itemAlvo
+  ) {
     const rem = removerItemDaMochila(invAtual, estado.missao.itemAlvo, estado.missao.alvo);
     if (!rem.ok) {
       return {
@@ -1235,7 +1568,8 @@ export function resgatarRecompensaMissaoEvento(
           'Você precisa de ' +
           estado.missao.alvo +
           ' un. de ' +
-          (estado.missao.nomeItemAlvo ?? 'Carne Crua') +
+          (estado.missao.nomeItemAlvo ??
+            (estado.missao.tipo === 'coletar_argila_rio' ? 'Terra seca (Argila)' : 'Carne Crua')) +
           '.',
         estado,
         inv: inventario,
@@ -1352,7 +1686,11 @@ export function formatarResumoHudMissao(
     return 'Missão: ' + m.titulo + ' · Volte ao aldeão da vila';
   }
 
-  if (m.tipo === 'trazer_carne' && m.itemAlvo && inventario) {
+  if (
+    (m.tipo === 'trazer_carne' || m.tipo === 'coletar_argila_rio') &&
+    m.itemAlvo &&
+    inventario
+  ) {
     const atual = Math.min(m.alvo, contarItemNaMochila(inventario, m.itemAlvo));
     return 'Missão: ' + m.titulo + ' (' + atual + '/' + m.alvo + ' un.)';
   }

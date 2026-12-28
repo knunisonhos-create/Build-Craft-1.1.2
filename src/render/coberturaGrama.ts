@@ -206,6 +206,7 @@ interface TufoGramaColetavel {
   mesh: THREE.InstancedMesh;
   instanceIdx: number;
   chaveColeta: string;
+  ehJanelaInicial?: boolean;
   x: number;
   y: number;
   z: number;
@@ -405,7 +406,7 @@ export class CoberturaGrama {
     }
     this.meshes = [];
     for (const [id, t] of this.tufos.entries()) {
-      if (!t.chaveColeta.startsWith('j:')) continue;
+      if (!t.ehJanelaInicial && !t.chaveColeta.startsWith('j:')) continue;
       this.removerTufoDaGrade(t);
       this.tufos.delete(id);
     }
@@ -510,6 +511,7 @@ export class CoberturaGrama {
           uOff: number;
           vOff: number;
           cor: string;
+          key: string;
         }> = [];
         let minY = 999;
         let maxY = -999;
@@ -533,6 +535,8 @@ export class CoberturaGrama {
             for (let q = 0; q < qtdMax; q++) {
               const hr = hash2D(tx * 5 + q * 13, tz * 7 + q * 17, seedNum ^ 0x1a2b3c4d);
               if (hr > dens) continue;
+              const key = `jg:${tx},${tz}:${q}`;
+              if (this.coletadosChunk.has(key)) continue;
 
               const h1 = hash2D(tx * 3 + q * 19, tz * 11 + q * 23, seedNum ^ 0x5f4e3d2c);
               const h2 = hash2D(tx * 13 + q * 7, tz * 5 + q * 29, seedNum ^ 0x778899aa);
@@ -561,6 +565,7 @@ export class CoberturaGrama {
                 uOff,
                 vOff,
                 cor: escolha.corHex,
+                key,
               });
             }
           }
@@ -583,7 +588,8 @@ export class CoberturaGrama {
               id,
               mesh: im,
               instanceIdx: i,
-              chaveColeta: `j:${cx},${cz}:${i}`,
+              chaveColeta: it.key,
+              ehJanelaInicial: true,
               x: it.x,
               y: it.y,
               z: it.z,
@@ -723,9 +729,7 @@ export class CoberturaGrama {
     const t = this.tufos.get(id);
     if (!t || t.coletado) return false;
     t.coletado = true;
-    if (!t.chaveColeta.startsWith('j:')) {
-      this.coletadosChunk.add(t.chaveColeta);
-    }
+    this.coletadosChunk.add(t.chaveColeta);
     _dummy.position.set(0, -999, 0);
     _dummy.rotation.set(0, 0, 0);
     _dummy.scale.set(0, 0, 0);
@@ -923,6 +927,25 @@ export class CoberturaGrama {
         const dx = (m.userData.chunkX as number) - alvoX;
         const dz = (m.userData.chunkZ as number) - alvoZ;
         m.visible = dx * dx + dz * dz <= maxDistSq;
+      }
+    }
+  }
+
+  exportarColetados(): string[] {
+    return Array.from(this.coletadosChunk);
+  }
+
+  importarColetados(chaves?: string[]): void {
+    this.coletadosChunk.clear();
+    if (!Array.isArray(chaves)) return;
+    for (const c of chaves) {
+      this.coletadosChunk.add(c);
+    }
+    if (this.coletadosChunk.size > 0) {
+      for (const t of this.tufos.values()) {
+        if (!t.coletado && this.coletadosChunk.has(t.chaveColeta)) {
+          this.ocultarTufoSemColetar(t);
+        }
       }
     }
   }

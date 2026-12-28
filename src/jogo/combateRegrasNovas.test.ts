@@ -223,7 +223,7 @@ test('escudos de cobre e ferro são bloqueados com arco ativo e equipam normalme
   }
 });
 
-test('cinto de equipamentos equipa na mão esquerda, libera 4 slots de ferramenta, aceita arco e devolve slots 3-4 ao desequipar', () => {
+test('cinto de equipamentos equipa como adorno, libera 4 slots de ferramenta, aceita arco e devolve slots 3-4 ao desequipar', () => {
   let inv = comItens([
     'cinto_equipamentos',
     'espada_ferro',
@@ -234,7 +234,8 @@ test('cinto de equipamentos equipa na mão esquerda, libera 4 slots de ferrament
   assert.equal(calcularSlotsFerramentasMax(inv), 2);
 
   inv = equiparItemDaMochila(inv, idx(inv, 'cinto_equipamentos'));
-  assert.equal(inv.equipados.escudo, 'cinto_equipamentos');
+  assert.equal(inv.equipados.adorno, 'cinto_equipamentos');
+  assert.equal(inv.equipados.escudo, null);
   assert.equal(calcularSlotsFerramentasMax(inv), 4);
   assert.equal(jogadorPossuiItem(inv, 'cinto_equipamentos'), true);
 
@@ -268,8 +269,8 @@ test('cinto de equipamentos equipa na mão esquerda, libera 4 slots de ferrament
   assert.equal(inv.armaAtivaIdx, 0);
 
   // Ao desequipar o cinto com espaço na mochila, itens dos slots 3 e 4 voltam com segurança
-  const semCinto = desequiparSlot(inv, 'escudo');
-  assert.equal(semCinto.equipados.escudo, null);
+  const semCinto = desequiparSlot(inv, 'adorno');
+  assert.equal(semCinto.equipados.adorno, null);
   assert.equal(calcularSlotsFerramentasMax(semCinto), 2);
   assert.equal(semCinto.armasAB[2], null);
   assert.equal(semCinto.armasAB[3], null);
@@ -282,7 +283,7 @@ test('cinto de equipamentos equipa na mão esquerda, libera 4 slots de ferrament
     ...inv,
     mochila: inv.mochila.map((s) => s ?? { itemId: 'pedra' as TipoItemId, quantidade: 1 }),
   };
-  const recusado = desequiparSlot(invCheia, 'escudo');
+  const recusado = desequiparSlot(invCheia, 'adorno');
   assert.equal(recusado, invCheia);
 });
 

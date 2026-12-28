@@ -444,14 +444,15 @@ export function MapaExpandido({
       const ax = mundoParaTelaX(areaMissao.mundoX);
       const ay = mundoParaTelaY(areaMissao.mundoZ);
       const raioPx = Math.max(10, areaMissao.raio * pxPorTile);
-      if (areaMissao.tipoVisual === 'area_laranja') {
+      if (areaMissao.tipoVisual === 'area_laranja' || areaMissao.tipoVisual === 'coleta_recurso') {
+        const ehColeta = areaMissao.tipoVisual === 'coleta_recurso';
         ctx.save();
         ctx.beginPath();
         ctx.arc(ax, ay, raioPx, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(249, 115, 22, 0.25)';
+        ctx.fillStyle = ehColeta ? 'rgba(16, 185, 129, 0.25)' : 'rgba(249, 115, 22, 0.25)';
         ctx.fill();
         ctx.lineWidth = 2.2;
-        ctx.strokeStyle = '#fb923c';
+        ctx.strokeStyle = ehColeta ? '#34d399' : '#fb923c';
         ctx.stroke();
         ctx.restore();
       }
@@ -460,7 +461,9 @@ export function MapaExpandido({
           ? '#38bdf8'
           : areaMissao.tipoVisual === 'item_perdido'
             ? '#facc15'
-            : '#f97316';
+            : areaMissao.tipoVisual === 'coleta_recurso'
+              ? '#10b981'
+              : '#f97316';
       desenharPino(areaMissao.mundoX, areaMissao.mundoZ, corMissao, areaMissao.rotulo);
     }
 

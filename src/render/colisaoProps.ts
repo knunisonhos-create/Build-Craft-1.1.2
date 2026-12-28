@@ -14,6 +14,7 @@ import {
   type ZonaExclusaoConstrucao,
 } from '../jogo/zonasExclusaoConstrucao';
 import type { LotePropInstancias, TipoProp } from '../tipos';
+import { criarIdNodo } from './nodosColeta';
 
 export interface CilindroColisao3D {
   x: number;
@@ -21,6 +22,8 @@ export interface CilindroColisao3D {
   yBase: number;
   raio: number;
   altura: number;
+  /** ID determinístico do nodo de coleta natural correspondente, quando aplicável. */
+  nodeId?: string;
   /** Quando true (decks planos e escadas), permite subir automaticamente degraus de até 0.46m. */
   subivel?: boolean;
   /** Quando true, representa prop pequeno (pedra/tronco) removido durante o modo voo. */
@@ -70,6 +73,7 @@ export class ColisaoProps3D {
   private readonly celulas = new Map<string, CilindroColisao3D[]>();
   private readonly porGrupo = new Map<string, CilindroColisao3D[]>();
   private readonly chavesPropsNaturais = new Set<string>();
+  private readonly idsRemovidos = new Set<string>();
 
   private inserirCilindro(c: CilindroColisao3D): void {
     const cx = Math.floor(c.x / CELULA);
@@ -114,12 +118,15 @@ export class ColisaoProps3D {
         const o = i * 9;
         const dim = dimensoesColisao(lote.tipo, d[o + 3]);
         if (!dim) continue;
+        const nodeId = criarIdNodo(lote.tipo, d[o], d[o + 2]);
+        if (this.idsRemovidos.has(nodeId)) continue;
         out.push({
           x: d[o] + offsetX,
           yBase: d[o + 1],
           z: d[o + 2] + offsetZ,
           raio: dim.raio,
           altura: dim.altura,
+          nodeId,
           ehPequeno: ehPequeno || undefined,
         });
       }
@@ -220,6 +227,41 @@ export class ColisaoProps3D {
     return removidos;
   }
 
+  /** Marca IDs de nodos esgotados como removidos permanentemente e elimina seus cilindros ativos. */
+  removerPorIds(ids?: Iterable<string>): number {
+    if (!ids) return 0;
+    let adicionou = false;
+    for (const id of ids) {
+      if (!this.idsRemovidos.has(id)) {
+        this.idsRemovidos.add(id);
+        adicionou = true;
+      }
+    }
+    if (!adicionou && this.idsRemovidos.size === 0) return 0;
+    let removidos = 0;
+    for (const chave of Array.from(this.chavesPropsNaturais)) {
+      const lista = this.porGrupo.get(chave);
+      if (!lista || lista.length === 0) continue;
+      const retirados: CilindroColisao3D[] = [];
+      for (let i = lista.length - 1; i >= 0; i--) {
+        const c = lista[i];
+        if (!c.nodeId || !this.idsRemovidos.has(c.nodeId)) continue;
+        retirados.push(c);
+        const last = lista.pop()!;
+        if (i < lista.length) lista[i] = last;
+        removidos++;
+      }
+      if (retirados.length > 0) {
+        this.removerCilindros(retirados);
+      }
+      if (lista.length === 0) {
+        this.porGrupo.delete(chave);
+        this.chavesPropsNaturais.delete(chave);
+      }
+    }
+    return removidos;
+  }
+
   limparChunksStreaming(): void {
     for (const [chave, lista] of this.porGrupo.entries()) {
       if (chave === '__janela__') continue;
@@ -233,6 +275,7 @@ export class ColisaoProps3D {
     this.celulas.clear();
     this.porGrupo.clear();
     this.chavesPropsNaturais.clear();
+    this.idsRemovidos.clear();
   }
 
   /**
@@ -348,10 +391,12 @@ export class ColisaoProps3D {
     return false;
   }
 
-  /** Remove o cilindro de colisão de um prop coletado/derrubado próximo a (x, z). */
+  /** Remove o cilindro de colisão de um prop coletado/derrubado próximo a (x, z) e impede seu retorno. */
   removerCilindroProximo(x: number, z: number, raioBusca = 0.85): boolean {
     const cx0 = Math.floor(x / CELULA);
     const cz0 = Math.floor(z / CELULA);
+    const idsParaRemover = new Set<string>();
+    const cilindrosRemovidos = new Set<CilindroColisao3D>();
     let removido = false;
     for (let dz = -1; dz <= 1; dz++) {
       for (let dx = -1; dx <= 1; dx++) {
@@ -362,12 +407,34 @@ export class ColisaoProps3D {
           const c = arr[i];
           if (c.subivel) continue;
           if (Math.hypot(c.x - x, c.z - z) <= raioBusca) {
+            if (c.nodeId) {
+              this.idsRemovidos.add(c.nodeId);
+              idsParaRemover.add(c.nodeId);
+            }
+            cilindrosRemovidos.add(c);
             const last = arr.pop()!;
             if (i < arr.length) arr[i] = last;
             removido = true;
           }
         }
         if (arr.length === 0) this.celulas.delete(k);
+      }
+    }
+    if (cilindrosRemovidos.size > 0) {
+      for (const chave of Array.from(this.chavesPropsNaturais)) {
+        const lista = this.porGrupo.get(chave);
+        if (!lista) continue;
+        for (let i = lista.length - 1; i >= 0; i--) {
+          const c = lista[i];
+          if (cilindrosRemovidos.has(c) || (c.nodeId && idsParaRemover.has(c.nodeId))) {
+            const last = lista.pop()!;
+            if (i < lista.length) lista[i] = last;
+          }
+        }
+        if (lista.length === 0) {
+          this.porGrupo.delete(chave);
+          this.chavesPropsNaturais.delete(chave);
+        }
       }
     }
     return removido;

@@ -510,7 +510,12 @@ export function PreviaPersonagem3D({ equipados }: PreviaPersonagem3DProps) {
   useEffect(() => {
     const r = refsEquipRef.current;
     if (r.elmo) r.elmo.visible = equipados.elmo !== null;
-    if (r.adorno) r.adorno.visible = equipados.adorno !== null && equipados.adorno !== 'esqueleto_ajudante';
+    if (r.adorno) {
+      r.adorno.visible =
+        equipados.adorno !== null &&
+        equipados.adorno !== 'esqueleto_ajudante' &&
+        equipados.adorno !== 'cinto_equipamentos';
+    }
     if (r.adornoEsqueleto) {
       r.adornoEsqueleto.visible =
         equipados.pet === 'esqueleto_ajudante' || equipados.adorno === 'esqueleto_ajudante';
@@ -522,7 +527,7 @@ export function PreviaPersonagem3D({ equipados }: PreviaPersonagem3DProps) {
     if (r.escudoMadeira) r.escudoMadeira.visible = equipados.escudo === 'escudo_madeira';
     if (r.escudoCobre) r.escudoCobre.visible = equipados.escudo === 'escudo_cobre';
     if (r.escudoFerro) r.escudoFerro.visible = equipados.escudo === 'escudo_ferro';
-    if (r.cintoEquip) r.cintoEquip.visible = equipados.escudo === 'cinto_equipamentos';
+    if (r.cintoEquip) r.cintoEquip.visible = equipados.adorno === 'cinto_equipamentos';
 
     const arma = equipados.arma;
     if (r.armaAdaga) r.armaAdaga.visible = arma === 'adaga' || Boolean(arma?.startsWith('foice_'));

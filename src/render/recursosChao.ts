@@ -63,6 +63,7 @@ interface ItemRecursoChao {
   alturaCentro: number;
   raio: number;
   coletado: boolean;
+  ehJanelaInicial?: boolean;
 }
 
 export interface ResultadoAlvoDropChao {
@@ -552,7 +553,7 @@ export class RecursosChao {
       this.meshGravetos = null;
     }
     for (const [id, it] of this.itens.entries()) {
-      if (!it.chaveColeta.startsWith('j:')) continue;
+      if (!it.ehJanelaInicial && !it.chaveColeta.startsWith('j:')) continue;
       this.removerItemDaGrade(it);
       this.itens.delete(id);
     }
@@ -674,8 +675,8 @@ export class RecursosChao {
       }
     }
 
-    const posPedregulhos: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string }> = [];
-    const posGravetos: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string }> = [];
+    const posPedregulhos: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }> = [];
+    const posGravetos: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }> = [];
 
     const coresPedra = ['#8b9199', '#999ea6', '#7d838c', '#a39f98', '#85898f'];
     const coresGraveto = ['#7c502b', '#8d5d35', '#6b4322', '#996a41', '#734b2b'];
@@ -731,23 +732,27 @@ export class RecursosChao {
 
         const hp = hash2D(tx * 11 + 3, tz * 13 + 7, seedNum ^ 0x2c1b3c6d);
         if (chancePedra > 0 && hp < chancePedra) {
-          const lx = 0.2 + hash2D(tx + 17, tz + 5, seedNum ^ 0x11aa22bb) * 0.6;
-          const lz = 0.2 + hash2D(tx + 9, tz + 23, seedNum ^ 0x33cc44dd) * 0.6;
-          const sx = tx - metade + lx;
-          const sz = tz - metade + lz;
-          if (!this.estaEmAreaSemRecursos(sx, sz)) {
-            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.03 + span * 0.28);
-            const esc = 0.85 + hash2D(tx * 3, tz * 5, seedNum ^ 0x55ee66ff) * 0.45;
-            const rot = hash2D(tx + 31, tz + 41, seedNum ^ 0x77118822) * Math.PI * 2;
-            const corIdx = Math.floor(hash2D(tx * 7, tz * 19, seedNum ^ 0x99330044) * coresPedra.length);
-            posPedregulhos.push({
-              x: sx,
-              y,
-              z: sz,
-              esc,
-              rot,
-              cor: coresPedra[corIdx % coresPedra.length],
-            });
+          const key = `jp:${tx},${tz}`;
+          if (!this.coletadosChunk.has(key)) {
+            const lx = 0.2 + hash2D(tx + 17, tz + 5, seedNum ^ 0x11aa22bb) * 0.6;
+            const lz = 0.2 + hash2D(tx + 9, tz + 23, seedNum ^ 0x33cc44dd) * 0.6;
+            const sx = tx - metade + lx;
+            const sz = tz - metade + lz;
+            if (!this.estaEmAreaSemRecursos(sx, sz)) {
+              const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.03 + span * 0.28);
+              const esc = 0.85 + hash2D(tx * 3, tz * 5, seedNum ^ 0x55ee66ff) * 0.45;
+              const rot = hash2D(tx + 31, tz + 41, seedNum ^ 0x77118822) * Math.PI * 2;
+              const corIdx = Math.floor(hash2D(tx * 7, tz * 19, seedNum ^ 0x99330044) * coresPedra.length);
+              posPedregulhos.push({
+                x: sx,
+                y,
+                z: sz,
+                esc,
+                rot,
+                cor: coresPedra[corIdx % coresPedra.length],
+                key,
+              });
+            }
           }
           continue;
         }
@@ -767,23 +772,27 @@ export class RecursosChao {
 
         const hg = hash2D(tx * 17 + 11, tz * 7 + 29, seedNum ^ 0x6a09e667);
         if (chanceGraveto > 0 && hg < chanceGraveto) {
-          const lx = 0.2 + hash2D(tx + 23, tz + 13, seedNum ^ 0xbb67ae85) * 0.6;
-          const lz = 0.2 + hash2D(tx + 19, tz + 37, seedNum ^ 0x3c6ef372) * 0.6;
-          const sx = tx - metade + lx;
-          const sz = tz - metade + lz;
-          if (!this.estaEmAreaSemRecursos(sx, sz)) {
-            const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.025 + span * 0.26);
-            const esc = 0.88 + hash2D(tx * 5, tz * 11, seedNum ^ 0xa54ff53a) * 0.4;
-            const rot = hash2D(tx + 43, tz + 47, seedNum ^ 0x510e527f) * Math.PI * 2;
-            const corIdx = Math.floor(hash2D(tx * 13, tz * 3, seedNum ^ 0x9b05688c) * coresGraveto.length);
-            posGravetos.push({
-              x: sx,
-              y,
-              z: sz,
-              esc,
-              rot,
-              cor: coresGraveto[corIdx % coresGraveto.length],
-            });
+          const key = `jm:${tx},${tz}`;
+          if (!this.coletadosChunk.has(key)) {
+            const lx = 0.2 + hash2D(tx + 23, tz + 13, seedNum ^ 0xbb67ae85) * 0.6;
+            const lz = 0.2 + hash2D(tx + 19, tz + 37, seedNum ^ 0x3c6ef372) * 0.6;
+            const sx = tx - metade + lx;
+            const sz = tz - metade + lz;
+            if (!this.estaEmAreaSemRecursos(sx, sz)) {
+              const y = Math.max(ALTURA_AGUA_MAR, avaliarAlturaNaSuperficie(geoP, lx, lz)) - (0.025 + span * 0.26);
+              const esc = 0.88 + hash2D(tx * 5, tz * 11, seedNum ^ 0xa54ff53a) * 0.4;
+              const rot = hash2D(tx + 43, tz + 47, seedNum ^ 0x510e527f) * Math.PI * 2;
+              const corIdx = Math.floor(hash2D(tx * 13, tz * 3, seedNum ^ 0x9b05688c) * coresGraveto.length);
+              posGravetos.push({
+                x: sx,
+                y,
+                z: sz,
+                esc,
+                rot,
+                cor: coresGraveto[corIdx % coresGraveto.length],
+                key,
+              });
+            }
           }
         }
       }
@@ -793,7 +802,7 @@ export class RecursosChao {
       subtipo: SubtipoRecursoChao,
       geo: THREE.BufferGeometry,
       mat: THREE.MeshStandardMaterial,
-      lista: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string }>,
+      lista: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }>,
     ): THREE.InstancedMesh | null => {
       if (lista.length === 0) return null;
       const im = new THREE.InstancedMesh(geo, mat, lista.length);
@@ -813,7 +822,8 @@ export class RecursosChao {
           subtipo,
           mesh: im,
           instanceIdx: i,
-          chaveColeta: `j:${subtipo}:${i}`,
+          chaveColeta: it.key,
+          ehJanelaInicial: true,
           x: it.x,
           y: it.y,
           z: it.z,
@@ -1184,9 +1194,7 @@ export class RecursosChao {
     const it = this.itens.get(id);
     if (!it || it.coletado) return null;
     it.coletado = true;
-    if (!it.chaveColeta.startsWith('j:')) {
-      this.coletadosChunk.add(it.chaveColeta);
-    }
+    this.coletadosChunk.add(it.chaveColeta);
     _dummy.position.set(0, -999, 0);
     _dummy.rotation.set(0, 0, 0);
     _dummy.scale.set(0, 0, 0);
@@ -1214,12 +1222,19 @@ export class RecursosChao {
     return Array.from(this.coletadosChunk);
   }
 
-  /** Restaura chaves dos galhos/pedregulhos já coletados ao carregar save. */
+  /** Restaura chaves dos galhos/pedregulhos já coletados ao carregar save e oculta instâncias já montadas. */
   importarColetados(chaves?: string[]): void {
     this.coletadosChunk.clear();
     if (!Array.isArray(chaves)) return;
     for (const c of chaves) {
       this.coletadosChunk.add(c);
+    }
+    if (this.coletadosChunk.size > 0) {
+      for (const it of this.itens.values()) {
+        if (!it.coletado && this.coletadosChunk.has(it.chaveColeta)) {
+          this.ocultarItemSemColetar(it);
+        }
+      }
     }
   }
 }

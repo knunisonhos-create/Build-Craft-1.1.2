@@ -79,7 +79,6 @@ export type TipoItemId =
   | 'pao'
   | 'semente'
   | 'fibra_grama'
-  | 'muda_arvore'
   | 'terra_seca'
   | 'pedra'
   | 'madeira'
@@ -646,28 +645,17 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     descricao: 'Fibras vegetais usadas para trançar corda.',
     nivelColeta: 1,
   },
-  muda_arvore: {
-    id: 'muda_arvore',
-    nome: 'Muda de árvore',
-    categoria: 'recurso',
-    categoriaEconomia: 'madeira',
-    valorBase: 1,
-    peso: 0.2,
-    maxStack: 99,
-    cor: '#5a9b43',
-    descricao: 'Pequena muda vegetal obtida ao coletar grama.',
-    nivelColeta: 1,
-  },
+
   terra_seca: {
     id: 'terra_seca',
-    nome: 'Terra seca',
+    nome: 'Argila',
     categoria: 'recurso',
     categoriaEconomia: 'pedra',
     valorBase: 1,
     peso: 0.5,
     maxStack: 99,
     cor: '#9c714a',
-    descricao: 'Recurso de fabricação. 4 un. de terra seca são usadas para fabricar 1 tijolo de argila no forno simples.',
+    descricao: 'Argila natural extraída na beira do rio. 4 un. são usadas para fabricar 1 tijolo de argila no forno simples.',
   },
   pedra: {
     id: 'pedra',
@@ -1134,8 +1122,8 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#7a4b2a',
     material: 'Couro',
     durabilidadeMax: 150,
-    descricao: 'Equipado no slot da mão esquerda (fica no cinto, sem aparecer na câmera). Amplia os slots de ferramentas de 2 para 4.',
-    slotEquip: 'escudo',
+    descricao: 'Equipado no slot de adorno (fica na cintura). Amplia os slots de ferramentas de 2 para 4.',
+    slotEquip: 'adorno',
   },
   amuleto: {
     id: 'amuleto',
@@ -2147,9 +2135,10 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#614228',
     material: 'Couro e cobre',
     durabilidadeMax: 240,
-    descricao: 'Mochila ampla com fivelas de cobre (+18 espaços na mochila e +45 kg de carga).',
+    descricao: 'Mochila ampla com fivelas de cobre (+21 espaços na mochila e +45 kg de carga).',
     slotEquip: 'mochila',
-    slotsBonus: 18,
+    slotsBonus: 11,
+    slotsTotal: 21,
     cargaBonus: 45,
   },
   mochila_expedicao: {
@@ -2163,9 +2152,10 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#3f5163',
     material: 'Couro, ferro e prata',
     durabilidadeMax: 320,
-    descricao: 'Mochila de grande porte reforçada (+24 espaços na mochila e +65 kg de carga).',
+    descricao: 'Mochila de grande porte reforçada (+28 espaços na mochila e +65 kg de carga).',
     slotEquip: 'mochila',
-    slotsBonus: 24,
+    slotsBonus: 18,
+    slotsTotal: 28,
     cargaBonus: 65,
   },
   flecha: {
@@ -2193,7 +2183,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
   },
   bolsa_mercador_15: {
     id: 'bolsa_mercador_15',
-    nome: 'Bolsa da Loja (18 slots)',
+    nome: 'Bolsa de couro grande',
     categoria: 'equipamento',
     categoriaEconomia: 'equipamento',
     valorBase: 85,
@@ -2202,7 +2192,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#a86b32',
     material: 'Couro reforçado',
     durabilidadeMax: 220,
-    descricao: 'Bolsa vendida na Loja da vila: permite até 18 slots na mochila (+35 kg de carga).',
+    descricao: 'Bolsa espaçosa de couro reforçado: permite até 18 slots na mochila (+35 kg de carga).',
     slotEquip: 'mochila',
     slotsBonus: 8,
     slotsTotal: 18,
@@ -4244,12 +4234,13 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     categoriaEconomia: 'equipamento',
     slotEquip: 'mochila',
     slotsTotal: 24,
+    slotsBonus: 14,
     cargaBonus: 50,
     valorBase: 160,
     peso: 1.5,
     maxStack: 1,
     cor: '#4d7c0f',
-    descricao: 'Mochila ultra-resistente (+50 kg de carga e 24 espaços).',
+    descricao: 'Mochila ultra-resistente (+24 espaços na mochila e +50 kg de carga).',
   },
   chave_restaurada: {
     id: 'chave_restaurada',
@@ -4649,7 +4640,7 @@ export function contarItemNaMochila(inv: EstadoInventario, itemId: TipoItemId | 
 }
 
 export function calcularSlotsFerramentasMax(inv: Pick<EstadoInventario, 'equipados'>): 2 | 4 {
-  return inv.equipados.escudo === 'cinto_equipamentos'
+  return inv.equipados.adorno === 'cinto_equipamentos'
     ? SLOTS_FERRAMENTAS_COM_CINTO
     : SLOTS_FERRAMENTAS_PADRAO;
 }
@@ -4980,7 +4971,7 @@ function normalizarArrayArmasDur(arr: ReadonlyArray<number | null>): [
 }
 
 /**
- * Quando o Cinto de Equipamentos sai do slot esquerdo, devolve os itens dos slots 3 e 4
+ * Quando o Cinto de Equipamentos sai do slot de adorno, devolve os itens dos slots 3 e 4
  * (índices 2 e 3) para a mochila. Retorna null se não houver espaço na mochila.
  */
 function recolherSlotsFerramentasExtras(inv: EstadoInventario): EstadoInventario | null {
@@ -5221,7 +5212,7 @@ export function equiparItemDaMochila(inv: EstadoInventario, slotIdx: number): Es
     armaAtivaIdx,
   });
 
-  if (slotEquipDestino === 'escudo' && inv.equipados.escudo === 'cinto_equipamentos' && slot.itemId !== 'cinto_equipamentos') {
+  if (slotEquipDestino === 'adorno' && inv.equipados.adorno === 'cinto_equipamentos' && slot.itemId !== 'cinto_equipamentos') {
     const recolhido = recolherSlotsFerramentasExtras(resultado);
     if (!recolhido) return inv;
     resultado = recolhido;
@@ -5284,7 +5275,7 @@ export function desequiparSlot(inv: EstadoInventario, slotEquip: SlotEquipamento
     armasABDur,
   });
 
-  if (slotEquip === 'escudo' && itemId === 'cinto_equipamentos') {
+  if (slotEquip === 'adorno' && itemId === 'cinto_equipamentos') {
     const recolhido = recolherSlotsFerramentasExtras(proximo);
     if (!recolhido) return inv;
     proximo = recolhido;
@@ -6551,7 +6542,7 @@ export function verificarPodeDesequipar(
     if (slotsVazios < 1) {
       return { pode: false, motivo: 'Mochila cheia para desequipar este item.' };
     }
-    if (sel.slot === 'escudo' && itemId === 'cinto_equipamentos') {
+    if (sel.slot === 'adorno' && itemId === 'cinto_equipamentos') {
       const armas = normalizarArrayArmas(inv.armasAB);
       let extrasOcupados = 0;
       for (let i = SLOTS_FERRAMENTAS_PADRAO; i < SLOTS_FERRAMENTAS_COM_CINTO; i++) {

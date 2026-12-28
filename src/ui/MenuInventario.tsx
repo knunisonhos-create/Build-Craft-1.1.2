@@ -220,10 +220,9 @@ export function MenuInventario({
   const escudoId = inventario.equipados.escudo;
   const tochaEquipada = !!tochaMaoEsquerda?.equipada;
   const possuiPederneira = temPederneira(inventario);
-  const bracoEsqItemId: TipoItemId | null =
-    arcoAtivo && escudoId !== 'cinto_equipamentos'
-      ? null
-      : (escudoId ?? (tochaEquipada ? 'tocha_improvisada' : null));
+  const bracoEsqItemId: TipoItemId | null = arcoAtivo
+    ? null
+    : (escudoId ?? (tochaEquipada ? 'tocha_improvisada' : null));
   const tempoTochaStr =
     !escudoId && tochaEquipada && !arcoAtivo && tochaMaoEsquerda
       ? `${Math.floor(Math.max(0, Math.ceil(tochaMaoEsquerda.restanteSeg)) / 60)}:${(
@@ -460,10 +459,6 @@ export function MenuInventario({
                       }
                       badgeExtra={tempoTochaStr}
                       onClick={() => {
-                        if (escudoId === 'cinto_equipamentos') {
-                          definirAtalhoSel({ tipo: 'equip', slot: 'escudo' });
-                          return;
-                        }
                         if (arcoAtivo) return;
                         if (escudoId) {
                           definirAtalhoSel({ tipo: 'equip', slot: 'escudo' });

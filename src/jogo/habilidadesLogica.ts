@@ -462,8 +462,8 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     anel: 2,
     categoria: 'exploracao',
     ...posAnel(2, 7, 8),
-    descricao: 'Mostra monstros hostis próximos no minimapa e no mapa.',
-    descricaoPotencializada: 'Potencializado: dobra o alcance de detecção de monstros no minimapa.',
+    descricao: 'Mostra monstros hostis próximos no minimapa e no mapa (16 tiles).',
+    descricaoPotencializada: 'Potencializado: dobra o alcance de detecção de monstros no minimapa (32 tiles).',
   },
 
   // Anel 3 (9)

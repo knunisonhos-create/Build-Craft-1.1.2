@@ -44,7 +44,7 @@ export interface NodoColetaAtivo {
 
 const _matZero = new THREE.Matrix4().makeScale(0, 0, 0);
 
-function criarIdNodo(tipo: TipoProp, x: number, z: number): string {
+export function criarIdNodo(tipo: TipoProp, x: number, z: number): string {
   return `${tipo}:${Math.round(x * 10)}_${Math.round(z * 10)}`;
 }
 

@@ -323,8 +323,8 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
     case 'cacto': {
       const drops: ItemDropCriatura[] = [
         { itemId: 'fibra_grama', quantidade: randInt(2, 3) },
-        { itemId: 'semente', quantidade: 1 },
       ];
+      if (rng() < 0.05) drops.push({ itemId: 'semente', quantidade: 1 });
       if (rng() < 0.6) drops.push({ itemId: 'espinho_gigante', quantidade: 1 });
       if (rng() < 0.15) drops.push({ itemId: 'flor_cacto', quantidade: 1 });
       return drops;

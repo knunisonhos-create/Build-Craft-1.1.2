@@ -305,8 +305,6 @@ export function contarMoedas(inv: EstadoInventario): number {
 /** Itens de baixo valor vendidos apenas em lotes de 10 unidades por 1 moeda. */
 export const ITENS_VENDA_LOTE_10: ReadonlySet<TipoItemId> = new Set([
   'fibra_grama',
-  'semente',
-  'muda_arvore',
   'corda',
   'flecha',
 ]);
@@ -318,6 +316,7 @@ export function ehItemVendaLoteMinimo(itemId: TipoItemId): boolean {
 
 export function calcularValorVendaItem(itemId: TipoItemId): number {
   if (itemId === 'moeda') return 0;
+  if (itemId === 'semente') return 1; // Preço 10x maior que o valor anterior em lote (0.1)
   if (ITENS_VENDA_LOTE_10.has(itemId)) return 1 / QTD_POR_MOEDA_LOTE_MINIMO;
   const def = CATALOGO_ITENS[itemId];
   return Math.max(1, Math.round(def.valorBase * 0.7));

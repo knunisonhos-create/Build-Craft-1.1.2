@@ -17,9 +17,11 @@ import {
   criarEstadoMissoesInicial,
   desistirMissaoEvento,
   deveMostrarExclamacaoNpc,
+  escolherLocalBeiraRioNoMundo,
   escolherLocalOutraVilaNoMundo,
   formatarResumoHudMissao,
   garantirAreaMissaoCacada,
+  garantirAreaMissaoColeta,
   gerarMissaoEventoParaDia,
   missaoProntaParaEntrega,
   nivelMaximoParaDia,
@@ -33,9 +35,9 @@ import {
   type EstadoMissoesEvento,
 } from './missoesEventoLogica';
 
-test('dias 1 a 5 sorteiam APENAS missões de Nível 1 (5 tipos) e nunca Nível 2', () => {
+test('dias 1 a 5 sorteiam APENAS missões de Nível 1 (6 tipos) e nunca Nível 2', () => {
   const tiposVistos = new Set<string>();
-  for (let s = 0; s < 30; s++) {
+  for (let s = 0; s < 40; s++) {
     const seed = 'seed-lvl1-' + s;
     for (let dia = 1; dia <= DIAS_APENAS_NIVEL_1; dia++) {
       assert.equal(nivelMaximoParaDia(dia), 1);
@@ -49,7 +51,7 @@ test('dias 1 a 5 sorteiam APENAS missões de Nível 1 (5 tipos) e nunca Nível 2
       tiposVistos.add(missao.tipo);
     }
   }
-  // Garante que todos os 5 tipos de Nível 1 aparecem no sorteio (incluindo lobos e carne)
+  // Garante que todos os 6 tipos de Nível 1 aparecem no sorteio (incluindo argila no rio, lobos e carne)
   for (const t of TIPOS_MISSAO_NIVEL_1) {
     assert.ok(tiposVistos.has(t), 'Tipo de Nível 1 não apareceu no sorteio: ' + t);
   }
@@ -167,8 +169,20 @@ test('ciclo completo Nível 1B e 1E (eliminar_goblins e eliminar_lobos): área l
   }
 });
 
-test('ciclo completo Nível 1C (vender_loja): vender na loja incrementa progresso e paga moedas', () => {
+test('ciclo completo Nível 1C (vender_loja): marca área de coleta no mapa, vender incrementa progresso e paga moedas', () => {
   const { missao } = gerarMissaoEventoParaDia(3, 's-venda', 0, 0, undefined, undefined, null, 'vender_loja');
+  assert.ok(missao.areaMapa, 'missão de venda/coleta deve marcar área no mapa');
+  assert.equal(missao.areaMapa.tipoVisual, 'coleta_recurso');
+
+  const legadaVenda = garantirAreaMissaoColeta(
+    { ...missao, areaMapa: undefined },
+    's-venda',
+    0,
+    0,
+  );
+  assert.ok(legadaVenda.areaMapa, 'missão salva de venda sem área deve ser reparada');
+  assert.equal(legadaVenda.areaMapa.tipoVisual, 'coleta_recurso');
+
   let est: EstadoMissoesEvento = aceitarMissaoEvento({
     diaAtual: 3,
     horasAcumuladas: 0,
@@ -185,6 +199,34 @@ test('ciclo completo Nível 1C (vender_loja): vender na loja incrementa progress
   const res = resgatarRecompensaMissaoEvento(est, criarEstadoInventarioInicial());
   assert.equal(res.ok, true);
   assert.equal(contarItemNaMochila(res.inv, 'moeda'), missao.recompensaMoedas);
+});
+
+test('primeira missão da vila (coletar_argila_rio): pede pá e argila na beira do rio com área marcada no mapa', () => {
+  const params = { ...PARAMETROS_PADRAO, seed: 'seed-argila-rio-1' };
+  const inicial = criarEstadoMissoesInicial(params.seed, 0, 0, params, 1);
+  assert.equal(inicial.missao?.tipo, 'coletar_argila_rio');
+  assert.equal(inicial.missao?.itemAlvo, 'terra_seca');
+  assert.ok(/p[aá]/i.test(inicial.missao?.historia ?? ''), 'história deve orientar construir uma pá');
+  assert.ok(/rio/i.test(inicial.missao?.historia ?? ''), 'história deve mencionar o rio');
+  assert.ok(inicial.missao?.areaMapa, 'missão de argila deve ter área marcada no mapa');
+  assert.equal(inicial.missao?.areaMapa?.tipoVisual, 'coleta_recurso');
+
+  const loc = escolherLocalBeiraRioNoMundo(params, 0, 0, 16, 128, 'teste-beira-rio');
+  assert.ok(Number.isFinite(loc.mundoX) && Number.isFinite(loc.mundoZ));
+
+  let est = aceitarMissaoEvento(inicial);
+  let inv = criarEstadoInventarioInicial();
+  assert.equal(missaoProntaParaEntrega(est, inv), false);
+
+  inv = adicionarItemNaMochila(inv, 'terra_seca', 6).inv;
+  assert.equal(missaoProntaParaEntrega(est, inv), true);
+  assert.equal(deveMostrarExclamacaoNpc(est, inv), true);
+  assert.ok((formatarResumoHudMissao(est, inv) ?? '').includes('Volte ao aldeão'));
+
+  const res = resgatarRecompensaMissaoEvento(est, inv);
+  assert.equal(res.ok, true);
+  assert.equal(contarItemNaMochila(res.inv, 'terra_seca'), 2);
+  assert.equal(contarItemNaMochila(res.inv, 'moeda'), inicial.missao!.recompensaMoedas);
 });
 
 test('ciclo completo Nível 1D (trazer_carne): gera área laranja de caça, consome carne crua da mochila e paga moedas', () => {

@@ -143,30 +143,45 @@ test('Loja da vila: venda gera moedas, compra entrega Bolsa de 18 slots que perm
   assert.equal(equipado.mochila.length, 18);
 });
 
-test('Loja da vila: fibra, semente e muda de árvore vendem por 1 moeda a cada 10 unidades sem perder sobras', () => {
-  for (const itemId of ['fibra_grama', 'semente', 'muda_arvore'] as const) {
-    assert.equal(ehItemVendaLoteMinimo(itemId), true);
-    assert.equal(calcularValorVendaTotal(itemId, 9), 0);
-    assert.equal(calcularValorVendaTotal(itemId, 10), 1);
-    assert.equal(calcularValorVendaTotal(itemId, 25), 2);
+test('Loja da vila: fibra de grama vende por 1 moeda a cada 10 unidades', () => {
+  const itemId = 'fibra_grama';
+  assert.equal(ehItemVendaLoteMinimo(itemId), true);
+  assert.equal(calcularValorVendaTotal(itemId, 9), 0);
+  assert.equal(calcularValorVendaTotal(itemId, 10), 1);
+  assert.equal(calcularValorVendaTotal(itemId, 25), 2);
 
-    let inv = criarEstadoInventarioInicial();
-    inv = adicionarItemNaMochila(inv, itemId, 9).inv;
-    const idx9 = inv.mochila.findIndex((s) => s?.itemId === itemId);
-    const falha = venderItemLoja(inv, idx9, 9);
-    assert.equal(falha.sucesso, false);
-    assert.equal(contarMoedas(falha.inventario), 0);
-    assert.equal(falha.inventario.mochila[idx9]?.quantidade, 9);
+  let inv = criarEstadoInventarioInicial();
+  inv = adicionarItemNaMochila(inv, itemId, 9).inv;
+  const idx9 = inv.mochila.findIndex((s) => s?.itemId === itemId);
+  const falha = venderItemLoja(inv, idx9, 9);
+  assert.equal(falha.sucesso, false);
+  assert.equal(contarMoedas(falha.inventario), 0);
+  assert.equal(falha.inventario.mochila[idx9]?.quantidade, 9);
 
-    inv = adicionarItemNaMochila(inv, itemId, 16).inv; // total 25
-    const idx25 = inv.mochila.findIndex((s) => s?.itemId === itemId);
-    const vendaTudo = venderItemLoja(inv, idx25, 25);
-    assert.equal(vendaTudo.sucesso, true);
-    assert.equal(vendaTudo.quantidadeVendida, 20);
-    assert.equal(vendaTudo.moedasRecebidas, 2);
-    assert.equal(contarMoedas(vendaTudo.inventario), 2);
-    assert.equal(vendaTudo.inventario.mochila[idx25]?.quantidade, 5);
-  }
+  inv = adicionarItemNaMochila(inv, itemId, 16).inv; // total 25
+  const idx25 = inv.mochila.findIndex((s) => s?.itemId === itemId);
+  const vendaTudo = venderItemLoja(inv, idx25, 25);
+  assert.equal(vendaTudo.sucesso, true);
+  assert.equal(vendaTudo.quantidadeVendida, 20);
+  assert.equal(vendaTudo.moedasRecebidas, 2);
+  assert.equal(contarMoedas(vendaTudo.inventario), 2);
+  assert.equal(vendaTudo.inventario.mochila[idx25]?.quantidade, 5);
+});
+
+test('Loja da vila: semente vende individualmente por 1 moeda cada (preço 10x maior)', () => {
+  const itemId = 'semente';
+  assert.equal(ehItemVendaLoteMinimo(itemId), false);
+  assert.equal(calcularValorVendaTotal(itemId, 3), 3);
+
+  let inv = criarEstadoInventarioInicial();
+  inv = adicionarItemNaMochila(inv, itemId, 5).inv;
+  const idx = inv.mochila.findIndex((s) => s?.itemId === itemId);
+  const venda = venderItemLoja(inv, idx, 3);
+  assert.equal(venda.sucesso, true);
+  assert.equal(venda.quantidadeVendida, 3);
+  assert.equal(venda.moedasRecebidas, 3);
+  assert.equal(contarMoedas(venda.inventario), 3);
+  assert.equal(venda.inventario.mochila[idx]?.quantidade, 2);
 });
 
 test('guarda de turno diurno vigia de dia e dorme à noite; muralha Nível 8 (4 tijolos) bloqueia entrada de monstros', () => {

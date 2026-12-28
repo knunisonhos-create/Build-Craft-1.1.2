@@ -366,17 +366,20 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
               const Icone = iconePorHabilidade(hab.id);
               const raio = hab.id === 'centro' ? RAIO_HEX + 8 : RAIO_HEX;
 
-              const fillHex = comprada
-                ? '#1e2c3b'
-                : disponivel
-                  ? '#15202b'
-                  : '#0c131b';
+              const fillHex = pot
+                ? '#eab308'
+                : comprada
+                  ? cor.hex
+                  : disponivel
+                    ? '#15202b'
+                    : '#0c131b';
+              const fillOpacity = pot ? 0.56 : comprada ? 0.42 : 1;
               const strokeHex = selecionada
                 ? '#fff3c4'
                 : pot
                   ? '#fde047'
                   : comprada
-                    ? cor.hex
+                    ? cor.borda
                     : podeComprar
                       ? '#f4c668'
                       : disponivel
@@ -416,9 +419,20 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
                   <polygon
                     points={pontosHexagono(hab.x, hab.y, raio)}
                     fill={fillHex}
+                    fillOpacity={fillOpacity}
                     stroke={strokeHex}
                     strokeWidth={selecionada || pot || comprada ? 2.8 : 1.7}
                   />
+                  {comprada && (
+                    <polygon
+                      points={pontosHexagono(hab.x, hab.y, raio - 5)}
+                      fill={pot ? '#fef08a' : cor.hex}
+                      fillOpacity={pot ? 0.24 : 0.18}
+                      stroke={pot ? '#fef08a' : cor.borda}
+                      strokeWidth={1}
+                      strokeOpacity={0.55}
+                    />
+                  )}
                   <foreignObject
                     x={hab.x - 15}
                     y={hab.y - 15}
@@ -431,7 +445,7 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
                         <Icone
                           className={hab.id === 'centro' ? 'h-6 w-6' : 'h-5 w-5'}
                           style={{
-                            color: comprada ? (pot ? '#fef08a' : cor.borda) : podeComprar ? '#f4c668' : '#94a3b8',
+                            color: comprada ? (pot ? '#fef9c3' : '#ffffff') : podeComprar ? '#f4c668' : '#94a3b8',
                             opacity: comprada ? 1 : podeComprar ? 0.92 : 0.55,
                           }}
                         />
@@ -448,8 +462,12 @@ export function MenuHabilidades({ estado, onComprar, onFechar }: MenuHabilidades
           {/* Legenda discreta no canto superior esquerdo */}
           <div className="pointer-events-none absolute left-3 top-3 flex flex-col gap-1 rounded-lg border border-white/10 bg-[#091018]/85 px-2.5 py-2 text-[10px] text-slate-300">
             <div className="flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm border border-[#fde047] bg-[#fde047]/30" />
+              <span className="h-2.5 w-2.5 rounded-sm border border-[#fde047] bg-[#eab308]/60" />
               <span>Potencializada (todos os vizinhos)</span>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <span className="h-2.5 w-2.5 rounded-sm border border-sky-300 bg-sky-400/50" />
+              <span>Desbloqueada (preenchida)</span>
             </div>
             <div className="flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-sm border border-[#f4c668] bg-[#15202b]" />

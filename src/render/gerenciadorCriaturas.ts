@@ -1193,8 +1193,11 @@ export class GerenciadorCriaturas {
           this.provocarPerseguicao(e, x, z, true);
         }
         const dist = Math.hypot(dx, dz) || 1;
-        e.knockX = (dx / dist) * 4.2;
-        e.knockZ = (dz / dist) * 4.2;
+        e.knockX = (dx / dist) * 5.8;
+        e.knockZ = (dz / dist) * 5.8;
+        if (e.vida > 0) {
+          this.interromperAtaqueAoAcertar(e);
+        }
       }
       resultados.push({
         uid: e.uid,
@@ -1351,6 +1354,15 @@ export class GerenciadorCriaturas {
     return false;
   }
 
+  /** Cancela qualquer ataque em andamento e impede o inimigo de atacar por 0,5s ao levar golpe. */
+  private interromperAtaqueAoAcertar(e: EntidadeAtiva): void {
+    e.ataqueEmAndamento = false;
+    e.ataqueProgresso = 0;
+    e.ataqueJaAcertou = false;
+    e.tempoAtaqueAnim = 0;
+    e.cooldownAtaque = Math.max(e.cooldownAtaque, 0.5);
+  }
+
   /**
    * Aplica dano corpo a corpo às criaturas hostis ou passivas somente quando o golpe
    * realmente toca no corpo da criatura. Aldeões e guardas nunca são atingidos pelo jogador.
@@ -1414,6 +1426,9 @@ export class GerenciadorCriaturas {
       }
       e.knockX = kx * forcaEmpurrao;
       e.knockZ = kz * forcaEmpurrao;
+      if (e.vida > 0) {
+        this.interromperAtaqueAoAcertar(e);
+      }
 
       if (acertouNecroOuAmigo) {
         this.provocarCasaNecromante(e.casaNecromanteId ?? 'necromante_0', origem.x, origem.z);
@@ -1500,8 +1515,11 @@ export class GerenciadorCriaturas {
     const vx = posAtual.x - posAnterior.x;
     const vz = posAtual.z - posAnterior.z;
     const vn = Math.hypot(vx, vz) || 1;
-    melhor.knockX = (vx / vn) * 4.5;
-    melhor.knockZ = (vz / vn) * 4.5;
+    melhor.knockX = (vx / vn) * 6.0;
+    melhor.knockZ = (vz / vn) * 6.0;
+    if (melhor.vida > 0) {
+      this.interromperAtaqueAoAcertar(melhor);
+    }
 
     if (acertouNecroOuAmigo) {
       this.provocarCasaNecromante(melhor.casaNecromanteId ?? 'necromante_0', posAnterior.x, posAnterior.z);

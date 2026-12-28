@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Menu, RefreshCw, RotateCcw, Volume2, VolumeX } from 'lucide-react';
+import { AlertTriangle, Menu, RefreshCw, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import {
   alternarMudoAudio,
   inscreverConfigAudio,
@@ -251,7 +251,7 @@ import {
   desistirMissaoEvento,
   deveMostrarExclamacaoNpc,
   formatarResumoHudMissao,
-  garantirAreaMissaoCacada,
+  garantirAreaMissaoColeta,
   registrarAbateCriaturaMissao,
   registrarColetaItemPerdidoMissao,
   registrarEntregaMensagemOutraVilaMissao,
@@ -345,6 +345,7 @@ interface SaveLimpo {
   construcao?: EstadoConstrucaoSalva | null;
   nodosEsgotados?: string[];
   recursosChaoColetados?: string[];
+  gramaColetada?: string[];
   fome?: number;
   sono?: number;
   celulasExploradas?: string[];
@@ -410,6 +411,14 @@ function sanitizarInventarioSalvo(
     durabilidadesEquip.pet = durabilidadesEquip.adorno;
     equipados.adorno = null;
     durabilidadesEquip.adorno = null;
+  }
+
+  // Migração legada: cinto_equipamentos agora ocupa o slot de Adorno (não mais mão esquerda)
+  if (equipados.escudo === 'cinto_equipamentos' && !equipados.adorno) {
+    equipados.adorno = 'cinto_equipamentos';
+    durabilidadesEquip.adorno = durabilidadesEquip.escudo;
+    equipados.escudo = null;
+    durabilidadesEquip.escudo = null;
   }
 
   const armasAB: Array<TipoItemId | null> = [0, 1, 2, 3].map((i) =>
@@ -737,6 +746,7 @@ function carregarSaveLimpo(): SaveLimpo | null {
       construcao,
       nodosEsgotados: Array.isArray(data.nodosEsgotados) ? data.nodosEsgotados : [],
       recursosChaoColetados: Array.isArray(data.recursosChaoColetados) ? data.recursosChaoColetados : [],
+      gramaColetada: Array.isArray(data.gramaColetada) ? data.gramaColetada : [],
       fome,
       sono,
       celulasExploradas: Array.isArray(data.celulasExploradas) ? data.celulasExploradas : [],
@@ -1178,10 +1188,11 @@ export default function App() {
     if (timerAvisoRef.current !== null) {
       window.clearTimeout(timerAvisoRef.current);
     }
+    const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(msg);
     timerAvisoRef.current = window.setTimeout(() => {
       setAvisoHud(null);
       timerAvisoRef.current = null;
-    }, 2400);
+    }, ehAlertaCheia ? 3200 : 2400);
   }, []);
 
   const ganharXpJogador = useCallback((xpBruto: number) => {
@@ -1416,10 +1427,19 @@ export default function App() {
   useEffect(() => { sacoDormirAtivoIdRef.current = sacoDormirAtivoId; }, [sacoDormirAtivoId]);
   useEffect(() => {
     mapaExpandidoRef.current = mapaExpandidoAberto;
-    if (mapaExpandidoAberto && celulasPendentesSyncRef.current) {
-      celulasPendentesSyncRef.current = false;
-      ultimoSyncCelulasRef.current = performance.now();
-      setCelulasExploradas(new Set(celulasExploradasRef.current));
+    if (mapaExpandidoAberto) {
+      const eng = engineRef.current;
+      if (eng) {
+        const yawAtual = eng.cameraFP.yaw;
+        setPosJogadorMapa((prev) =>
+          Math.abs(prev.yaw - yawAtual) < 0.005 ? prev : { ...prev, yaw: yawAtual },
+        );
+      }
+      if (celulasPendentesSyncRef.current) {
+        celulasPendentesSyncRef.current = false;
+        ultimoSyncCelulasRef.current = performance.now();
+        setCelulasExploradas(new Set(celulasExploradasRef.current));
+      }
     }
   }, [mapaExpandidoAberto]);
   useEffect(() => { celulasExploradasRef.current = celulasExploradas; }, [celulasExploradas]);
@@ -1539,13 +1559,15 @@ export default function App() {
           minimapRef.current?.atualizarViewportMundo(vp);
           const limiteMovMapa = mapaExpandidoRef.current ? 0.25 : 1.5;
           setPosJogadorMapa((prev) => {
-            if (
-              Math.abs(prev.x - vp.mundoX) < limiteMovMapa &&
-              Math.abs(prev.z - vp.mundoZ) < limiteMovMapa
-            ) {
+            const nextYaw = vp.yaw ?? prev.yaw;
+            const moveu =
+              Math.abs(prev.x - vp.mundoX) >= limiteMovMapa ||
+              Math.abs(prev.z - vp.mundoZ) >= limiteMovMapa;
+            const girou = mapaExpandidoRef.current && Math.abs(prev.yaw - nextYaw) >= 0.03;
+            if (!moveu && !girou) {
               return prev;
             }
-            return { x: vp.mundoX, z: vp.mundoZ, yaw: 0 };
+            return { x: vp.mundoX, z: vp.mundoZ, yaw: nextYaw };
           });
           if (telaRef.current === 'jogando') {
             const raioRevelar = Math.round(RAIO_REVELACAO_MAPA * bonusHabilidadesRef.current.cartografoMult);
@@ -2405,13 +2427,10 @@ export default function App() {
           let invAtual = add.inv;
           let ganhouMinhoca = false;
           if (Math.random() < CHANCE_MINHOCA_AO_CAVAR) {
-            const capMinhoca = calcularCapacidadeMochila(invAtual);
-            if (calcularPesoTotal(invAtual) + CATALOGO_ITENS.minhoca.peso <= capMinhoca.cargaMax + 1e-4) {
-              const addM = adicionarItemNaMochila(invAtual, 'minhoca', 1);
-              if (addM.adicionados > 0) {
-                invAtual = addM.inv;
-                ganhouMinhoca = true;
-              }
+            const addM = adicionarItemNaMochila(invAtual, 'minhoca', 1);
+            if (addM.adicionados > 0) {
+              invAtual = addM.inv;
+              ganhouMinhoca = true;
             }
           }
           inventarioRef.current = invAtual;
@@ -2445,13 +2464,7 @@ export default function App() {
               coletados.push('+Sementes');
             }
           }
-          if (Math.random() < 0.22) {
-            const addMuda = adicionarItemNaMochila(inv, 'muda_arvore', 1);
-            if (addMuda.adicionados > 0) {
-              inv = addMuda.inv;
-              coletados.push('+Muda de árvore');
-            }
-          }
+
 
           if (coletados.length === 0) {
             tocarSfxUi('denied');
@@ -3133,6 +3146,7 @@ export default function App() {
         engine.importarEstadoColeta({
           nodosEsgotados: s.nodosEsgotados,
           recursosChaoColetados: s.recursosChaoColetados,
+          gramaColetada: s.gramaColetada,
         });
         setAlvoMira({ tipo: 'nenhum' });
         setBauAberto(false);
@@ -3209,10 +3223,15 @@ export default function App() {
           }
           const vilasMapaLoad = engine.obterTodasVilasMapa();
           for (const [vid, pv] of Object.entries(mapVilas)) {
-            if (pv.missao.missao?.tipo === 'trazer_carne' && !pv.missao.missao.areaMapa) {
+            const m = pv.missao.missao;
+            if (
+              m &&
+              (m.tipo === 'trazer_carne' || m.tipo === 'vender_loja' || m.tipo === 'coletar_argila_rio') &&
+              !m.areaMapa
+            ) {
               const infoV = vilasMapaLoad.find((vm) => vm.vilaId === vid);
-              const reparada = garantirAreaMissaoCacada(
-                pv.missao.missao,
+              const reparada = garantirAreaMissaoColeta(
+                m,
                 res.parametros.seed,
                 infoV?.mundoX ?? vPos.mundoX,
                 infoV?.mundoZ ?? vPos.mundoZ,
@@ -5765,11 +5784,27 @@ export default function App() {
             </div>
           )}
 
-          {avisoHud && (
-            <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/95 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
-              {avisoHud}
-            </div>
-          )}
+          {avisoHud && (() => {
+            const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(avisoHud);
+            if (ehAlertaCheia) {
+              return (
+                <div
+                  role="alert"
+                  className="pointer-events-none fixed left-1/2 top-1/4 z-[70] flex max-w-[min(92vw,680px)] -translate-x-1/2 items-center gap-3.5 rounded-2xl border-2 border-rose-400/90 bg-[#1f0a0e]/95 px-6 py-4 text-center shadow-[0_0_40px_rgba(244,63,94,0.45)] backdrop-blur-md"
+                >
+                  <AlertTriangle className="h-9 w-9 shrink-0 text-rose-300" />
+                  <span className="font-display text-xl font-extrabold uppercase tracking-wide text-rose-100 sm:text-3xl">
+                    {avisoHud}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div className="pointer-events-none fixed left-1/2 top-16 z-50 -translate-x-1/2 rounded-lg border border-[#f4c668]/45 bg-[#0e161e]/95 px-3.5 py-1.5 text-xs font-semibold text-[#f4c668] shadow-xl">
+                {avisoHud}
+              </div>
+            );
+          })()}
 
           {dialogoMissaoAberto && !vida.morto && !dormindo && (() => {
             const vAtiva = progressoVilas[vilaDialogoId];
@@ -6273,7 +6308,7 @@ export default function App() {
                   if (atual.equipados[slotEquip]) {
                     tocarSfxUi('denied');
                     mostrarAvisoHud(
-                      slotEquip === 'escudo' && atual.equipados.escudo === 'cinto_equipamentos'
+                      slotEquip === 'adorno' && atual.equipados.adorno === 'cinto_equipamentos'
                         ? 'Espaço insuficiente na mochila para guardar o cinto e as ferramentas dos slots 3 e 4.'
                         : 'Mochila cheia para desequipar este item.',
                     );
