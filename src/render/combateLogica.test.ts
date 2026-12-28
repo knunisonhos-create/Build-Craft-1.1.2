@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  CARGA_MAX_PADRAO,
   CATALOGO_ITENS,
   adicionarItemNaMochila,
-  calcularPesoTotal,
   criarEstadoInventarioInicial,
 } from '../jogo/inventarioLogica';
 import {
@@ -122,7 +120,7 @@ test('drops respeitam catálogo, aldeões/guardas não deixam drop e inventário
   const r = adicionarItemNaMochila(inv, 'carne_crua', 2);
   assert.equal(r.adicionados, 2);
   inv = r.inv;
-  assert.ok(calcularPesoTotal(inv) <= CARGA_MAX_PADRAO);
+  assert.ok(inv.mochila.some((s) => s?.itemId === 'carne_crua' && s.quantidade === 2));
 });
 
 test('troll possui alcance de ataque ampliado e alcança jogador em maior distância', () => {

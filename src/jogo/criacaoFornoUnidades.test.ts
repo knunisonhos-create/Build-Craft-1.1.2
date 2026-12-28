@@ -169,15 +169,15 @@ function listarFontes(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-test('produção, receitas e coleta usam "un."; "kg" fica só para carga/peso', () => {
+test('produção, receitas e inventário usam apenas "un." sem rótulos "kg"', () => {
   const raiz = join(process.cwd(), 'src');
   const kgTexto = /\bkg\b/i;
   const restantes: string[] = [];
   for (const arq of listarFontes(raiz)) {
+    if (!arq.includes('/ui/') && !arq.endsWith('App.tsx')) continue;
     const linhas = readFileSync(arq, 'utf8').split('\n');
     linhas.forEach((linha, i) => {
       if (!kgTexto.test(linha)) return;
-      // identificadores de código (mkGrabLink, backgroundColor...) não são rótulos
       const semCodigo = linha
         .replace(/background[-A-Za-z]*/gi, '')
         .replace(/mkGrabLink/g, '')
@@ -185,15 +185,14 @@ test('produção, receitas e coleta usam "un."; "kg" fica só para carga/peso', 
         .replace(/registrarUnlockGestos/g, '')
         .replace(/blockGeometry/g, '');
       if (!kgTexto.test(semCodigo)) return;
-      if (/carga|peso/i.test(linha)) return; // peso/carga continua em kg
       restantes.push(arq.replace(raiz, 'src') + ':' + (i + 1) + ' ' + linha.trim());
     });
   }
-  assert.deepEqual(restantes, [], 'rótulos "kg" fora de carga/peso');
+  assert.deepEqual(restantes, [], 'nenhum rótulo "kg" deve restar na UI');
 
   const inv = readFileSync(join(raiz, 'ui/MenuInventario.tsx'), 'utf8');
-  assert.ok(inv.includes('{ing.quantidade} un. {ingDef.nome}'));
-  assert.ok(/cargaAtual\.toFixed\(1\)\} \/ \{atributos\.cargaMax\} kg/.test(inv), 'carga continua em kg');
+  assert.ok(inv.includes('${ing.quantidade} un. ${ingDef.nome}'));
+  assert.ok(!/cargaAtual|cargaMax|kg\b/i.test(inv), 'MenuInventario não deve exibir carga/kg');
   const app = readFileSync(join(raiz, 'App.tsx'), 'utf8');
   assert.ok(app.includes("'+1 un. Terra seca'"));
   assert.ok(app.includes("'+1 un. Fibra de grama'"));

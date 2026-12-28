@@ -318,8 +318,16 @@ export class ControladorPrimeiraPessoa {
   }
 
   definirFarVoo(voando: boolean): void {
-    const novoFar = voando ? 1650 : 1200;
+    const novoFar = voando ? 1850 : 1450;
     if (this.camera.far !== novoFar) {
+      this.camera.far = novoFar;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  definirFarAlcance(farAlvo: number): void {
+    const novoFar = Math.max(900, Math.min(2200, Math.round(farAlvo)));
+    if (Math.abs(this.camera.far - novoFar) >= 24) {
       this.camera.far = novoFar;
       this.camera.updateProjectionMatrix();
     }

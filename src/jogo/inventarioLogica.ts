@@ -593,8 +593,6 @@ export interface AtributosJogador {
   fome: number;
   sono: number;
   protecao: number;
-  cargaAtual: number;
-  cargaMax: number;
   slotsUsados: number;
   slotsMax: number;
 }
@@ -602,7 +600,6 @@ export interface AtributosJogador {
 export const SLOTS_MOCHILA_PADRAO = 10;
 export const SLOTS_MOCHILA_MAX = 28;
 export const SLOTS_BAU_TESTE = 16;
-export const CARGA_MAX_PADRAO = 40;
 export const SLOTS_FERRAMENTAS_PADRAO = 2;
 export const SLOTS_FERRAMENTAS_COM_CINTO = 4;
 
@@ -630,7 +627,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     peso: 0.1,
     maxStack: 99,
     cor: '#9fb85f',
-    descricao: 'Pequenas sementes silvestres.',
+    descricao: 'Pequenas sementes silvestres. Vale 1 moeda na loja e 5 moedas com agricultores.',
     nivelColeta: 1,
   },
   fibra_grama: {
@@ -2101,7 +2098,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#9aa85c',
     material: 'Fibra trançada',
     durabilidadeMax: 120,
-    descricao: 'Bolsa leve trançada: permite até 13 slots na mochila (+15 kg de carga).',
+    descricao: 'Bolsa leve trançada: permite até 13 slots na mochila.',
     slotEquip: 'mochila',
     slotsBonus: 3,
     slotsTotal: 13,
@@ -2118,7 +2115,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#8c5128',
     material: 'Couro curtido',
     durabilidadeMax: 180,
-    descricao: 'Bolsa de couro costurada com 3 couros de animal: permite até 15 slots na mochila (+30 kg de carga).',
+    descricao: 'Bolsa de couro costurada com 3 couros de animal: permite até 15 slots na mochila.',
     slotEquip: 'mochila',
     slotsBonus: 5,
     slotsTotal: 15,
@@ -2135,7 +2132,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#614228',
     material: 'Couro e cobre',
     durabilidadeMax: 240,
-    descricao: 'Mochila ampla com fivelas de cobre (+21 espaços na mochila e +45 kg de carga).',
+    descricao: 'Mochila ampla com fivelas de cobre (+21 espaços na mochila).',
     slotEquip: 'mochila',
     slotsBonus: 11,
     slotsTotal: 21,
@@ -2152,7 +2149,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#3f5163',
     material: 'Couro, ferro e prata',
     durabilidadeMax: 320,
-    descricao: 'Mochila de grande porte reforçada (+28 espaços na mochila e +65 kg de carga).',
+    descricao: 'Mochila de grande porte reforçada (+28 espaços na mochila).',
     slotEquip: 'mochila',
     slotsBonus: 18,
     slotsTotal: 28,
@@ -2192,7 +2189,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#a86b32',
     material: 'Couro reforçado',
     durabilidadeMax: 220,
-    descricao: 'Bolsa espaçosa de couro reforçado: permite até 18 slots na mochila (+35 kg de carga).',
+    descricao: 'Bolsa espaçosa de couro reforçado: permite até 18 slots na mochila.',
     slotEquip: 'mochila',
     slotsBonus: 8,
     slotsTotal: 18,
@@ -3412,7 +3409,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#7f1d1d',
     fomeAlivio: 45,
     energiaRestaura: 15,
-    descricao: 'Fome -45; Energia +15. Ração de peso leve (0,15 kg) ideal para viagens longas.',
+    descricao: 'Fome -45; Energia +15. Ração nutritiva ideal para viagens longas.',
   },
   cha_amora_azul: {
     id: 'cha_amora_azul',
@@ -3440,7 +3437,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     fomeAlivio: 45,
     energiaRestaura: 25,
     vidaRestaura: 4,
-    descricao: 'Fome -45; Energia +25; Vida +4. +10 kg de carga por 5 min.',
+    descricao: 'Fome -45; Energia +25; Vida +4. Pão nutritivo e revigorante.',
   },
   espetinho_cacador: {
     id: 'espetinho_cacador',
@@ -3616,7 +3613,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     fomeAlivio: 55,
     energiaRestaura: 15,
     vidaRestaura: 4,
-    descricao: 'Fome -55; Energia +15; Vida +4. +15 kg de carga por 5 min.',
+    descricao: 'Fome -55; Energia +15; Vida +4. Purê cremoso e nutritivo.',
   },
   salada_minerador: {
     id: 'salada_minerador',
@@ -4240,7 +4237,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     peso: 1.5,
     maxStack: 1,
     cor: '#4d7c0f',
-    descricao: 'Mochila ultra-resistente (+24 espaços na mochila e +50 kg de carga).',
+    descricao: 'Mochila ultra-resistente (+24 espaços na mochila).',
   },
   chave_restaurada: {
     id: 'chave_restaurada',
@@ -4704,7 +4701,6 @@ export function obterArmaAtiva(inv: EstadoInventario): {
 
 export function calcularCapacidadeMochila(inv: Pick<EstadoInventario, 'equipados'>): {
   slotsMax: number;
-  cargaMax: number;
 } {
   const bagId = inv.equipados.mochila;
   const defBag = bagId ? CATALOGO_ITENS[bagId] : null;
@@ -4714,7 +4710,6 @@ export function calcularCapacidadeMochila(inv: Pick<EstadoInventario, 'equipados
       : SLOTS_MOCHILA_PADRAO + (defBag?.slotsBonus ?? 0);
   return {
     slotsMax: Math.min(SLOTS_MOCHILA_MAX, slotsBruto),
-    cargaMax: CARGA_MAX_PADRAO + (defBag?.cargaBonus ?? 0),
   };
 }
 
@@ -4782,8 +4777,6 @@ export function calcularAtributosJogador(
     fome: Math.round(inv.fome),
     sono: Math.round(inv.sono),
     protecao,
-    cargaAtual: calcularPesoTotal(inv),
-    cargaMax: cap.cargaMax,
     slotsUsados,
     slotsMax: cap.slotsMax,
   };
@@ -6043,7 +6036,7 @@ export const RECEITA_PAO_NOZES: ReceitaFabricacao = {
   ],
   equipamentoNecessario: 'pederneira_pedra',
   tempoSegundos: 2,
-  nota: 'Pão nutritivo: +10 kg de carga por 5 min.',
+  nota: 'Pão nutritivo e revigorante.',
 };
 
 export const RECEITA_TORTA_VEU_SOMBRIO: ReceitaFabricacao = {

@@ -63,6 +63,9 @@ export class PipelinePosProcessamento {
   private readonly outputPass: OutputPass;
   private readonly fxaaPass: ShaderPass;
   private readonly tintAlvo = new THREE.Vector3(1, 1, 1);
+  private ultimoW = 0;
+  private ultimoH = 0;
+  private ultimoPr = 0;
 
   constructor(
     renderer: THREE.WebGLRenderer,
@@ -82,7 +85,11 @@ export class PipelinePosProcessamento {
     this.composer.addPass(this.outputPass);
 
     this.fxaaPass = new ShaderPass(FXAAShader);
-    this.atualizarResolucaoFxaa(largura, altura, renderer.getPixelRatio());
+    const prInicial = renderer.getPixelRatio();
+    this.ultimoW = Math.max(1, Math.round(largura));
+    this.ultimoH = Math.max(1, Math.round(altura));
+    this.ultimoPr = prInicial;
+    this.atualizarResolucaoFxaa(largura, altura, prInicial);
     this.composer.addPass(this.fxaaPass);
   }
 
@@ -98,14 +105,26 @@ export class PipelinePosProcessamento {
   }
 
   redimensionar(largura: number, altura: number, pr: number): void {
+    const w = Math.max(1, Math.round(largura));
+    const h = Math.max(1, Math.round(altura));
+    if (w === this.ultimoW && h === this.ultimoH && Math.abs(pr - this.ultimoPr) < 0.001) {
+      return;
+    }
+    this.ultimoW = w;
+    this.ultimoH = h;
+    this.ultimoPr = pr;
     this.composer.setPixelRatio(pr);
-    this.composer.setSize(largura, altura);
-    this.atualizarResolucaoFxaa(largura, altura, pr);
+    this.composer.setSize(w, h);
+    this.atualizarResolucaoFxaa(w, h, pr);
   }
 
-  configurarQualidade(qualidade: QualidadeGrafica): void {
+  configurarQualidade(qualidade: QualidadeGrafica, fxaaAtivo = qualidade === 'alta'): void {
     this.correcaoPass.enabled = qualidade !== 'baixa';
-    this.fxaaPass.enabled = qualidade === 'alta';
+    this.fxaaPass.enabled = qualidade === 'alta' && fxaaAtivo;
+  }
+
+  definirFxaaAtivo(ativo: boolean): void {
+    this.fxaaPass.enabled = ativo;
   }
 
   atualizarTintBioma(rgb: [number, number, number], dt: number, fatorNoite: number, modoNormal: boolean): void {

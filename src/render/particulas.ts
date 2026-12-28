@@ -51,6 +51,7 @@ export class SistemaParticulas {
         uTempMaxNeveByte: { value: Math.floor(TEMP_MAX_NEVE * 255) },
         uPixelRatio: { value: 1 },
         uZoom: { value: 1 },
+        uEscalaQtd: { value: 1 },
       },
       vertexShader: /* glsl */ `
         attribute vec3 aSeed;
@@ -66,6 +67,7 @@ export class SistemaParticulas {
         uniform float uTempMaxNeveByte;
         uniform float uPixelRatio;
         uniform float uZoom;
+        uniform float uEscalaQtd;
 
         varying vec3 vCor;
         varying float vAlpha;
@@ -104,6 +106,12 @@ export class SistemaParticulas {
           float fase = aSeed.x;
           float vel = aSeed.y;
           float rExtra = aSeed.z;
+          float slotFrac = fract(fase * 0.6180339887 + vel * 0.3819660113);
+          if (slotFrac > uEscalaQtd) {
+            gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+            gl_PointSize = 0.0;
+            return;
+          }
 
           vec2 drift = uVento * uTempo * (0.95 * vel);
           float wx = mod(position.x * uCaixa + drift.x - uCentro.x, uCaixa) + uCentro.x - uCaixa * 0.5;
@@ -278,8 +286,9 @@ export class SistemaParticulas {
     zoom: number,
     pixelRatio: number,
     visivel: boolean,
+    escalaQtd = 1,
   ): void {
-    this.pontos.visible = visivel && zoom > 0.30;
+    this.pontos.visible = visivel && zoom > 0.30 && escalaQtd > 0.02;
     if (!this.pontos.visible) return;
     const u = this.material.uniforms;
     u.uTempo.value = tempo;
@@ -290,6 +299,7 @@ export class SistemaParticulas {
     u.uFatorNoite.value = fatorNoite;
     u.uZoom.value = zoom;
     u.uPixelRatio.value = pixelRatio;
+    u.uEscalaQtd.value = Math.max(0, Math.min(1, escalaQtd));
   }
 
   dispose(): void {

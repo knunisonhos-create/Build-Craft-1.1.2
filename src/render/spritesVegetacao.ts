@@ -7,6 +7,10 @@
  */
 
 import * as THREE from 'three';
+import {
+  DIST_ANIM_VENTO_GRAMA_FIM,
+  DIST_ANIM_VENTO_GRAMA_INICIO,
+} from './visibilidadeObjetosLogica';
 
 /** Cria 2 planos cruzados (45° e 135°), altura base [0..altura], pivô no solo (y = 0). */
 export function criarGeometriaSpriteCruzado(
@@ -91,6 +95,7 @@ export interface UniformsVentoSprite {
   uTempo: { value: number };
   uVentoDir: { value: THREE.Vector2 };
   uVentoAtivo: { value: number };
+  uCamPos?: { value: THREE.Vector3 };
 }
 
 export function criarMaterialSpriteVegetacao(
@@ -108,11 +113,15 @@ export function criarMaterialSpriteVegetacao(
     alphaTest: 0.45,
     side: THREE.DoubleSide,
   });
+  const usarCutoffDist = Boolean(uniforms.uCamPos);
 
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uTempo = uniforms.uTempo;
     shader.uniforms.uVentoDir = uniforms.uVentoDir;
     shader.uniforms.uVentoAtivo = uniforms.uVentoAtivo;
+    if (uniforms.uCamPos) {
+      shader.uniforms.uCamPos = uniforms.uCamPos;
+    }
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -124,6 +133,7 @@ export function criarMaterialSpriteVegetacao(
         uniform float uTempo;
         uniform vec2 uVentoDir;
         uniform float uVentoAtivo;
+        ${usarCutoffDist ? 'uniform vec3 uCamPos;' : ''}
         `,
       )
       .replace(
@@ -137,22 +147,36 @@ export function criarMaterialSpriteVegetacao(
         '#include <begin_vertex>',
         /* glsl */ `
         #include <begin_vertex>
-        if (aPesoVento > 0.001) {
+        if (aPesoVento > 0.001 && uVentoAtivo > 0.001) {
           #ifdef USE_INSTANCING
             vec2 posInst = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
           #else
             vec2 posInst = vec2(0.0);
           #endif
-          float fase = uTempo * 2.35 + posInst.x * 0.65 + posInst.y * 0.58;
+          ${
+            usarCutoffDist
+              ? `vec2 dCam = posInst - uCamPos.xz;
+          float distCamSq = dot(dCam, dCam);
+          float fimVentoSq = ${(DIST_ANIM_VENTO_GRAMA_FIM * DIST_ANIM_VENTO_GRAMA_FIM).toFixed(1)};
+          if (distCamSq < fimVentoSq) {
+            float pesoDist = smoothstep(${DIST_ANIM_VENTO_GRAMA_FIM.toFixed(1)}, ${DIST_ANIM_VENTO_GRAMA_INICIO.toFixed(1)}, sqrt(distCamSq));
+            float fase = uTempo * 2.35 + posInst.x * 0.65 + posInst.y * 0.58;
+            float onda = sin(fase) * 0.065 + sin(fase * 2.1 + 1.3) * 0.025;
+            float amp = aPesoVento * uVentoAtivo * pesoDist;
+            transformed.x += uVentoDir.x * onda * amp;
+            transformed.z += uVentoDir.y * onda * amp;
+          }`
+              : `float fase = uTempo * 2.35 + posInst.x * 0.65 + posInst.y * 0.58;
           float onda = sin(fase) * 0.065 + sin(fase * 2.1 + 1.3) * 0.025;
           float amp = aPesoVento * uVentoAtivo;
           transformed.x += uVentoDir.x * onda * amp;
-          transformed.z += uVentoDir.y * onda * amp;
+          transformed.z += uVentoDir.y * onda * amp;`
+          }
         }
         `,
       );
   };
-  mat.customProgramCacheKey = () => cacheKey;
+  mat.customProgramCacheKey = () => (usarCutoffDist ? `${cacheKey}-dist` : cacheKey);
   return mat;
 }
 

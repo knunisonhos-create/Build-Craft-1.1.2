@@ -30,6 +30,7 @@ import {
   type DadosRelevoSuperficie,
 } from '../gen/relevoSuperficie';
 import { gerarPropsChunk } from '../gen/mundo/propsChunk';
+import { ehPropElegivelDistante } from './visibilidadeObjetosLogica';
 import { AGUA_FOZ, AGUA_LAGOA, AGUA_LAVA, AGUA_MAR, AGUA_NENHUMA, AGUA_OASIS, AGUA_RIO } from '../gen/rios';
 import { clamp, hash2D, hexParaRgb, lerp, type RuidoSimplex2D } from '../gen/ruido';
 import { deveEmitirCachoeiraLateral, escolherCodigoFaceLateralAgua } from './cachoeiraLogica';
@@ -119,14 +120,23 @@ function transicaoHalo(haloTile: Uint16Array, dimHalo: number, hx: number, hz: n
 }
 
 
-/** Transição para LOD 2/4 usando os tiles internos do chunk (vizinho a `passo` tiles). */
-function transicaoLod(tile: Uint16Array, lx: number, lz: number, passo: number): TransicaoTile {
-  const i = lz * TAMANHO_CHUNK + lx;
-  _vizTransicao[0] = lz - passo >= 0 ? tile[i - passo * TAMANHO_CHUNK] : -1;
-  _vizTransicao[1] = lx + passo < TAMANHO_CHUNK ? tile[i + passo] : -1;
-  _vizTransicao[2] = lz + passo < TAMANHO_CHUNK ? tile[i + passo * TAMANHO_CHUNK] : -1;
-  _vizTransicao[3] = lx - passo >= 0 ? tile[i - passo] : -1;
-  return calcularTransicaoTile(tile[i], _vizTransicao, _trTransicao);
+/** Transição para LOD 2/4 usando `haloTile` nas bordas do chunk para manter continuidade visual entre LODs. */
+function transicaoLod(
+  haloTile: Uint16Array,
+  dimHalo: number,
+  lx: number,
+  lz: number,
+  passo: number,
+): TransicaoTile {
+  const hx = lx + 1;
+  const hz = lz + 1;
+  const hMax = dimHalo - 1;
+  const tCur = haloTile[hz * dimHalo + hx];
+  _vizTransicao[0] = haloTile[clamp(hz - passo, 0, hMax) * dimHalo + hx];
+  _vizTransicao[1] = haloTile[hz * dimHalo + clamp(hx + passo, 0, hMax)];
+  _vizTransicao[2] = haloTile[clamp(hz + passo, 0, hMax) * dimHalo + hx];
+  _vizTransicao[3] = haloTile[hz * dimHalo + clamp(hx - passo, 0, hMax)];
+  return calcularTransicaoTile(tCur, _vizTransicao, _trTransicao);
 }
 
 export interface ResultadoMalhas {
@@ -950,14 +960,16 @@ export function construirMalhaChunk(
   seedNum: number,
   ruidoCor: RuidoSimplex2D,
   parametros: ParametrosGeracao,
-  gerarProps = true,
+  gerarProps: boolean | 'distante' = true,
+  lodOverride?: number,
 ): {
   malhaTerreno: BufferChunkTerreno | null;
   malhaAgua: BufferChunkAgua | null;
   lotesProps: LotePropInstancias[];
 } {
   const { cx, cz, lod: lodRaw, dimHalo1, haloLajes, haloElevacao, haloAltitude, haloTipoAgua, haloAguaLajes, haloTile } = dados;
-  const lod = lodRaw === 4 ? 4 : lodRaw === 2 ? 2 : 1;
+  const lodFonte = lodOverride ?? lodRaw;
+  const lod = lodFonte === 4 ? 4 : lodFonte === 2 ? 2 : 1;
   const origemX = cx * TAMANHO_CHUNK;
   const origemZ = cz * TAMANHO_CHUNK;
   const nivelMar = parametros.nivelMar;
@@ -1808,9 +1820,9 @@ export function construirMalhaChunk(
         const lb = lerp(TILE_LATERAL_LIN[tl + 2], BIOMA_LATERAL_LIN[bl + 2], 0.45) * variacao;
         const uvLado = uvLados[tIdx];
 
-        // Nas bordas externas do chunk (lx=0|15, lz=0|15), aplica saia de segurança conservadora (-1.25 bloco)
-        // para vedar qualquer diferença de arredondamento de canto entre halo18 de chunks vizinhos ou transição LOD 1↔2.
-        const saiaBorda = 1.25;
+        // Nas bordas externas do chunk (lx=0|15, lz=0|15), aplica saia de segurança conservadora (-2.2 blocos)
+        // para vedar qualquer diferença de altura entre LOD 1↔2↔4 sem adicionar triângulos extras.
+        const saiaBorda = 2.2;
         const baseSulA = lz === TAMANHO_CHUNK - 1
           ? Math.min(getCantoH(hx, hz + 1, 0), ySW - saiaBorda)
           : getCantoH(hx, hz + 1, 0);
@@ -1920,7 +1932,7 @@ export function construirMalhaChunk(
       }
     }
 
-    const lotesProps = gerarProps
+    const lotesPropsBrutos = gerarProps
       ? gerarPropsChunk(
           dados,
           seedNum,
@@ -1929,6 +1941,10 @@ export function construirMalhaChunk(
           parametros.zonasAplanadas,
         )
       : [];
+    const lotesProps =
+      gerarProps === 'distante'
+        ? lotesPropsBrutos.filter((l) => ehPropElegivelDistante(l.tipo))
+        : lotesPropsBrutos;
 
     const malhaTerreno: BufferChunkTerreno | null = vCount > 0
       ? {
@@ -1965,12 +1981,34 @@ export function construirMalhaChunk(
     return { malhaTerreno, malhaAgua, lotesProps };
   }
 
-  // LOD 2 ou 4: blocos simplificados com paredes verticais completas em todas as faces expostas
-  // (internas e de borda via haloElevacao), evitando montanhas ocas ou trechos flutuando no ar.
+  // LOD 2 ou 4: blocos simplificados com altura representativa por célula, variação macro de cor
+  // equivalente ao LOD 1 e paredes verticais contínuas em todas as faces expostas (com halo nas bordas).
   const passo = lod;
-  const skirtDrop = lod === 4 ? 4.5 : 2.5;
-  const elevInterna = (lxCur: number, lzCur: number): number =>
-    dados.elevacao[lzCur * TAMANHO_CHUNK + lxCur];
+  const nLod = TAMANHO_CHUNK / passo;
+  const skirtDrop = lod === 4 ? 5.5 : 3.0;
+  const elevCelula = new Float32Array(nLod * nLod);
+  for (let gz = 0; gz < nLod; gz++) {
+    const lz0 = gz * passo;
+    for (let gx = 0; gx < nLod; gx++) {
+      const lx0 = gx * passo;
+      const ciRep = lz0 * TAMANHO_CHUNK + lx0;
+      const ehAguaRep = dados.tipoAgua[ciRep] !== 0;
+      let soma = 0;
+      let cont = 0;
+      for (let dz = 0; dz < passo; dz++) {
+        const row = (lz0 + dz) * TAMANHO_CHUNK + lx0;
+        for (let dx = 0; dx < passo; dx++) {
+          const idxSub = row + dx;
+          if ((dados.tipoAgua[idxSub] !== 0) === ehAguaRep) {
+            soma += dados.elevacao[idxSub];
+            cont++;
+          }
+        }
+      }
+      const yMedia = cont > 0 ? soma / cont : dados.elevacao[ciRep];
+      elevCelula[gz * nLod + gx] = Math.round(yMedia / alturaDegrau) * alturaDegrau;
+    }
+  }
   const minElevBorda = (
     lxBase: number,
     lzBase: number,
@@ -2002,6 +2040,7 @@ export function construirMalhaChunk(
     lb: number,
     sombraFace: number,
     uvLado: [number, number, number, number],
+    variacaoTopo: number,
   ) => {
     if (yTopo <= yBaseAlvo + 0.01) return;
     emitirParedeQuad(
@@ -2010,76 +2049,113 @@ export function construirMalhaChunk(
       nx, 0, nz,
       yBaseAlvo, yBaseAlvo,
       lr, lg, lb,
-      sombraFace, uvLado, 0.95,
+      sombraFace, uvLado, variacaoTopo,
     );
   };
+  const yAguaLodHalo = (lxCur: number, lzCur: number): number | null => {
+    const hx = clamp(lxCur + 1, 0, dimHalo1 - 1);
+    const hz = clamp(lzCur + 1, 0, dimHalo1 - 1);
+    const hi = hz * dimHalo1 + hx;
+    const taV = haloTipoAgua[hi];
+    if (taV === 0) return null;
+    if (taV === AGUA_MAR || taV === AGUA_FOZ) return ALTURA_AGUA_MAR;
+    const alV = haloAguaLajes[hi];
+    return alV >= 1 ? alV * alturaDegrau : Math.max(ALTURA_AGUA_MAR + alturaDegrau, haloElevacao[hi]);
+  };
+  const temAguaLodHalo = (lxCur: number, lzCur: number): boolean => {
+    const hx = clamp(lxCur + 1, 0, dimHalo1 - 1);
+    const hz = clamp(lzCur + 1, 0, dimHalo1 - 1);
+    return haloTipoAgua[hz * dimHalo1 + hx] !== 0;
+  };
 
-  for (let lz = 0; lz < TAMANHO_CHUNK; lz += passo) {
-    for (let lx = 0; lx < TAMANHO_CHUNK; lx += passo) {
+  for (let gz = 0; gz < nLod; gz++) {
+    const lz = gz * passo;
+    for (let gx = 0; gx < nLod; gx++) {
+      const lx = gx * passo;
       const ci = lz * TAMANHO_CHUNK + lx;
       const tIdx = dados.tile[ci];
       const bIdx = dados.bioma[ci];
       const [u0, v0, u1, v1] = uvTiles[tIdx];
       const uvLado = uvLados[tIdx];
-      const y = dados.elevacao[ci];
+      const y = elevCelula[gz * nLod + gx];
       const x0 = origemX + lx;
       const z0 = origemZ + lz;
       const x1 = x0 + passo;
       const z1 = z0 + passo;
 
+      const macro = ruidoCor.fbmSigned((x0 + passo * 0.5) * 0.045, (z0 + passo * 0.5) * 0.045, 2) * 0.075;
+      const variacao = clamp(1.0 + macro, 0.84, 1.16);
+      const tintR = variacao;
+      const tintG = clamp(1.0 + macro * 1.15, 0.84, 1.16);
+      const tintB = clamp(1.0 + macro * 0.88, 0.84, 1.16);
+
       const tl = tIdx * 3;
       const bl = bIdx * 3;
-      const lr = lerp(TILE_LATERAL_LIN[tl], BIOMA_LATERAL_LIN[bl], 0.45);
-      const lg = lerp(TILE_LATERAL_LIN[tl + 1], BIOMA_LATERAL_LIN[bl + 1], 0.45);
-      const lb = lerp(TILE_LATERAL_LIN[tl + 2], BIOMA_LATERAL_LIN[bl + 2], 0.45);
+      const lr = lerp(TILE_LATERAL_LIN[tl], BIOMA_LATERAL_LIN[bl], 0.45) * variacao;
+      const lg = lerp(TILE_LATERAL_LIN[tl + 1], BIOMA_LATERAL_LIN[bl + 1], 0.45) * variacao;
+      const lb = lerp(TILE_LATERAL_LIN[tl + 2], BIOMA_LATERAL_LIN[bl + 2], 0.45) * variacao;
 
       attrTrans.sincronizar(vCount);
       const vIniLod = vCount;
       pos.push(x0, y, z0, x0, y, z1, x1, y, z1, x1, y, z0);
       norm.push(0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0);
       uv.push(u0, v1, u0, v0, u1, v0, u1, v1);
-      col.push(0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95, 0.95);
+      col.push(
+        tintR, tintG, tintB,
+        tintR, tintG, tintB,
+        tintR, tintG, tintB,
+        tintR, tintG, tintB,
+      );
       idxArr.push(vCount, vCount + 1, vCount + 2, vCount, vCount + 2, vCount + 3);
       vCount += 4;
-      attrTrans.marcarTopo(vIniLod, vCount, transicaoLod(dados.tile, lx, lz, passo), LOCAIS_QUAD_PLANO);
+      attrTrans.marcarTopo(vIniLod, vCount, transicaoLod(haloTile, dimHalo1, lx, lz, passo), LOCAIS_QUAD_PLANO);
       if (y < minY) minY = y;
       if (y > maxY) maxY = y;
 
-      // Paredes verticais completas nas 4 direções (fecha montanhas altas em LOD 2/4)
-      const yNorte = lz === 0
+      // Paredes verticais contínuas nas 4 direções (célula vizinha suavizada internamente e halo na borda)
+      const yNorte = gz === 0
         ? Math.min(minElevBorda(lx, 0, 0, -1), y - skirtDrop)
-        : elevInterna(lx, lz - passo);
-      const ySul = lz + passo >= TAMANHO_CHUNK
+        : elevCelula[(gz - 1) * nLod + gx];
+      const ySul = gz === nLod - 1
         ? Math.min(minElevBorda(lx, TAMANHO_CHUNK - 1, 0, 1), y - skirtDrop)
-        : elevInterna(lx, lz + passo);
-      const yOeste = lx === 0
+        : elevCelula[(gz + 1) * nLod + gx];
+      const yOeste = gx === 0
         ? Math.min(minElevBorda(0, lz, -1, 0), y - skirtDrop)
-        : elevInterna(lx - passo, lz);
-      const yLeste = lx + passo >= TAMANHO_CHUNK
+        : elevCelula[gz * nLod + (gx - 1)];
+      const yLeste = gx === nLod - 1
         ? Math.min(minElevBorda(TAMANHO_CHUNK - 1, lz, 1, 0), y - skirtDrop)
-        : elevInterna(lx + passo, lz);
+        : elevCelula[gz * nLod + (gx + 1)];
 
-      emitirParedeLod(x0, z1, x1, z1, 0, 1, y, ySul, lr, lg, lb, 0.98, uvLado);
-      emitirParedeLod(x1, z1, x1, z0, 1, 0, y, yLeste, lr, lg, lb, 0.84, uvLado);
-      emitirParedeLod(x1, z0, x0, z0, 0, -1, y, yNorte, lr, lg, lb, 0.78, uvLado);
-      emitirParedeLod(x0, z0, x0, z1, -1, 0, y, yOeste, lr, lg, lb, 0.88, uvLado);
+      emitirParedeLod(x0, z1, x1, z1, 0, 1, y, ySul, lr, lg, lb, 0.98, uvLado, variacao);
+      emitirParedeLod(x1, z1, x1, z0, 1, 0, y, yLeste, lr, lg, lb, 0.84, uvLado, variacao);
+      emitirParedeLod(x1, z0, x0, z0, 0, -1, y, yNorte, lr, lg, lb, 0.78, uvLado, variacao);
+      emitirParedeLod(x0, z0, x0, z1, -1, 0, y, yOeste, lr, lg, lb, 0.88, uvLado, variacao);
 
       if (dados.tipoAgua[ci] !== 0) {
         const ta = dados.tipoAgua[ci];
-        const yAguaLod = (lxCur: number, lzCur: number): number | null => {
-          if (lxCur < 0 || lzCur < 0 || lxCur >= TAMANHO_CHUNK || lzCur >= TAMANHO_CHUNK) return null;
-          const idx = lzCur * TAMANHO_CHUNK + lxCur;
-          const taV = dados.tipoAgua[idx];
-          if (taV === 0) return null;
-          if (taV === AGUA_MAR || taV === AGUA_FOZ) return ALTURA_AGUA_MAR;
-          const alV = dados.aguaLajes[idx];
-          return alV >= 1 ? alV * alturaDegrau : Math.max(ALTURA_AGUA_MAR + alturaDegrau, dados.elevacao[idx]);
-        };
-        const ya = ta === AGUA_MAR || ta === AGUA_FOZ
-          ? ALTURA_AGUA_MAR
-          : dados.aguaLajes[ci] >= 1
-            ? dados.aguaLajes[ci] * alturaDegrau
-            : Math.max(ALTURA_AGUA_MAR + alturaDegrau, y);
+        let ya: number;
+        if (ta === AGUA_MAR || ta === AGUA_FOZ) {
+          ya = ALTURA_AGUA_MAR;
+        } else {
+          let somaWa = 0;
+          let contWa = 0;
+          for (let dz = 0; dz < passo; dz++) {
+            const row = (lz + dz) * TAMANHO_CHUNK + lx;
+            for (let dx = 0; dx < passo; dx++) {
+              const idxSub = row + dx;
+              const taSub = dados.tipoAgua[idxSub];
+              if (taSub === 0 || taSub === AGUA_MAR || taSub === AGUA_FOZ) continue;
+              const alSub = dados.aguaLajes[idxSub];
+              somaWa += alSub >= 1 ? alSub * alturaDegrau : Math.max(ALTURA_AGUA_MAR + alturaDegrau, dados.elevacao[idxSub]);
+              contWa++;
+            }
+          }
+          ya = contWa > 0
+            ? somaWa / contWa
+            : dados.aguaLajes[ci] >= 1
+              ? dados.aguaLajes[ci] * alturaDegrau
+              : Math.max(ALTURA_AGUA_MAR + alturaDegrau, y);
+        }
         const defLod = LISTA_TILES[dados.tile[ci]];
         const codTopo = defLod?.camadaAgua === 'gelo'
           ? 5
@@ -2092,10 +2168,10 @@ export function construirMalhaChunk(
                 : 3;
         let mascaraMargemLod = 0;
         if (codTopo !== 5 && codTopo !== 8) {
-          if (lz - passo >= 0 && dados.tipoAgua[(lz - passo) * TAMANHO_CHUNK + lx] === 0) mascaraMargemLod += 1;
-          if (lz + passo < TAMANHO_CHUNK && dados.tipoAgua[(lz + passo) * TAMANHO_CHUNK + lx] === 0) mascaraMargemLod += 2;
-          if (lx - passo >= 0 && dados.tipoAgua[lz * TAMANHO_CHUNK + (lx - passo)] === 0) mascaraMargemLod += 4;
-          if (lx + passo < TAMANHO_CHUNK && dados.tipoAgua[lz * TAMANHO_CHUNK + (lx + passo)] === 0) mascaraMargemLod += 8;
+          if (!temAguaLodHalo(lx, lz - 1)) mascaraMargemLod += 1;
+          if (!temAguaLodHalo(lx, lz + passo)) mascaraMargemLod += 2;
+          if (!temAguaLodHalo(lx - 1, lz)) mascaraMargemLod += 4;
+          if (!temAguaLodHalo(lx + passo, lz)) mascaraMargemLod += 8;
         }
         wPos.push(x0, ya, z0, x0, ya, z1, x1, ya, z1, x1, ya, z0);
         wTipo.push(codTopo, codTopo, codTopo, codTopo);
@@ -2107,9 +2183,9 @@ export function construirMalhaChunk(
         if (ya < wMinY) wMinY = ya;
         if (ya > wMaxY) wMaxY = ya;
 
-        // Faces laterais expostas para água/lava em LOD 2/4
+        // Faces laterais expostas para água/lava em LOD 2/4 (com halo na borda do chunk)
         const emitirLadoLod = (nlx: number, nlz: number, ax: number, az: number, bx: number, bz: number) => {
-          const ywViz = yAguaLod(nlx, nlz);
+          const ywViz = yAguaLodHalo(nlx, nlz);
           if (ywViz === null) return;
           if (!deveEmitirCachoeiraLateral(true, ya, ywViz)) return;
           const baseY = ywViz;
@@ -2143,8 +2219,8 @@ export function construirMalhaChunk(
         };
         emitirLadoLod(lx, lz + passo, x0, z1, x1, z1);
         emitirLadoLod(lx + passo, lz, x1, z1, x1, z0);
-        emitirLadoLod(lx, lz - passo, x1, z0, x0, z0);
-        emitirLadoLod(lx - passo, lz, x0, z0, x0, z1);
+        emitirLadoLod(lx, lz - 1, x1, z0, x0, z0);
+        emitirLadoLod(lx - 1, lz, x0, z0, x0, z1);
       }
     }
   }
@@ -2174,7 +2250,92 @@ export function construirMalhaChunk(
           minY: wMinY, maxY: wMaxY,
         }
       : null,
-    lotesProps: [],
+    lotesProps: gerarProps
+      ? (() => {
+          const auxGeo = criarGeometriaTopTileVazia();
+          const dadosRelevo: DadosRelevoChunkHalo = {
+            dimHalo1,
+            haloLajes,
+            haloAguaLajes,
+            haloElevacao,
+            haloAltitude,
+            haloTipoAgua,
+            haloTile,
+            nivelMar,
+            tamanhoPlanicies: parametros.tamanhoPlanicies,
+          };
+          const cantos = new Float32Array(TAMANHO_CHUNK * TAMANHO_CHUNK * 4);
+          for (let lz = 0; lz < TAMANHO_CHUNK; lz++) {
+            for (let lx = 0; lx < TAMANHO_CHUNK; lx++) {
+              calcularGeometriaTopTileHalo(dadosRelevo, lx, lz, auxGeo, alturaDegrau);
+              const o = (lz * TAMANHO_CHUNK + lx) * 4;
+              cantos[o] = auxGeo.yNW;
+              cantos[o + 1] = auxGeo.ySW;
+              cantos[o + 2] = auxGeo.ySE;
+              cantos[o + 3] = auxGeo.yNE;
+            }
+          }
+          const brutos = gerarPropsChunk(
+            dados,
+            seedNum,
+            parametros.espacamentoFloresta,
+            (lx, lz, cIdx) => {
+              const clx = clamp(lx, 0, TAMANHO_CHUNK - 1);
+              const clz = clamp(lz, 0, TAMANHO_CHUNK - 1);
+              return cantos[(clz * TAMANHO_CHUNK + clx) * 4 + cIdx];
+            },
+            parametros.zonasAplanadas,
+          );
+          return gerarProps === 'distante'
+            ? brutos.filter((l) => ehPropElegivelDistante(l.tipo))
+            : brutos;
+        })()
+      : [],
   };
 }
 
+/**
+ * Coleta apenas os lotes de props de um chunk já gerado sem reconstruir a geometria de terreno/água.
+ * Usado ao sair do modo voo para restaurar árvores/arbustos/pedras sem desperdiçar CPU nem abrir buracos.
+ */
+export function gerarLotesPropsChunk(
+  dados: DadosChunkPuro,
+  seedNum: number,
+  parametros: ParametrosGeracao,
+): LotePropInstancias[] {
+  const { dimHalo1, haloLajes, haloAguaLajes, haloElevacao, haloAltitude, haloTipoAgua, haloTile } = dados;
+  const dadosRelevo: DadosRelevoChunkHalo = {
+    dimHalo1,
+    haloLajes,
+    haloAguaLajes,
+    haloElevacao,
+    haloAltitude,
+    haloTipoAgua,
+    haloTile,
+    nivelMar: parametros.nivelMar,
+    tamanhoPlanicies: parametros.tamanhoPlanicies,
+  };
+  const auxGeo = criarGeometriaTopTileVazia();
+  const cantos = new Float32Array(TAMANHO_CHUNK * TAMANHO_CHUNK * 4);
+  for (let lz = 0; lz < TAMANHO_CHUNK; lz++) {
+    for (let lx = 0; lx < TAMANHO_CHUNK; lx++) {
+      calcularGeometriaTopTileHalo(dadosRelevo, lx, lz, auxGeo, ALTURA_DEGRAU);
+      const o = (lz * TAMANHO_CHUNK + lx) * 4;
+      cantos[o] = auxGeo.yNW;
+      cantos[o + 1] = auxGeo.ySW;
+      cantos[o + 2] = auxGeo.ySE;
+      cantos[o + 3] = auxGeo.yNE;
+    }
+  }
+  return gerarPropsChunk(
+    dados,
+    seedNum,
+    parametros.espacamentoFloresta,
+    (lx, lz, cIdx) => {
+      const clx = clamp(lx, 0, TAMANHO_CHUNK - 1);
+      const clz = clamp(lz, 0, TAMANHO_CHUNK - 1);
+      return cantos[(clz * TAMANHO_CHUNK + clx) * 4 + cIdx];
+    },
+    parametros.zonasAplanadas,
+  );
+}

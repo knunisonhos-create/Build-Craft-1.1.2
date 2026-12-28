@@ -280,6 +280,7 @@ export class CoberturaGrama {
       uTempo: { value: 0 },
       uVentoDir: { value: new THREE.Vector2(0.78, 0.62) },
       uVentoAtivo: { value: 1 },
+      uCamPos: { value: new THREE.Vector3(0, 0, 0) },
     };
     this.atlas = criarAtlasGramaSprites();
     this.material = criarMaterialSpriteVegetacao(
@@ -904,6 +905,7 @@ export class CoberturaGrama {
     this.uniforms.uTempo.value = tempo;
     this.uniforms.uVentoDir.value.set(ventoX, ventoZ);
     this.uniforms.uVentoAtivo.value = animar ? 1 : 0;
+    this.uniforms.uCamPos?.value.set(alvoX, 0, alvoZ);
 
     const maxDistSq = Math.max(TAMANHO_CHUNK * 1.5, raioMaxBlocos) ** 2;
     const dxVis = alvoX - this.ultimoVisX;

@@ -1846,7 +1846,7 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
       { itemId: 'madeira', quantidade: 3 },
     ],
     requerMartelo: false,
-    nota: 'Expande sua mochila em +6 espaços e +15 kg de carga.',
+    nota: 'Expande sua mochila em +6 espaços.',
   },
   {
     id: 'artesanato_bolsa_couro',
@@ -1858,7 +1858,7 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
       { itemId: 'couro', quantidade: 3 },
     ],
     requerMartelo: false,
-    nota: 'Bolsa de couro com 3 un. de couro animal: permite até 15 slots na mochila (+30 kg de carga).',
+    nota: 'Bolsa de couro com 3 un. de couro animal: permite até 15 slots na mochila.',
   },
   {
     id: 'artesanato_mochila_aventureiro',
@@ -1872,7 +1872,7 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
       { itemId: 'barra_cobre', quantidade: 3 },
     ],
     requerMartelo: false,
-    nota: 'Expande sua mochila em +18 espaços e +45 kg de carga.',
+    nota: 'Expande sua mochila em +18 espaços.',
   },
   {
     id: 'artesanato_mochila_expedicao',
@@ -1886,7 +1886,7 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
       { itemId: 'barra_prata', quantidade: 2 },
     ],
     requerMartelo: false,
-    nota: 'Mochila máxima: +24 espaços e +65 kg de carga.',
+    nota: 'Mochila máxima: +24 espaços.',
   },
   {
     id: 'artesanato_flechas',
@@ -2267,7 +2267,7 @@ export const RECEITAS_MESA_ARTESANATO: ReceitaForja[] = [
       { itemId: 'bolsa_couro', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: '+50 kg de carga e 24 espaços.',
+    nota: 'Mochila ultra-resistente com 24 espaços.',
   },
   {
     id: 'artesanato_totem_ossos',
@@ -2821,7 +2821,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'leite', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -55 · Energia +15 · Vida +4 · +15 kg de carga (5 min).',
+    nota: 'Fome -55 · Energia +15 · Vida +4 · Purê cremoso e nutritivo.',
   },
   {
     id: 'culinaria_salada_minerador',
@@ -3154,7 +3154,7 @@ export const RECEITAS_FORNO_TIJOLOS_PROFISSIONAL: ReceitaForja[] = [
       { itemId: 'noz', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -45 · Energia +25 · Vida +4 · +10 kg de carga (5 min).',
+    nota: 'Fome -45 · Energia +25 · Vida +4 · Pão nutritivo e revigorante.',
   },
   {
     id: 'forno_prof_torta_veu_sombrio',

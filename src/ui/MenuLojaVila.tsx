@@ -452,7 +452,7 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
                         <span className="text-base font-semibold text-slate-100">{def.nome}</span>
                         <span className="text-xs text-slate-400 tabular-nums">
                           {LABEL_CATEGORIA_ECONOMIA[def.categoriaEconomia]} · Na mochila:{' '}
-                          {slot.quantidade} un. · {(def.peso * slot.quantidade).toFixed(1)} kg
+                          {slot.quantidade} un.
                         </span>
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-emerald-300 tabular-nums">

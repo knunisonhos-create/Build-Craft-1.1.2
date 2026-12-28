@@ -26,8 +26,6 @@ import {
   adicionarItemNaMochila,
   alternarArmaAB as alternarArmaABLogica,
   calcularAtributosJogador,
-  calcularCapacidadeMochila,
-  calcularPesoTotal,
   calcularSlotsFerramentasMax,
   compactarPilhasEmSlots,
   consumirCordaGancho,
@@ -113,7 +111,6 @@ import {
   aplicarBuffCulinario,
   avancarEstadoCulinaria,
   haTimersCulinariaAtivos,
-  obterBonusCargaKgCulinaria,
   obterBonusDanoCulinaria,
   obterBonusEnergiaMaxCulinaria,
   obterBonusProtecaoCulinaria,
@@ -243,6 +240,7 @@ import {
   gerarOfertasLegumesLoja,
   registrarColheitaCelulaPlantacao,
   trocarCulturaProximoCiclo,
+  venderSementeAgricultor,
   type EstadoEstoqueLojaLegumes,
 } from './jogo/plantacaoVilaLogica';
 import {
@@ -1159,6 +1157,7 @@ export default function App() {
     arSeg: AR_MAX_SUBMERSO_SEG,
   });
   const [fpsAtual, setFpsAtual] = useState(0);
+  const fpsAtualRef = useRef(0);
   const timerFlashRef = useRef<number | null>(null);
   const timerAvisoRef = useRef<number | null>(null);
   const rafSonoRef = useRef<number | null>(null);
@@ -1171,17 +1170,15 @@ export default function App() {
   });
   const [filtroAmbiente, setFiltroAmbiente] = useState<EstadoFiltroAmbiente>(FILTRO_AMBIENTE_NEUTRO);
 
-  const bonusCargaCulinaria = obterBonusCargaKgCulinaria(estadoCulinaria);
   const bonusEnergiaCulinaria = obterBonusEnergiaMaxCulinaria(estadoCulinaria);
   const atributos = useMemo(() => {
     const base = calcularAtributosJogador(inventario, vida);
-    if (bonusCargaCulinaria <= 0 && bonusEnergiaCulinaria <= 0) return base;
+    if (bonusEnergiaCulinaria <= 0) return base;
     return {
       ...base,
-      cargaMax: base.cargaMax + bonusCargaCulinaria,
       estaminaMax: base.estaminaMax + bonusEnergiaCulinaria,
     };
-  }, [inventario, vida, bonusCargaCulinaria, bonusEnergiaCulinaria]);
+  }, [inventario, vida, bonusEnergiaCulinaria]);
 
   const mostrarAvisoHud = useCallback((msg: string) => {
     setAvisoHud(msg);
@@ -1550,6 +1547,7 @@ export default function App() {
         onHoverTile: () => {},
         onCliqueTile: () => {},
         onTelemetria: (fps) => {
+          fpsAtualRef.current = fps;
           setFpsAtual((prev) => (prev === fps ? prev : fps));
         },
         onCantosMinimap: (cantos) => {
@@ -2337,35 +2335,19 @@ export default function App() {
         onVerificarEspacoNodo: (drops) => {
           if (drops.length === 0) return true;
           const inv = inventarioRef.current;
-          const cap = calcularCapacidadeMochila(inv);
-          const pesoAtual = calcularPesoTotal(inv);
-          let bloqueouPeso = false;
           for (const d of drops) {
-            const pesoUnit = CATALOGO_ITENS[d.itemId].peso;
-            if (pesoUnit > 0 && pesoAtual + pesoUnit > cap.cargaMax + 1e-4) {
-              bloqueouPeso = true;
-              continue;
-            }
             if (adicionarItemNaMochila(inv, d.itemId, 1).adicionados > 0) {
               return true;
             }
           }
           tocarSfxUi('denied');
-          mostrarAvisoHud(bloqueouPeso ? 'Mochila pesada demais' : 'Mochila cheia');
+          mostrarAvisoHud('Mochila cheia');
           return false;
         },
         onColetarDropsNodo: (drops) => {
           let inv = inventarioRef.current;
           const partes: string[] = [];
-          let bloqueouPeso = false;
           for (const d of drops) {
-            const cap = calcularCapacidadeMochila(inv);
-            const pesoAtual = calcularPesoTotal(inv);
-            const pesoUnit = CATALOGO_ITENS[d.itemId].peso;
-            if (pesoUnit > 0 && pesoAtual + pesoUnit * d.quantidade > cap.cargaMax + 1e-4) {
-              bloqueouPeso = true;
-              continue;
-            }
             const add = adicionarItemNaMochila(inv, d.itemId, d.quantidade);
             if (add.adicionados > 0) {
               inv = add.inv;
@@ -2379,7 +2361,7 @@ export default function App() {
             mostrarAvisoHud(partes.join(' · '));
           } else {
             tocarSfxUi('denied');
-            mostrarAvisoHud(bloqueouPeso ? 'Mochila pesada demais' : 'Mochila cheia');
+            mostrarAvisoHud('Mochila cheia');
           }
         },
         onAvisoColeta: (mensagem) => {
@@ -2409,12 +2391,6 @@ export default function App() {
             modalDormirRef.current ||
             vidaMortaRef.current
           ) {
-            return;
-          }
-          const capTerra = calcularCapacidadeMochila(inventarioRef.current);
-          if (calcularPesoTotal(inventarioRef.current) + CATALOGO_ITENS.terra_seca.peso > capTerra.cargaMax + 1e-4) {
-            tocarSfxUi('denied');
-            mostrarAvisoHud('Mochila pesada demais');
             return;
           }
           const add = adicionarItemNaMochila(inventarioRef.current, 'terra_seca', 1);
@@ -2489,12 +2465,6 @@ export default function App() {
           ) {
             return false;
           }
-          const capRec = calcularCapacidadeMochila(inventarioRef.current);
-          if (calcularPesoTotal(inventarioRef.current) + CATALOGO_ITENS[subtipo].peso > capRec.cargaMax + 1e-4) {
-            tocarSfxUi('denied');
-            mostrarAvisoHud('Mochila pesada demais');
-            return false;
-          }
           const add = adicionarItemNaMochila(inventarioRef.current, subtipo, 1);
           if (add.adicionados <= 0) {
             tocarSfxUi('denied');
@@ -2522,14 +2492,6 @@ export default function App() {
             return false;
           }
           const def = CATALOGO_ITENS[itemId];
-          const pesoAtual = calcularPesoTotal(inventarioRef.current);
-          const pesoDrop = def.peso * quantidade;
-          const capDrop = calcularCapacidadeMochila(inventarioRef.current);
-          if (pesoAtual + pesoDrop > capDrop.cargaMax + 1e-4) {
-            tocarSfxUi('denied');
-            mostrarAvisoHud('Mochila pesada demais');
-            return false;
-          }
           const add = adicionarItemNaMochila(inventarioRef.current, itemId, quantidade);
           if (add.adicionados < quantidade) {
             tocarSfxUi('denied');
@@ -2555,12 +2517,6 @@ export default function App() {
             return false;
           }
           const def = CATALOGO_ITENS.peixe_cru;
-          const cap = calcularCapacidadeMochila(inventarioRef.current);
-          if (calcularPesoTotal(inventarioRef.current) + def.peso * quantidade > cap.cargaMax + 1e-4) {
-            tocarSfxUi('denied');
-            mostrarAvisoHud('Mochila pesada demais');
-            return false;
-          }
           const add = adicionarItemNaMochila(inventarioRef.current, 'peixe_cru', quantidade);
           if (add.adicionados < quantidade) {
             tocarSfxUi('denied');
@@ -2575,12 +2531,6 @@ export default function App() {
         },
         onPeixePescado: (quantidade) => {
           const def = CATALOGO_ITENS.peixe_cru;
-          const cap = calcularCapacidadeMochila(inventarioRef.current);
-          if (calcularPesoTotal(inventarioRef.current) + def.peso * quantidade > cap.cargaMax + 1e-4) {
-            tocarSfxUi('denied');
-            mostrarAvisoHud('Fisgou um peixe, mas a mochila está pesada demais!');
-            return false;
-          }
           const add = adicionarItemNaMochila(inventarioRef.current, 'peixe_cru', quantidade);
           if (add.adicionados < quantidade) {
             tocarSfxUi('denied');
@@ -2965,6 +2915,11 @@ export default function App() {
       return;
     }
     engineRef.current = engine;
+    (window as unknown as { __bcMetrics?: () => unknown }).__bcMetrics = () => ({
+      render: engine.obterMetricasRender(),
+      streaming: engine.obterTelemetriaStreaming(),
+      fpsHud: fpsAtualRef.current,
+    });
     engine.definirModo(ModoVisualizacao.TilesFinais);
     engine.definirMargemEsquerda(0);
     engine.definirQualidade(qualidadeRef.current);
@@ -3514,6 +3469,7 @@ export default function App() {
       fallbackGeracaoRef.current = null;
       workerRef.current?.terminate();
       workerRef.current = null;
+      delete (window as unknown as { __bcMetrics?: unknown }).__bcMetrics;
       engine.dispose();
       engineRef.current = null;
     };
@@ -5029,6 +4985,7 @@ export default function App() {
     workerRef.current = null;
 
     if (engine) {
+      delete (window as unknown as { __bcMetrics?: unknown }).__bcMetrics;
       engine.sairPointerLock();
       engine.definirModoConstrucao(false);
       engine.definirModoJogo(false);
@@ -5476,11 +5433,6 @@ export default function App() {
               {estadoCulinaria.protegeCalorSeg > 0 && (
                 <div className="flex items-center gap-1.5 rounded-lg border border-teal-300/45 bg-[#0e2624]/88 px-2 py-1 text-xs font-semibold text-teal-100 shadow-lg">
                   <span className="tabular-nums">Anti-Calor · {formatarTempoBuff(estadoCulinaria.protegeCalorSeg)}</span>
-                </div>
-              )}
-              {estadoCulinaria.cargaBonusSeg > 0 && (
-                <div className="flex items-center gap-1.5 rounded-lg border border-amber-200/45 bg-[#261d12]/88 px-2 py-1 text-xs font-semibold text-amber-100 shadow-lg">
-                  <span className="tabular-nums">Carga +{estadoCulinaria.cargaBonusKg} kg · {formatarTempoBuff(estadoCulinaria.cargaBonusSeg)}</span>
                 </div>
               )}
               {estadoCulinaria.danoBonusSeg > 0 && (
@@ -5987,7 +5939,7 @@ export default function App() {
                     tocarSfxUi('denied');
                     mostrarAvisoHud(
                       res.restanteSemEspaco > 0
-                        ? 'Sem espaço ou peso livre na mochila!'
+                        ? 'Sem espaço livre na mochila!'
                         : 'Nada para coletar agora.',
                     );
                     return;
@@ -6041,6 +5993,17 @@ export default function App() {
                     sucesso: true,
                     mensagem: `No próximo ciclo a horta vai cultivar ${CATALOGO_ITENS[itemId].nome}!`,
                   };
+                }}
+                onVenderSemente={(quantidade) => {
+                  const res = venderSementeAgricultor(inventarioRef.current, quantidade);
+                  if (!res.sucesso) {
+                    tocarSfxUi('denied');
+                    return { sucesso: false, mensagem: res.mensagem };
+                  }
+                  inventarioRef.current = res.inventario;
+                  setInventario(res.inventario);
+                  tocarSfxUi('confirm');
+                  return { sucesso: true, mensagem: res.mensagem };
                 }}
               />
             );
@@ -6475,16 +6438,6 @@ export default function App() {
                 onFechar={() => setBauAberto(false)}
                 onPegar={(bauIdx) => {
                   const bAtual = obterBauRefAtual();
-                  const origem = bAtual[bauIdx];
-                  if (origem) {
-                    const cap = calcularCapacidadeMochila(inventarioRef.current);
-                    const pesoItem = CATALOGO_ITENS[origem.itemId].peso * origem.quantidade;
-                    if (calcularPesoTotal(inventarioRef.current) + pesoItem > cap.cargaMax + 1e-4) {
-                      tocarSfxUi('denied');
-                      mostrarAvisoHud('Mochila pesada demais');
-                      return;
-                    }
-                  }
                   const res = transferirDoBauParaMochila(inventarioRef.current, bAtual, bauIdx);
                   if (res.transferiu) {
                     setInventario(res.inv);
@@ -6495,16 +6448,9 @@ export default function App() {
                   let invAtual = inventarioRef.current;
                   let bAtual = obterBauRefAtual();
                   let qtdTotal = 0;
-                  let bloqueouPeso = false;
                   for (let i = 0; i < bAtual.length; i++) {
                     const origem = bAtual[i];
                     if (!origem) continue;
-                    const cap = calcularCapacidadeMochila(invAtual);
-                    const pesoItem = CATALOGO_ITENS[origem.itemId].peso * origem.quantidade;
-                    if (calcularPesoTotal(invAtual) + pesoItem > cap.cargaMax + 1e-4) {
-                      bloqueouPeso = true;
-                      continue;
-                    }
                     const r = transferirDoBauParaMochila(invAtual, bAtual, i);
                     if (!r.transferiu) break;
                     invAtual = r.inv;
@@ -6514,9 +6460,6 @@ export default function App() {
                   if (qtdTotal > 0) {
                     setInventario(invAtual);
                     salvarBauAtual(bAtual);
-                  } else if (bloqueouPeso) {
-                    tocarSfxUi('denied');
-                    mostrarAvisoHud('Mochila pesada demais');
                   }
                 }}
                 onGuardar={(mochilaIdx) => {

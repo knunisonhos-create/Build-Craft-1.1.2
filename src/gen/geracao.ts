@@ -98,7 +98,7 @@ export function gerarChunk(
     ctx.seedNum,
     ctx.ruidoCor,
     parametros,
-    lod === 1,
+    lod === 1 ? true : 'distante',
   );
   const malhaMs = agoraMs() - tMalha0;
 

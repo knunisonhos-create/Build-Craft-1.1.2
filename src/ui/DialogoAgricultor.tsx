@@ -7,6 +7,7 @@ import {
   type TipoItemId,
 } from '../jogo/inventarioLogica';
 import {
+  VALOR_VENDA_SEMENTE_AGRICULTOR,
   descreverTempoRestantePlantacao,
   type EstadoPlantacaoVila,
 } from '../jogo/plantacaoVilaLogica';
@@ -22,6 +23,7 @@ interface DialogoAgricultorProps {
   plantacoes: readonly EstadoPlantacaoVila[];
   inventario: EstadoInventario;
   onEntregarVegetal: (plantacaoId: string, itemId: TipoItemId) => { sucesso: boolean; mensagem: string };
+  onVenderSemente?: (quantidade: number) => { sucesso: boolean; mensagem: string };
   onFechar: () => void;
 }
 
@@ -36,6 +38,7 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
   plantacoes,
   inventario,
   onEntregarVegetal,
+  onVenderSemente,
   onFechar,
 }) => {
   const [selecionadaId, setSelecionadaId] = useState<string>(plantacoes[0]?.id ?? 'horta_0');
@@ -53,17 +56,20 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onFechar]);
 
-  const contagemPorLegume = new Map<TipoItemId, number>();
+  const contagemPorItem = new Map<TipoItemId, number>();
   for (const slot of inventario.mochila) {
-    if (slot && ITENS_LEGUMES.includes(slot.itemId)) {
-      contagemPorLegume.set(slot.itemId, (contagemPorLegume.get(slot.itemId) ?? 0) + slot.quantidade);
+    if (slot && (ITENS_LEGUMES.includes(slot.itemId) || slot.itemId === 'semente')) {
+      contagemPorItem.set(slot.itemId, (contagemPorItem.get(slot.itemId) ?? 0) + slot.quantidade);
     }
   }
-  const legumesDisponiveis = ITENS_LEGUMES.filter((id) => (contagemPorLegume.get(id) ?? 0) > 0);
+  const itensDisponiveis: TipoItemId[] = [
+    ...(onVenderSemente && (contagemPorItem.get('semente') ?? 0) > 0 ? (['semente'] as TipoItemId[]) : []),
+    ...ITENS_LEGUMES.filter((id) => (contagemPorItem.get(id) ?? 0) > 0),
+  ];
   const ativa = plantacoes.find((p) => p.id === selecionadaId) ?? plantacoes[0];
   const itemAtivo: TipoItemId | null =
-    itemSel && legumesDisponiveis.includes(itemSel) ? itemSel : (legumesDisponiveis[0] ?? null);
-  const totalSlots = Math.max(6, Math.ceil(legumesDisponiveis.length / 6) * 6);
+    itemSel && itensDisponiveis.includes(itemSel) ? itemSel : (itensDisponiveis[0] ?? null);
+  const totalSlots = Math.max(6, Math.ceil(itensDisponiveis.length / 6) * 6);
 
   return (
     <div
@@ -83,7 +89,7 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
               Agricultor · {nomeVila}
             </h2>
             <p className="text-xs text-slate-400">
-              Entregue 1 vegetal para plantar no próximo ciclo da horta.
+              Entregue 1 vegetal para plantar ou venda sementes raras por {VALOR_VENDA_SEMENTE_AGRICULTOR} moedas cada.
             </p>
           </div>
           <button
@@ -141,16 +147,16 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
           {/* Grade Y×Y somente com ícone dos vegetais na mochila */}
           <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
             <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
-              Seus vegetais para o próximo ciclo
+              Vegetais para plantio e sementes raras
             </div>
             <GradeItensPadrao colunas={6}>
               {Array.from({ length: totalSlots }, (_, i) => {
-                const id = legumesDisponiveis[i] ?? null;
+                const id = itensDisponiveis[i] ?? null;
                 return (
                   <SlotItemPadrao
                     key={id ?? `vazio-${i}`}
                     itemId={id}
-                    quantidade={id ? (contagemPorLegume.get(id) ?? 0) : null}
+                    quantidade={id ? (contagemPorItem.get(id) ?? 0) : null}
                     selecionado={id !== null && itemAtivo === id}
                     tamanhoIconeClassName="h-9 w-9"
                     onClick={() => {
@@ -169,7 +175,9 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
           <PainelDetalhesItemPadrao alturaClassName="min-h-[142px]">
             {itemAtivo ? (() => {
               const def = CATALOGO_ITENS[itemAtivo];
-              const qtd = contagemPorLegume.get(itemAtivo) ?? 0;
+              const qtd = contagemPorItem.get(itemAtivo) ?? 0;
+              const ehSemente = itemAtivo === 'semente';
+              const totalSementes = qtd * VALOR_VENDA_SEMENTE_AGRICULTOR;
               return (
                 <div className="flex h-full flex-col justify-between gap-2.5">
                   <div className="flex items-start gap-3">
@@ -184,35 +192,74 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-slate-300">{def.descricao}</p>
+                      {ehSemente && (
+                        <p className="mt-1 text-xs font-medium text-amber-200 tabular-nums">
+                          Agricultores pagam {VALOR_VENDA_SEMENTE_AGRICULTOR} moedas por semente (na loja vale 1 moeda).
+                        </p>
+                      )}
                       {feedback && (
                         <p className="mt-1 text-xs font-medium text-lime-300">{feedback}</p>
                       )}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between gap-2 border-t border-white/10 pt-2.5">
-                    <span className="text-xs text-slate-400">
-                      {ativa
-                        ? `Destino: Horta ${plantacoes.findIndex((p) => p.id === ativa.id) + 1}`
-                        : 'Selecione uma horta'}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!ativa}
-                      onClick={() => {
-                        if (!ativa) return;
-                        const res = onEntregarVegetal(ativa.id, itemAtivo);
-                        setFeedback(res.mensagem);
-                      }}
-                      className="rounded-lg border border-lime-400/55 bg-lime-500/20 px-4 py-1.5 text-xs font-semibold text-lime-200 transition hover:bg-lime-500/30 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
-                    >
-                      Entregar 1 para plantio
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-2.5">
+                    {ehSemente && onVenderSemente ? (
+                      <>
+                        <span className="text-xs text-slate-400 tabular-nums">
+                          Valor total disponível: {totalSementes} moedas
+                        </span>
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const res = onVenderSemente(1);
+                              setFeedback(res.mensagem);
+                            }}
+                            className="rounded-lg border border-amber-400/55 bg-amber-500/20 px-3.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-500/30 whitespace-nowrap"
+                          >
+                            Vender 1 (+{VALOR_VENDA_SEMENTE_AGRICULTOR})
+                          </button>
+                          {qtd > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const res = onVenderSemente(qtd);
+                                setFeedback(res.mensagem);
+                              }}
+                              className="rounded-lg border border-amber-400/45 bg-amber-950/70 px-3.5 py-1.5 text-xs font-semibold text-amber-200 transition hover:bg-amber-900 whitespace-nowrap"
+                            >
+                              Vender todas (+{totalSementes})
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <span className="text-xs text-slate-400">
+                          {ativa
+                            ? `Destino: Horta ${plantacoes.findIndex((p) => p.id === ativa.id) + 1}`
+                            : 'Selecione uma horta'}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={!ativa}
+                          onClick={() => {
+                            if (!ativa) return;
+                            const res = onEntregarVegetal(ativa.id, itemAtivo);
+                            setFeedback(res.mensagem);
+                          }}
+                          className="rounded-lg border border-lime-400/55 bg-lime-500/20 px-4 py-1.5 text-xs font-semibold text-lime-200 transition hover:bg-lime-500/30 disabled:cursor-not-allowed disabled:opacity-50 whitespace-nowrap"
+                        >
+                          Entregar 1 para plantio
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
               );
             })() : (
               <div className="py-6 text-center text-xs text-slate-400">
-                {feedback || 'Você não tem vegetais na mochila. Colha em terrenos férteis ou compre na loja da vila.'}
+                {feedback || 'Você não tem vegetais nem sementes na mochila. Colha em terrenos férteis ou compre na loja da vila.'}
               </div>
             )}
           </PainelDetalhesItemPadrao>

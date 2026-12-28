@@ -362,7 +362,7 @@ export const RECEITAS_FOGUEIRA: readonly ReceitaFogueira[] = [
     ingredientesExtras: [{ itemId: 'madeira', qtd: 1 }],
     resultadoId: 'carne_defumada_trilha',
     resultadoQtd: 1,
-    descricao: 'Fome -45 · Energia +15 · Peso leve (0,15 kg)',
+    descricao: 'Fome -45 · Energia +15 · Ração de viagem',
   },
   {
     id: 'fogueira_espetinho_cacador',

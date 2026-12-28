@@ -3,9 +3,16 @@
  * estoque diário da loja da vila e geração rara de vegetais selvagens por bioma.
  */
 
-import { ITENS_LEGUMES, type TipoItemId } from './inventarioLogica';
+import {
+  CATALOGO_ITENS,
+  ITENS_LEGUMES,
+  adicionarItemNaMochila,
+  contarItemNaMochila,
+  removerItemDaMochila,
+  type EstadoInventario,
+  type TipoItemId,
+} from './inventarioLogica';
 import type { OfertaLojaVila } from './iaVilaLogica';
-import { CATALOGO_ITENS } from './inventarioLogica';
 
 export type EstagioPlantacao = 0 | 1 | 2;
 
@@ -14,6 +21,7 @@ export const HORAS_ESTAGIO_1_PARA_2 = 48;
 export const HORAS_ESTAGIO_2_COLHEITA = 24;
 export const LIMITE_DIARIO_LEGUME_LOJA = 5;
 export const MAX_FURTOS_ANTES_COMBATE_TOTAL = 3;
+export const VALOR_VENDA_SEMENTE_AGRICULTOR = 5;
 
 export interface EstadoPlantacaoVila {
   id: string;
@@ -207,6 +215,47 @@ export function descreverTempoRestantePlantacao(p: EstadoPlantacaoVila): string 
   }
   const rest = Math.max(0, Math.ceil(HORAS_ESTAGIO_2_COLHEITA - p.horasNoEstagio));
   return rest > 0 ? `Agricultores colhem em ~${rest}h` : 'Pronta! Colheita ao amanhecer';
+}
+
+export function venderSementeAgricultor(
+  inv: EstadoInventario,
+  quantidade: number,
+): { sucesso: boolean; inventario: EstadoInventario; mensagem: string; moedasRecebidas: number } {
+  const disponivel = contarItemNaMochila(inv, 'semente');
+  const qtdVenda = Math.min(disponivel, Math.max(0, Math.floor(quantidade)));
+  if (qtdVenda <= 0) {
+    return {
+      sucesso: false,
+      inventario: inv,
+      mensagem: 'Você não tem sementes na mochila.',
+      moedasRecebidas: 0,
+    };
+  }
+  const rem = removerItemDaMochila(inv, 'semente', qtdVenda);
+  if (!rem.ok) {
+    return {
+      sucesso: false,
+      inventario: inv,
+      mensagem: 'Não foi possível entregar as sementes.',
+      moedasRecebidas: 0,
+    };
+  }
+  const moedas = qtdVenda * VALOR_VENDA_SEMENTE_AGRICULTOR;
+  const add = adicionarItemNaMochila(rem.inv, 'moeda', moedas);
+  if (add.adicionados < moedas) {
+    return {
+      sucesso: false,
+      inventario: inv,
+      mensagem: 'Sem espaço na mochila para receber as moedas.',
+      moedasRecebidas: 0,
+    };
+  }
+  return {
+    sucesso: true,
+    inventario: add.inv,
+    mensagem: `Vendeu ${qtdVenda}× ${CATALOGO_ITENS.semente.nome} para o agricultor por ${moedas} moedas!`,
+    moedasRecebidas: moedas,
+  };
 }
 
 export interface OfertaLegumeLoja extends OfertaLojaVila {

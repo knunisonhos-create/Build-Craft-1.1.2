@@ -248,7 +248,6 @@ test('mesa de artesanato fabrica bolsas maiores que expandem espaços e carga do
   const attrs = calcularAtributosJogador(invEquipado, criarEstadoVidaInicial());
   assert.equal(attrs.slotsMax, 15, 'bolsa de couro permite até 15 slots no total');
   assert.equal(invEquipado.mochila.length, 15);
-  assert.equal(attrs.cargaMax, 70, '40 base + 30 da bolsa de couro');
 });
 
 test('cinto de equipamentos é fabricado apenas na mesa de artesanato com 10 de couro', () => {

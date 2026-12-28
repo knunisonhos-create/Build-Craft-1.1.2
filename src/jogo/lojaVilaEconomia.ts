@@ -333,6 +333,7 @@ export function montarCatalogoLojaVila(opcoes: OpcoesCatalogoLojaVila): OfertaLo
  * (`moeda` também é ignorada pois é a própria moeda de troca.)
  */
 export const ITENS_RAROS_OU_LENDARIOS_LOJA_CIDADE: ReadonlySet<TipoItemId> = new Set<TipoItemId>([
+  'semente',
   'fragmento_sombrio',
   'essencia_sombria',
   'minerio_ouro',

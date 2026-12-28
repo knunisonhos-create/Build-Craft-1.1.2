@@ -129,7 +129,7 @@ export function DialogoNecromante({
                       {itemOsso.nome}
                     </span>
                     <span className="text-xs text-purple-300 tabular-nums">
-                      Na mochila: {qtdOssos} un. · Peso {itemOsso.peso.toFixed(1)} kg
+                      Na mochila: {qtdOssos} un.
                     </span>
                   </div>
                   <p className="mt-1 text-xs text-slate-300">{itemOsso.descricao}</p>

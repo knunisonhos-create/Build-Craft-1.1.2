@@ -25,6 +25,13 @@ import {
   obterExtrasVisuaisArvore,
   type ExtraVisualArvore,
 } from '../jogo/recursosForjasLogica';
+import {
+  DIST_ANIM_VENTO_ARVORE_FIM,
+  DIST_ANIM_VENTO_ARVORE_INICIO,
+  classificarCategoriaProp,
+  ehArvoreSemCopa,
+  ehTipoArvoreConifera,
+} from './visibilidadeObjetosLogica';
 
 const _matZeroProp = new THREE.Matrix4().makeScale(0, 0, 0);
 const _matTmpProp = new THREE.Matrix4();
@@ -122,9 +129,9 @@ function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.M
     color: '#ffffff',
     map: tex ?? undefined,
     vertexColors: true,
-    roughness: 1.0,
+    roughness: 0.82,
     metalness: 0.0,
-    envMapIntensity: 0,
+    envMapIntensity: 0.18,
     flatShading: true,
   });
   if (!tex) return mat;
@@ -1616,6 +1623,7 @@ interface UniformsVento {
   uTempo: { value: number };
   uVentoDir: { value: THREE.Vector2 };
   uVentoAtivo: { value: number };
+  uCamPos: { value: THREE.Vector3 };
 }
 
 /** Textura procedural de casca de árvore com fibras e sulcos verticais (64×64). */
@@ -1707,9 +1715,9 @@ function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas:
     color: '#ffffff',
     map: mapaFolhas ?? undefined,
     vertexColors: true,
-    roughness: 1.0,
+    roughness: 0.88,
     metalness: 0.0,
-    envMapIntensity: 0,
+    envMapIntensity: 0.14,
     flatShading: true,
   });
 
@@ -1717,6 +1725,7 @@ function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas:
     shader.uniforms.uTempo = uniformsVento.uTempo;
     shader.uniforms.uVentoDir = uniformsVento.uVentoDir;
     shader.uniforms.uVentoAtivo = uniformsVento.uVentoAtivo;
+    shader.uniforms.uCamPos = uniformsVento.uCamPos;
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -1727,29 +1736,71 @@ function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas:
         uniform float uTempo;
         uniform vec2 uVentoDir;
         uniform float uVentoAtivo;
+        uniform vec3 uCamPos;
         `,
       )
       .replace(
         '#include <begin_vertex>',
         /* glsl */ `
         #include <begin_vertex>
-        float pesoAltura = clamp((transformed.y - 0.14) * 0.22, 0.0, 1.4);
-        #ifdef USE_INSTANCING
-          vec2 posInst = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
-        #else
-          vec2 posInst = vec2(0.0);
-        #endif
-        float fase = uTempo * 1.9 + posInst.x * 0.27 + posInst.y * 0.23;
-        float balanco = sin(fase) * 0.065 + sin(fase * 2.1) * 0.02;
-        float amp = pesoAltura * aVento * uVentoAtivo * 0.62;
-        transformed.x += uVentoDir.x * balanco * amp;
-        transformed.z += uVentoDir.y * balanco * amp;
+        if (uVentoAtivo > 0.001) {
+          #ifdef USE_INSTANCING
+            vec2 posInst = vec2(instanceMatrix[3][0], instanceMatrix[3][2]);
+          #else
+            vec2 posInst = vec2(0.0);
+          #endif
+          vec2 dCam = posInst - uCamPos.xz;
+          float distCamSq = dot(dCam, dCam);
+          float fimVentoSq = ${(DIST_ANIM_VENTO_ARVORE_FIM * DIST_ANIM_VENTO_ARVORE_FIM).toFixed(1)};
+          if (distCamSq < fimVentoSq) {
+            float pesoDist = smoothstep(${DIST_ANIM_VENTO_ARVORE_FIM.toFixed(1)}, ${DIST_ANIM_VENTO_ARVORE_INICIO.toFixed(1)}, sqrt(distCamSq));
+            float pesoAltura = clamp((transformed.y - 0.14) * 0.22, 0.0, 1.4);
+            float fase = uTempo * 1.9 + posInst.x * 0.27 + posInst.y * 0.23;
+            float balanco = sin(fase) * 0.065 + sin(fase * 2.1) * 0.02;
+            float amp = pesoAltura * aVento * uVentoAtivo * pesoDist * 0.62;
+            transformed.x += uVentoDir.x * balanco * amp;
+            transformed.z += uVentoDir.y * balanco * amp;
+          }
+        }
         `,
       );
   };
-  mat.customProgramCacheKey = () => 'folhagem-vento-v1';
+  mat.customProgramCacheKey = () => 'folhagem-vento-v2-dist';
   return mat;
 }
+
+/** Aplica gradiente vertical leve em vertexColors para dar profundidade barata aos proxies distantes. */
+function aplicarCorBaseVerticalProxy(geo: THREE.BufferGeometry, minY: number, maxY: number, aoBase: number): THREE.BufferGeometry {
+  const pos = geo.getAttribute('position');
+  const cols = new Float32Array(pos.count * 3);
+  const invSpan = maxY > minY ? 1 / (maxY - minY) : 0;
+  for (let i = 0; i < pos.count; i++) {
+    const t = Math.max(0, Math.min(1, (pos.getY(i) - minY) * invSpan));
+    const v = aoBase + (1 - aoBase) * t;
+    cols[i * 3] = v;
+    cols[i * 3 + 1] = v;
+    cols[i * 3 + 2] = v;
+  }
+  geo.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  geo.computeVertexNormals();
+  geo.userData.geoCompartilhada = true;
+  return geo;
+}
+
+const _corTroncoPadrao = new THREE.Color('#644630');
+const _corTroncoBetula = new THREE.Color('#d8d2c6');
+const _corTroncoPinheiro = new THREE.Color('#533927');
+const _corTroncoSombrio = new THREE.Color('#2c221f');
+const _corTroncoBambu = new THREE.Color('#689444');
+const _corRochaCinza = new THREE.Color('#9ea4ae');
+const _corCristalSombrioProxy = new THREE.Color('#9333ea');
+const _corCactoProxy = new THREE.Color('#4f8f47');
+const _corRuinaProxy = new THREE.Color('#a6ada3');
+const _corVeioCarvaoProxy = new THREE.Color('#646a73');
+const _corVeioCobreProxy = new THREE.Color('#8e6e58');
+const _corVeioFerroProxy = new THREE.Color('#828b96');
+const _corVeioPrataProxy = new THREE.Color('#b4bcc6');
+const _corVeioOuroProxy = new THREE.Color('#a6966a');
 
 const _dummy = new THREE.Object3D();
 const _instCor = new THREE.Color();
@@ -1774,6 +1825,12 @@ export class GerenciadorProps {
   private readonly matCristalSombrio: THREE.MeshStandardMaterial;
   private readonly matFruta: THREE.MeshStandardMaterial;
   private readonly matFolhagem: THREE.MeshStandardMaterial;
+  private readonly matDistanteEstatico: THREE.MeshStandardMaterial;
+  private readonly geoProxyTronco: THREE.BufferGeometry;
+  private readonly geoProxyCopaLarga: THREE.BufferGeometry;
+  private readonly geoProxyCopaConifera: THREE.BufferGeometry;
+  private readonly geoProxyRocha: THREE.BufferGeometry;
+  private readonly geoProxyArbusto: THREE.BufferGeometry;
   private readonly spriteTexs: THREE.CanvasTexture[] = [];
   private readonly spriteMats: THREE.MeshStandardMaterial[] = [];
   private readonly uniformsVento: UniformsVento;
@@ -1789,10 +1846,32 @@ export class GerenciadorProps {
       uTempo: { value: 0 },
       uVentoDir: { value: new THREE.Vector2(0.78, 0.62) },
       uVentoAtivo: { value: 1 },
+      uCamPos: { value: new THREE.Vector3(0, 0, 0) },
     };
 
     this.modelos = criarBibliotecaModelos();
     this.modelosExtrasArvore = criarModelosExtrasArvore();
+    this.matDistanteEstatico = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      vertexColors: true,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.14,
+      flatShading: true,
+    });
+    const gTronco = new THREE.CylinderGeometry(0.45, 0.55, 1, 5, 1, true);
+    gTronco.translate(0, 0.5, 0);
+    this.geoProxyTronco = aplicarCorBaseVerticalProxy(gTronco, 0, 1, 0.68);
+    this.geoProxyCopaLarga = aplicarCorBaseVerticalProxy(new THREE.IcosahedronGeometry(1.0, 0), -1.0, 1.0, 0.62);
+    const gConifera = new THREE.ConeGeometry(1.9, 4.6, 5, 1, true);
+    gConifera.translate(0, 2.3, 0);
+    this.geoProxyCopaConifera = aplicarCorBaseVerticalProxy(gConifera, 0, 4.6, 0.58);
+    const gRocha = new THREE.IcosahedronGeometry(0.75, 0);
+    gRocha.translate(0, 0.52, 0);
+    this.geoProxyRocha = aplicarCorBaseVerticalProxy(gRocha, -0.23, 1.27, 0.62);
+    const gArbusto = new THREE.IcosahedronGeometry(0.55, 0);
+    gArbusto.translate(0, 0.36, 0);
+    this.geoProxyArbusto = aplicarCorBaseVerticalProxy(gArbusto, -0.19, 0.91, 0.62);
     const uSprite: UniformsVentoSprite = this.uniformsVento;
     const tJunco = criarTexturaJuncoSprite();
     const tErva = criarTexturaErvaSprite();
@@ -1847,25 +1926,25 @@ export class GerenciadorProps {
       map: this.texArbustoFolha ?? undefined,
       alphaTest: 0.45,
       side: THREE.DoubleSide,
-      roughness: 1.0,
+      roughness: 0.88,
       metalness: 0.0,
-      envMapIntensity: 0,
+      envMapIntensity: 0.14,
     });
     this.matAmora = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.9,
+      roughness: 0.56,
       metalness: 0.0,
-      envMapIntensity: 0,
+      envMapIntensity: 0.28,
       flatShading: true,
     });
 
     this.matRigido = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 1.0,
+      roughness: 0.90,
       metalness: 0.0,
-      envMapIntensity: 0,
+      envMapIntensity: 0.14,
       flatShading: true,
     });
     this.matMinerio = new THREE.MeshStandardMaterial({
@@ -1933,9 +2012,9 @@ export class GerenciadorProps {
     this.matFruta = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.9,
+      roughness: 0.58,
       metalness: 0.0,
-      envMapIntensity: 0,
+      envMapIntensity: 0.28,
       flatShading: true,
     });
     this.texRocha = criarTexturaRochaProps();
@@ -1946,9 +2025,9 @@ export class GerenciadorProps {
       color: '#ffffff',
       map: this.texCasca ?? undefined,
       vertexColors: true,
-      roughness: 1.0,
+      roughness: 0.92,
       metalness: 0.0,
-      envMapIntensity: 0,
+      envMapIntensity: 0.12,
       flatShading: true,
     });
     this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento, this.texFolhas);
@@ -2045,7 +2124,7 @@ export class GerenciadorProps {
     let ocultados = 0;
     grupoAlvo.traverse((obj) => {
       if (!(obj instanceof THREE.InstancedMesh)) return;
-      if (!obj.userData?.propTipo && !obj.userData?.ehExtraArvore) return;
+      if (!obj.userData?.propTipo && !obj.userData?.ehExtraArvore && !obj.userData?.ehProxyDistante) return;
       let alterado = false;
       for (let i = 0; i < obj.count; i++) {
         obj.getMatrixAt(i, _matTmpProp);
@@ -2217,6 +2296,9 @@ export class GerenciadorProps {
       const im = new THREE.InstancedMesh(this.modelosExtrasArvore[extra], this.matRigido, qtd);
       im.userData.ehExtraArvore = true;
       im.userData.extraTipo = extra;
+      im.userData.categoriaProp = 'recurso_pequeno';
+      im.userData.ehProxyDistante = false;
+      im.userData.podeSombra = false;
       im.userData.geoCompartilhada = true;
       for (let i = 0; i < qtd; i++) {
         const o = i * 4;
@@ -2238,14 +2320,225 @@ export class GerenciadorProps {
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
       im.computeBoundingSphere();
-      im.castShadow = projetarSombras;
+      im.castShadow = false;
       im.receiveShadow = true;
       grupoAlvo.add(im);
       if (registrarEmGrandes) {
         this.meshesGrandes.push(im);
       }
     }
+    void projetarSombras;
     grupoAlvo.userData.extrasPorArvoreKey = extrasPorArvoreKey;
+  }
+
+  /**
+   * Anexa proxies estáticos ultra-leves (10–20 tris, sem vento, sem alphaTest, sem sombra)
+   * agrupados em 2–5 InstancedMeshes compartilhados para árvores, rochas grandes e arbustos distantes.
+   * NÃO define `userData.propTipo` para que `nodosColeta` nunca registre objetos distantes.
+   */
+  private anexarProxiesDistantes(
+    lotes: LotePropInstancias[],
+    grupoAlvo: THREE.Group,
+    incluirArbustos: boolean,
+  ): void {
+    const troncos: number[] = [];
+    const copasLargas: number[] = [];
+    const copasConiferas: number[] = [];
+    const rochas: number[] = [];
+    const arbustos: number[] = [];
+
+    for (const lote of lotes) {
+      if (lote.quantidade === 0) continue;
+      const mod = this.modelos[lote.tipo];
+      if (!mod) continue;
+      const cat = classificarCategoriaProp(lote.tipo);
+      const dados = lote.dados;
+      const qtd = lote.quantidade;
+
+      if (cat === 'arvore') {
+        const ehConifera = ehTipoArvoreConifera(lote.tipo);
+        const semCopa = ehArvoreSemCopa(lote.tipo);
+        const ehBambu = lote.tipo === 'bambu';
+        const ehPalmeira = lote.tipo === 'palmeira';
+        const ehLarga = lote.tipo === 'arvore_carvalho' || lote.tipo === 'baoba' || lote.tipo === 'arvore_salgueiro';
+
+        let corTronco = _corTroncoPadrao;
+        if (lote.tipo === 'betula') corTronco = _corTroncoBetula;
+        else if (ehConifera) corTronco = _corTroncoPinheiro;
+        else if (lote.tipo === 'arvore_sombria' || lote.tipo === 'arvore_sombria_cipo') corTronco = _corTroncoSombrio;
+        else if (ehBambu) corTronco = _corTroncoBambu;
+
+        for (let i = 0; i < qtd; i++) {
+          const o = i * 9;
+          const x = dados[o];
+          const y = dados[o + 1];
+          const z = dados[o + 2];
+          const escY = dados[o + 3];
+          const rotY = dados[o + 4];
+          const r = dados[o + 5];
+          const g = dados[o + 6];
+          const b = dados[o + 7];
+
+          const altTronco = (ehConifera ? 3.8 : ehPalmeira ? 6.4 : ehBambu ? 5.2 : semCopa ? 6.2 : 5.0) * escY;
+          const raioTronco = ehBambu ? 0.36 : ehPalmeira ? 0.58 : 0.92;
+          if (semCopa) {
+            troncos.push(x, y, z, raioTronco, altTronco, rotY, r, g, b);
+            continue;
+          }
+          troncos.push(x, y, z, raioTronco, altTronco, rotY, corTronco.r, corTronco.g, corTronco.b);
+
+          if (ehConifera) {
+            copasConiferas.push(x, y + 2.8 * escY, z, 1.05, escY * 1.05, rotY, r, g, b);
+          } else if (ehPalmeira) {
+            copasLargas.push(x, y + 6.5 * escY, z, 2.05, 0.95 * escY, rotY, r, g, b);
+          } else if (ehBambu) {
+            copasLargas.push(x, y + 5.4 * escY, z, 1.0, 1.15 * escY, rotY, r, g, b);
+          } else if (ehLarga) {
+            copasLargas.push(x, y + 5.95 * escY, z, 2.35, 1.75 * escY, rotY, r, g, b);
+          } else {
+            copasLargas.push(x, y + 5.85 * escY, z, 2.05, 1.65 * escY, rotY, r, g, b);
+          }
+        }
+      } else if (cat === 'rocha_grande') {
+        if (lote.tipo === 'cristal') continue;
+        const ehCacto = lote.tipo === 'cacto';
+        const ehRuina = lote.tipo === 'ruina';
+        const ehGrande = lote.tipo === 'rocha_grande' || lote.tipo === 'mesa_rocha';
+        const ehCristalSombrio = lote.tipo === 'cristal_sombrio';
+
+        let corFixa: THREE.Color | null = null;
+        if (ehCacto) corFixa = _corCactoProxy;
+        else if (ehRuina) corFixa = _corRuinaProxy;
+        else if (ehCristalSombrio) corFixa = _corCristalSombrioProxy;
+        else if (lote.tipo === 'veio_carvao') corFixa = _corVeioCarvaoProxy;
+        else if (lote.tipo === 'veio_cobre') corFixa = _corVeioCobreProxy;
+        else if (lote.tipo === 'veio_ferro') corFixa = _corVeioFerroProxy;
+        else if (lote.tipo === 'veio_prata') corFixa = _corVeioPrataProxy;
+        else if (lote.tipo === 'veio_ouro') corFixa = _corVeioOuroProxy;
+        else if (!mod.tingirRigido) corFixa = _corRochaCinza;
+
+        for (let i = 0; i < qtd; i++) {
+          const o = i * 9;
+          const x = dados[o];
+          const y = dados[o + 1];
+          const z = dados[o + 2];
+          const s = dados[o + 3];
+          const rotY = dados[o + 4];
+          const cr = corFixa ? corFixa.r : dados[o + 5];
+          const cg = corFixa ? corFixa.g : dados[o + 6];
+          const cb = corFixa ? corFixa.b : dados[o + 7];
+          const sx = (ehCacto ? 0.28 : ehCristalSombrio ? 0.36 : ehRuina ? 0.65 : ehGrande ? 0.85 : 0.58) * s;
+          const sy = (ehCacto ? 1.15 : ehCristalSombrio ? 0.95 : ehRuina ? 0.85 : ehGrande ? 0.68 : 0.45) * s;
+          const sz = (ehCacto ? 0.28 : ehCristalSombrio ? 0.36 : ehRuina ? 0.55 : ehGrande ? 0.80 : 0.54) * s;
+          rochas.push(x, y, z, sx, sy, sz, rotY, cr, cg, cb);
+        }
+      } else if (cat === 'arbusto' && incluirArbustos) {
+        for (let i = 0; i < qtd; i++) {
+          const o = i * 9;
+          arbustos.push(
+            dados[o],
+            dados[o + 1],
+            dados[o + 2],
+            dados[o + 3],
+            dados[o + 4],
+            dados[o + 5],
+            dados[o + 6],
+            dados[o + 7],
+          );
+        }
+      }
+    }
+
+    const montarProxyArvore = (
+      geo: THREE.BufferGeometry,
+      buf: number[],
+      stride: number,
+      categoria: 'arvore',
+    ) => {
+      const qtd = buf.length / stride;
+      if (qtd === 0) return;
+      const im = new THREE.InstancedMesh(geo, this.matDistanteEstatico, qtd);
+      im.userData.ehProxyDistante = true;
+      im.userData.categoriaProp = categoria;
+      im.userData.ehPequeno = false;
+      im.userData.podeSombra = false;
+      im.userData.geoCompartilhada = true;
+      for (let i = 0; i < qtd; i++) {
+        const o = i * stride;
+        _dummy.position.set(buf[o], buf[o + 1], buf[o + 2]);
+        _dummy.rotation.set(0, buf[o + 5], 0);
+        _dummy.scale.set(buf[o + 3], buf[o + 4], buf[o + 3]);
+        _dummy.updateMatrix();
+        im.setMatrixAt(i, _dummy.matrix);
+        _instCor.setRGB(buf[o + 6], buf[o + 7], buf[o + 8], THREE.SRGBColorSpace);
+        im.setColorAt(i, _instCor);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.castShadow = false;
+      im.receiveShadow = false;
+      im.visible = false;
+      grupoAlvo.add(im);
+    };
+
+    montarProxyArvore(this.geoProxyTronco, troncos, 9, 'arvore');
+    montarProxyArvore(this.geoProxyCopaLarga, copasLargas, 9, 'arvore');
+    montarProxyArvore(this.geoProxyCopaConifera, copasConiferas, 9, 'arvore');
+
+    if (rochas.length > 0) {
+      const qtd = rochas.length / 10;
+      const im = new THREE.InstancedMesh(this.geoProxyRocha, this.matDistanteEstatico, qtd);
+      im.userData.ehProxyDistante = true;
+      im.userData.categoriaProp = 'rocha_grande';
+      im.userData.ehPequeno = false;
+      im.userData.podeSombra = false;
+      im.userData.geoCompartilhada = true;
+      for (let i = 0; i < qtd; i++) {
+        const o = i * 10;
+        _dummy.position.set(rochas[o], rochas[o + 1], rochas[o + 2]);
+        _dummy.rotation.set(0, rochas[o + 6], 0);
+        _dummy.scale.set(rochas[o + 3], rochas[o + 4], rochas[o + 5]);
+        _dummy.updateMatrix();
+        im.setMatrixAt(i, _dummy.matrix);
+        _instCor.setRGB(rochas[o + 7], rochas[o + 8], rochas[o + 9], THREE.SRGBColorSpace);
+        im.setColorAt(i, _instCor);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.castShadow = false;
+      im.receiveShadow = false;
+      im.visible = false;
+      grupoAlvo.add(im);
+    }
+
+    if (arbustos.length > 0) {
+      const qtd = arbustos.length / 8;
+      const im = new THREE.InstancedMesh(this.geoProxyArbusto, this.matDistanteEstatico, qtd);
+      im.userData.ehProxyDistante = true;
+      im.userData.categoriaProp = 'arbusto';
+      im.userData.ehPequeno = true;
+      im.userData.podeSombra = false;
+      im.userData.geoCompartilhada = true;
+      for (let i = 0; i < qtd; i++) {
+        const o = i * 8;
+        _dummy.position.set(arbustos[o], arbustos[o + 1], arbustos[o + 2]);
+        _dummy.rotation.set(0, arbustos[o + 4], 0);
+        _dummy.scale.setScalar(arbustos[o + 3] * 1.05);
+        _dummy.updateMatrix();
+        im.setMatrixAt(i, _dummy.matrix);
+        _instCor.setRGB(arbustos[o + 5], arbustos[o + 6], arbustos[o + 7], THREE.SRGBColorSpace);
+        im.setColorAt(i, _instCor);
+      }
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+      im.castShadow = false;
+      im.receiveShadow = false;
+      im.visible = false;
+      grupoAlvo.add(im);
+    }
   }
 
   definirSombras(ativo: boolean): void {
@@ -2266,10 +2559,14 @@ export class GerenciadorProps {
     zoom: number,
     modoNormal: boolean,
     animar: boolean,
+    camX = 0,
+    camZ = 0,
+    permitirPequenos = true,
   ): void {
     this.uniformsVento.uTempo.value = tempo;
     this.uniformsVento.uVentoDir.value.set(ventoX, ventoZ);
     this.uniformsVento.uVentoAtivo.value = animar ? 1 : 0;
+    this.uniformsVento.uCamPos.value.set(camX, 0, camZ);
 
     // Cristais roxos brilham mais suavemente ao anoitecer e pulsam levemente
     this.matCristal.emissiveIntensity = 0.35 + fatorNoite * 1.15;
@@ -2278,7 +2575,7 @@ export class GerenciadorProps {
 
     // LOD: no modo de depuração (2–8) ou zoom muito distante, oculta props
     const mostrarGrandes = modoNormal && zoom >= 0.12;
-    const mostrarPequenos = modoNormal && zoom >= 0.56;
+    const mostrarPequenos = permitirPequenos && modoNormal && zoom >= 0.56;
     if (!this.visInicializado || mostrarGrandes !== this.ultimoMostrarGrandes) {
       this.ultimoMostrarGrandes = mostrarGrandes;
       for (let i = 0; i < this.meshesGrandes.length; i++) {
@@ -2305,9 +2602,14 @@ export class GerenciadorProps {
     lotes: LotePropInstancias[],
     projetarSombras: boolean,
     modoVoo = false,
+    modoDetalhe: 'completo' | 'distante' = 'completo',
   ): { grupo: THREE.Group; disposables: THREE.BufferGeometry[] } {
     const grupo = new THREE.Group();
     const disposables: THREE.BufferGeometry[] = [];
+    if (modoDetalhe === 'distante') {
+      this.anexarProxiesDistantes(lotes, grupo, false);
+      return { grupo, disposables };
+    }
     for (const lote of lotes) {
       if (lote.quantidade === 0) continue;
       const mod = this.modelos[lote.tipo];
@@ -2316,6 +2618,8 @@ export class GerenciadorProps {
       const dados = lote.dados;
       const qtd = lote.quantidade;
       const ehArvore = TIPOS_ARVORE_EXATA.has(lote.tipo);
+      const categoriaProp = classificarCategoriaProp(lote.tipo);
+      const podeSombra = !mod.ehPequeno && categoriaProp !== 'recurso_pequeno';
 
       const criarInst = (geoBase: THREE.BufferGeometry, mat: THREE.Material, aplicarCor: boolean, ehFolia: boolean) => {
         const geo = ehFolia ? geoBase.clone() : geoBase;
@@ -2327,6 +2631,9 @@ export class GerenciadorProps {
         const im = new THREE.InstancedMesh(geo, mat, qtd);
         im.userData.propTipo = lote.tipo;
         im.userData.ehPequeno = mod.ehPequeno;
+        im.userData.categoriaProp = categoriaProp;
+        im.userData.ehProxyDistante = false;
+        im.userData.podeSombra = podeSombra;
         im.userData.geoPropria = ehFolia;
         for (let i = 0; i < qtd; i++) {
           const o = i * 9;
@@ -2346,7 +2653,7 @@ export class GerenciadorProps {
         im.instanceMatrix.needsUpdate = true;
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.computeBoundingSphere();
-        im.castShadow = projetarSombras && !mod.ehPequeno;
+        im.castShadow = projetarSombras && podeSombra;
         im.receiveShadow = true;
         grupo.add(im);
         if (ehFolia) disposables.push(geo);
@@ -2386,6 +2693,7 @@ export class GerenciadorProps {
     if (!modoVoo) {
       this.anexarExtrasArvores(lotes, grupo, projetarSombras, false);
     }
+    this.anexarProxiesDistantes(lotes, grupo, !modoVoo);
     return { grupo, disposables };
   }
 
@@ -2420,5 +2728,11 @@ export class GerenciadorProps {
     this.texCristalSombrio?.dispose();
     this.matFruta.dispose();
     this.matFolhagem.dispose();
+    this.matDistanteEstatico.dispose();
+    this.geoProxyTronco.dispose();
+    this.geoProxyCopaLarga.dispose();
+    this.geoProxyCopaConifera.dispose();
+    this.geoProxyRocha.dispose();
+    this.geoProxyArbusto.dispose();
   }
 }

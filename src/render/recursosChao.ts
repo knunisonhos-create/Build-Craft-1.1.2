@@ -836,9 +836,10 @@ export class RecursosChao {
       }
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
       im.castShadow = false;
       im.receiveShadow = true;
-      im.frustumCulled = false;
+      im.frustumCulled = true;
       this.grupo.add(im);
       return im;
     };
@@ -1059,9 +1060,10 @@ export class RecursosChao {
       }
       im.instanceMatrix.needsUpdate = true;
       if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
       im.castShadow = false;
       im.receiveShadow = true;
-      im.frustumCulled = false;
+      im.frustumCulled = true;
       grupoChunk.add(im);
     };
 

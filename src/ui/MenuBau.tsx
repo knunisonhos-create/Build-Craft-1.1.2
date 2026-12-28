@@ -186,13 +186,7 @@ export function MenuBau({
                     <span>
                       Quantidade:{' '}
                       <strong className="text-[#f4c668]">
-                        {slotAtivo.quantidade}/{defAtiva.maxStack}
-                      </strong>
-                    </span>
-                    <span>
-                      Peso:{' '}
-                      <strong className="text-slate-100">
-                        {(defAtiva.peso * slotAtivo.quantidade).toFixed(1)} kg
+                        {slotAtivo.quantidade}/{defAtiva.maxStack} un.
                       </strong>
                     </span>
                     {durAtual !== null && durMax !== null && (

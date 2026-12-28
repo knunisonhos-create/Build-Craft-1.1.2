@@ -673,6 +673,19 @@ export type MensagemParaWorker =
       parametros: ParametrosGeracao;
     }
   | {
+      tipo: 'remesharChunk';
+      idRequisicao: number;
+      cx: number;
+      cz: number;
+      seed: string;
+      lod: number;
+      parametros: ParametrosGeracao;
+      dados?: DadosChunkPuro;
+    }
+  | {
+      tipo: 'limparCache';
+    }
+  | {
       tipo: 'gerar';
       idRequisicao: number;
       parametros: ParametrosGeracao;
@@ -683,6 +696,7 @@ export type MensagemDoWorker =
       tipo: 'chunkPronto';
       idRequisicao: number;
       resultado: ResultadoChunkWorker;
+      reaproveitado?: boolean;
     }
   | {
       tipo: 'progresso';

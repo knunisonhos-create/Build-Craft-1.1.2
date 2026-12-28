@@ -614,16 +614,6 @@ export function MenuInventario({
                     </span>
                   </div>
                   <div className="flex flex-col">
-                    <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Carga</span>
-                    <span
-                      className={`text-[15px] font-bold leading-tight tabular-nums ${
-                        atributos.cargaAtual > atributos.cargaMax ? 'text-red-400' : 'text-slate-100'
-                      }`}
-                    >
-                      {atributos.cargaAtual.toFixed(1)}/{atributos.cargaMax}kg
-                    </span>
-                  </div>
-                  <div className="flex flex-col">
                     <span className="text-[11px] font-medium uppercase tracking-wide text-slate-400">Slots</span>
                     <span className="text-[15px] font-bold leading-tight text-slate-100 tabular-nums">
                       {atributos.slotsUsados}/{atributos.slotsMax}
@@ -721,8 +711,7 @@ export function MenuInventario({
                               {def.nome}
                             </div>
                             <div className="mt-0.5 text-xs text-slate-400 tabular-nums">
-                              {LABEL_CATEGORIA_ECONOMIA[def.categoriaEconomia]} · Peso{' '}
-                              {def.peso.toFixed(1)} kg
+                              {LABEL_CATEGORIA_ECONOMIA[def.categoriaEconomia]}
                               {receitaAtiva.resultadoQtd && receitaAtiva.resultadoQtd > 1
                                 ? ` · Produz ${receitaAtiva.resultadoQtd} un.`
                                 : ''}
@@ -803,14 +792,8 @@ export function MenuInventario({
                 <span className="font-bold uppercase tracking-wide text-slate-100">
                   Mochila ({atributos.slotsUsados}/{atributos.slotsMax})
                 </span>
-                <span
-                  className={
-                    atributos.cargaAtual > atributos.cargaMax
-                      ? 'font-bold text-red-400 tabular-nums'
-                      : 'font-semibold text-slate-300 tabular-nums'
-                  }
-                >
-                  {atributos.cargaAtual.toFixed(1)} / {atributos.cargaMax} kg
+                <span className="font-semibold text-slate-300 tabular-nums">
+                  {atributos.slotsMax - atributos.slotsUsados} liv.
                 </span>
               </div>
 
@@ -883,8 +866,7 @@ export function MenuInventario({
                           )}
                         </div>
                         <div className="text-xs text-slate-300">
-                          {detalheAtalho.qtd}/{defAtalho.maxStack} ·{' '}
-                          {(defAtalho.peso * detalheAtalho.qtd).toFixed(1)} kg
+                          {detalheAtalho.qtd}/{defAtalho.maxStack} un.
                           {defAtalho.durabilidadeMax && (
                             <>
                               {' '}
@@ -1018,8 +1000,7 @@ export function MenuInventario({
                           )}
                         </div>
                         <div className="text-xs text-slate-300">
-                          {slotAtivo.quantidade}/{defAtiva.maxStack} ·{' '}
-                          {(defAtiva.peso * slotAtivo.quantidade).toFixed(1)} kg
+                          {slotAtivo.quantidade}/{defAtiva.maxStack} un.
                           {defAtiva.durabilidadeMax && (
                             <>
                               {' '}

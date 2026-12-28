@@ -171,12 +171,8 @@ export function aplicarBuffCulinario(
       };
     case 'pao_nozes':
       return {
-        estado: {
-          ...atual,
-          cargaBonusKg: Math.max(atual.cargaBonusKg, 10),
-          cargaBonusSeg: 300,
-        },
-        aviso: 'Pão de Nozes: +10 kg de carga por 5:00.',
+        estado: atual,
+        aviso: 'Pão de Nozes: alimento nutritivo (+25 energia, +4 vida).',
       };
     case 'espetinho_cacador':
       return {
@@ -253,8 +249,8 @@ export function aplicarBuffCulinario(
       };
     case 'pure_abobora':
       return {
-        estado: { ...atual, cargaBonusKg: 15, cargaBonusSeg: 300 },
-        aviso: 'Purê de Abóbora: +15 kg de carga por 5:00.',
+        estado: atual,
+        aviso: 'Purê de Abóbora: refeição cremosa (+15 energia, +4 vida).',
       };
     case 'salada_minerador':
       return {

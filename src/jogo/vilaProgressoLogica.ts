@@ -17,8 +17,6 @@ import type { ParametrosGeracao } from '../tipos';
 import {
   ITENS_LEGUMES,
   adicionarItemNaMochila,
-  calcularCapacidadeMochila,
-  calcularPesoTotal,
   CATALOGO_ITENS,
   type EstadoInventario,
   type TipoItemId,
@@ -883,7 +881,7 @@ export interface ResultadoColetaAjudante {
   restanteSemEspaco: number;
 }
 
-/** Transfere o máximo possível do estoque do ajudante para a mochila respeitando cargaMax. */
+/** Transfere o máximo possível do estoque do ajudante para a mochila respeitando apenas os slots. */
 export function coletarEstoqueAjudante(
   vila: EstadoProgressoVila,
   ajudanteId: string,
@@ -900,19 +898,13 @@ export function coletarEstoqueAjudante(
   }
 
   let invAtual = inv;
-  const { cargaMax } = calcularCapacidadeMochila(invAtual);
   const novoEstoque: Partial<Record<TipoItemId, number>> = { ...ajudante.estoque };
   const coletados: Array<{ itemId: TipoItemId; quantidade: number }> = [];
   let restanteSemEspaco = 0;
 
   for (const { itemId, quantidade } of itens) {
-    const pesoUnit = CATALOGO_ITENS[itemId].peso;
     let adicionadosItem = 0;
     for (let u = 0; u < quantidade; u++) {
-      const pesoAtual = calcularPesoTotal(invAtual);
-      if (pesoAtual + pesoUnit > cargaMax + 0.0001) {
-        break;
-      }
       const add = adicionarItemNaMochila(invAtual, itemId, 1);
       if (add.adicionados <= 0) {
         break;

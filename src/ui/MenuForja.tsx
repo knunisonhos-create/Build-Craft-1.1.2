@@ -372,8 +372,7 @@ export function MenuForja({
                           {defPronto.nome}
                         </span>
                         <span className="text-xs text-slate-400 tabular-nums">
-                          {LABEL_CATEGORIA_ECONOMIA[defPronto.categoriaEconomia]} · Peso{' '}
-                          {defPronto.peso.toFixed(1)} kg
+                          {LABEL_CATEGORIA_ECONOMIA[defPronto.categoriaEconomia]}
                         </span>
                       </div>
                       <p className="mt-1 text-xs text-slate-300 tabular-nums">
@@ -410,7 +409,6 @@ export function MenuForja({
                           {LABEL_CATEGORIA_ECONOMIA[defRes.categoriaEconomia]}
                           {receitaAtiva.resultadoQtd > 1 ? ` · Produz ${receitaAtiva.resultadoQtd} un.` : ''}
                           {` · 2s por produção · Prontos: ${prontosTotal} un.`}
-                          {` · Peso ${defRes.peso.toFixed(1)} kg`}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs leading-relaxed text-slate-300">
