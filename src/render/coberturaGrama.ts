@@ -239,7 +239,7 @@ export class CoberturaGrama {
   readonly grupo = new THREE.Group();
   private readonly uniforms: UniformsVentoSprite;
   private readonly atlas: THREE.CanvasTexture;
-  private readonly material: THREE.MeshStandardMaterial;
+  private readonly material: THREE.MeshLambertMaterial;
   private readonly geoBase: THREE.BufferGeometry;
   private meshes: THREE.InstancedMesh[] = [];
   private tufos = new Map<number, TufoGramaColetavel>();

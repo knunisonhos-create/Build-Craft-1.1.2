@@ -166,3 +166,31 @@ test('slot de pet, receitas da mesa de artesanato e ícones pixel-art existem', 
   inv = equiparItemDaMochila(inv, slotPet);
   assert.equal(inv.equipados.pet, 'pet_lobo');
 });
+
+test('raposa capturada na gaiola pode ser domesticada em 3 dias virando pet_raposa', () => {
+  assert.equal(ehAnimalMedioCapturavel('raposa'), true);
+  assert.equal(ehAnimalHostilDomavel('raposa'), true);
+  assert.equal(obterPetDoAnimal('raposa'), 'pet_raposa');
+  assert.equal(CATALOGO_ITENS.pet_raposa.slotEquip, 'pet');
+  assert.equal(temSpritePixelArt('pet_raposa'), true);
+
+  let inv = criarEstadoInventarioInicial();
+  inv = adicionarItemNaMochila(inv, 'carne_crua', 3).inv;
+  let gaiola = criarGaiolaBase({ estado: 'capturada', animalTipo: 'raposa' });
+
+  for (let dia = 1; dia <= DIAS_CARNE_PARA_DOMAR; dia++) {
+    const res = alimentarAnimalNaGaiola(gaiola, inv, dia);
+    assert.equal(res.ok, true);
+    gaiola = res.gaiola;
+    inv = res.inv;
+  }
+
+  assert.equal(gaiola.domado, true);
+  assert.equal(obterPetDoAnimal(gaiola.animalTipo), 'pet_raposa');
+
+  inv = adicionarItemNaMochila(inv, 'pet_raposa', 1).inv;
+  const slotPet = inv.mochila.findIndex((s) => s?.itemId === 'pet_raposa');
+  inv = equiparItemDaMochila(inv, slotPet);
+  assert.equal(inv.equipados.pet, 'pet_raposa');
+});
+

@@ -100,7 +100,7 @@ export class CasaNecromante3D {
   readonly hortaLocalX: number;
   readonly hortaLocalZ: number;
 
-  private readonly luzArcana = new THREE.PointLight(0xa855f7, 0, 18, 1.35);
+  private luzArcanaInt = 0;
   private readonly matBrilhoArcano: THREE.MeshStandardMaterial;
   private readonly geometrias: THREE.BufferGeometry[] = [];
   private readonly materiais: THREE.Material[] = [];
@@ -284,8 +284,7 @@ export class CasaNecromante3D {
     montarMesh(geoHortaTerra, matHortaTerra, false);
     montarMesh(geoHortaPlantas, matHortaPlantas, true);
 
-    this.luzArcana.position.set(0.68, 2.15, 2.95);
-    this.grupo.add(this.luzArcana);
+    // Luz arcana da casa atendida pelo pool global de PointLights
 
     if (bloquearSeObjetoPesado(this.grupo, `CasaNecromante:${this.casaId}`)) {
       this.grupo.clear();
@@ -361,16 +360,30 @@ export class CasaNecromante3D {
 
   atualizarNoite(fatorNoite: number, tempo: number): void {
     if (!this.grupo.visible) {
-      this.luzArcana.intensity = 0;
+      this.luzArcanaInt = 0;
       return;
     }
     const pulso = 0.88 + Math.sin(tempo * 3.1) * 0.12;
     this.matBrilhoArcano.emissiveIntensity = (0.45 + fatorNoite * 0.85) * pulso;
-    this.luzArcana.intensity = (0.55 + fatorNoite * 2.2) * pulso;
+    this.luzArcanaInt = (0.55 + fatorNoite * 2.2) * pulso;
+  }
+
+  obterFonteLuzArcana(): { x: number; y: number; z: number; cor: number; intensidade: number; distancia: number; decay: number } | null {
+    if (!this.grupo.visible || this.luzArcanaInt <= 0.01) return null;
+    const pos = this.localParaCena(0.68, 2.95);
+    return {
+      x: pos.x,
+      y: this.alturaBase + 2.15,
+      z: pos.z,
+      cor: 0xa855f7,
+      intensidade: this.luzArcanaInt,
+      distancia: 18,
+      decay: 1.35,
+    };
   }
 
   dispose(): void {
-    this.luzArcana.intensity = 0;
+    this.luzArcanaInt = 0;
     this.grupo.clear();
     for (const g of this.geometrias) g.dispose();
     for (const m of this.materiais) m.dispose();

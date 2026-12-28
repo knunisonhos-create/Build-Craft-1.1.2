@@ -289,12 +289,12 @@ test('ao retornar ao chao apos voo, grama, moitas, pedrinhas, gravetos e frutos/
   }
 });
 
-test('modo voo expande alcance de chunks para 30 e restaura raio original ao pousar', () => {
-  assert.equal(RAIO_RENDER_CHUNKS_VOO, 30);
-  assert.equal(calcularRaioRenderEfetivo(10, false), 10);
-  assert.equal(calcularRaioRenderEfetivo(10, true), 30);
-  assert.equal(calcularRaioRenderEfetivo(14, true), 30);
-  assert.equal(calcularRaioRenderEfetivo(34, true), 34);
+test('modo voo expande alcance de chunks para 14 e restaura raio original ao pousar', () => {
+  assert.equal(RAIO_RENDER_CHUNKS_VOO, 14);
+  assert.equal(calcularRaioRenderEfetivo(8, false), 8);
+  assert.equal(calcularRaioRenderEfetivo(8, true), 14);
+  assert.equal(calcularRaioRenderEfetivo(10, true), 14);
+  assert.equal(calcularRaioRenderEfetivo(18, true), 18);
   assert.equal(calcularRaioRenderEfetivo(12, false), 12);
 });
 

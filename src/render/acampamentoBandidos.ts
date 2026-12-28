@@ -108,7 +108,7 @@ export class AcampamentoBandidos3D {
   readonly yaw: number;
   readonly info: AcampamentoBandidosPlanejado;
 
-  private readonly luzFogueira = new THREE.PointLight(0xff9438, 0, 26, 1.2);
+  private luzFogueiraInt = 0;
   private readonly matLanterna: THREE.MeshStandardMaterial;
   private readonly recursosFogueira: RecursosFogueiraPadrao;
   private readonly possuiRecursosFogueira: boolean;
@@ -390,10 +390,7 @@ export class AcampamentoBandidos3D {
       this.grupo.add(this.fogueiraPadrao.grupo);
     }
 
-    // Luz suave da fogueira central (mesma posição e curva da fogueira oficial do jogo)
-    this.luzFogueira.position.set(0, 0.95, 0);
-    this.luzFogueira.castShadow = false;
-    this.grupo.add(this.luzFogueira);
+    // Luz suave da fogueira central atendida pelo pool global de PointLights
 
     // Anexa o animal preso dentro da gaiola fechada (apenas visual, como gaiola capturada)
     for (const gInfo of planejado.gaiolas) {
@@ -488,29 +485,42 @@ export class AcampamentoBandidos3D {
     camCenaZ: number,
   ): void {
     if (!this.grupo.visible) {
-      this.luzFogueira.intensity = 0;
+      this.luzFogueiraInt = 0;
       return;
     }
     const dx = this.cenaX - camCenaX;
     const dz = this.cenaZ - camCenaZ;
     const perto = dx * dx + dz * dz <= 55 * 55;
     if (!perto) {
-      this.luzFogueira.intensity = calcularIntensidadeLuzFogueira(fatorNoite, tempo, false);
+      this.luzFogueiraInt = calcularIntensidadeLuzFogueira(fatorNoite, tempo, false);
       return;
     }
     if (this.fogueiraPadrao) {
       animarFogueiraPadrao(this.fogueiraPadrao, tempo);
     }
     this.matLanterna.emissiveIntensity = 0.55 + fatorNoite * 0.85;
-    this.luzFogueira.intensity = calcularIntensidadeLuzFogueira(fatorNoite, tempo, true);
+    this.luzFogueiraInt = calcularIntensidadeLuzFogueira(fatorNoite, tempo, true);
     for (let i = 0; i < this.animaisPresos.length; i++) {
       const ap = this.animaisPresos[i];
       ap.root.rotation.y = ap.yawBase + Math.sin(tempo * 0.9 + i) * 0.28;
     }
   }
 
+  obterFonteLuzFogueira(): { x: number; y: number; z: number; cor: number; intensidade: number; distancia: number; decay: number } | null {
+    if (!this.grupo.visible || this.luzFogueiraInt <= 0.01) return null;
+    return {
+      x: this.cenaX,
+      y: this.alturaBase + 0.95,
+      z: this.cenaZ,
+      cor: 0xff9438,
+      intensidade: this.luzFogueiraInt,
+      distancia: 26,
+      decay: 1.2,
+    };
+  }
+
   dispose(): void {
-    this.luzFogueira.intensity = 0;
+    this.luzFogueiraInt = 0;
     if (this.fogueiraPadrao) {
       this.grupo.remove(this.fogueiraPadrao.grupo);
       for (const g of this.fogueiraPadrao.geos) g.dispose();

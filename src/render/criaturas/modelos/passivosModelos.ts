@@ -18,7 +18,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 // penas: ruído suave com fiapos mais escuros e pontos mais claros
 const fur=(r,g,b)=>M((x,y)=>{let v=n(8)+(((x*3+y*5)%9==0)?-14:0);if(rnd()<.05)v+=16;return[r+v,g+v*.8,b+v*.6]});
 const grey=fur(150,160,178),light=fur(214,218,228),dark=fur(92,102,122);
@@ -118,7 +118,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b)=>M((x,y)=>{const v=n(8)+((x+(y%8<4?0:4))%8==0||y%8==0?-16:0);return[r+v,g+v,b+v*.8]});
 const feather=tone(238,234,224),shade=tone(214,206,192);
 const red=M((x,y)=>{const v=n(10);return[206+v,44+v*.5,38]});
@@ -214,7 +214,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 // pelo: ruído suave com fiapos mais escuros e pontos mais claros
 const fur=(r,g,b)=>M((x,y)=>{let v=n(8)+(((x*3+y*5)%9==0)?-14:0);if(rnd()<.05)v+=16;return[r+v,g+v*.8,b+v*.6]});
 const coat=fur(178,150,122),cream=fur(242,232,216),white=fur(252,250,246);
@@ -342,7 +342,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const spot=(x,y)=>Math.sin(x*.393+Math.sin(y*.393)*2.2)*Math.sin(y*.393+x*.196)>.22;
 const hide=M((x,y)=>{const v=n(8);return spot(x,y)?[36+v,32+v,32+v]:[232+v,228+v,218+v]},2);
 const white=M((x,y)=>{const v=n(8);return[232+v,228+v,218+v]});
@@ -454,7 +454,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b)=>M((x,y)=>{let v=n(8)+((x*5+(y>>2))%11==0?-8:0);return[r+v,g+v*.7,b+v*.5]});
 const coat=tone(144,82,42),darkC=tone(88,52,32),mane=tone(38,28,24),white=tone(230,224,212);
 const black=M((x,y)=>[16+n(4),13+n(4),12+n(4)]);
@@ -512,6 +512,29 @@ for(const [N,x,z,front,ph] of[['FL',1,.32,1,0],['FR',-1,.32,1,Math.PI],['BL',1,-
 }
 const shadow=new T.Object3D();
 
+const selaGroup=new T.Group();
+selaGroup.userData.naoMesclar=true;
+selaGroup.visible=false;
+body.add(selaGroup);
+const couroSelaMat=tone(96,52,24);
+const estriboMat=M((x,y)=>[165+n(8),145+n(8),96+n(6)]);
+{
+  const manta=new T.Mesh(new T.BoxGeometry(.49,.05,.46),darkC);
+  manta.position.set(0,.21,.01);
+  selaGroup.add(manta);
+  const assento=new T.Mesh(new T.BoxGeometry(.36,.07,.32),couroSelaMat);
+  assento.position.set(0,.255,.01);
+  selaGroup.add(assento);
+  const encosto=new T.Mesh(new T.BoxGeometry(.34,.09,.07),couroSelaMat);
+  encosto.position.set(0,.305,-.13);
+  selaGroup.add(encosto);
+  for(const sx of[-1,1]){
+    const alca=new T.Mesh(new T.BoxGeometry(.035,.22,.05),estriboMat);
+    alca.position.set(sx*.245,.12,.04);
+    selaGroup.add(alca);
+  }
+}
+
 let mode="idle";
 function leg(l,swing,lift){const h=(l.front?.2:-.25)+swing,k=(l.front?-.4:.5)+lift;l.hip.rotation.x=h;l.knee.rotation.x=k;l.foot.rotation.x=-h-k}
 function tick(t){
@@ -540,6 +563,9 @@ function tick(t){
       mode = modo;
       tick(t);
     },
+    definirSelado(selado: boolean) {
+      selaGroup.visible = selado;
+    },
   };
 };
 
@@ -550,7 +576,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 // pelo: ruído suave com fiapos mais escuros e pontos mais claros
 const fur=(r,g,b)=>M((x,y)=>{let v=n(8)+(((x*3+y*5)%9==0)?-14:0);if(rnd()<.05)v+=16;return[r+v,g+v*.8,b+v*.6]});
 const orange=fur(228,126,46),cream=fur(247,238,220);
@@ -697,7 +723,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b)=>M((x,y)=>{let v=n(12)+((x%4==0||y%4==0)?-16:0);if(rnd()<.05)v+=30;return[r+v,g+v,b+v*.6]});
 const skin=tone(88,140,54),darkS=tone(52,96,40),belly=tone(194,188,112);
 const black=M((x,y)=>[14+n(4),14+n(4),8]);
@@ -739,7 +765,7 @@ for(const s of[-1,1]){
   bar(head,V(s*.093,.078,.084),V(s*.099,.079,.087),.009,.008,black);
 }
 const jaw=J('jaw',head,0,-.035,.02);bar(jaw,V(0,0,0),V(0,-.005,.17),.058,.024,belly).scale.z=.45;
-const tongue=J('tongue',head,0,-.025,.14);bar(tongue,V(0,0,0),V(0,0,.1),.012,.01,pink);
+const tongue=J('tongue',head,0,-.025,.14);tongue.userData.naoMesclar=true;bar(tongue,V(0,0,0),V(0,0,.1),.012,.01,pink);
 for(const s of[-1,1])bar(tongue,V(0,0,.095),V(s*.028,0,.14),.008,0,pink);
 // cauda em 6 segmentos
 const tail=[];let par=body;
@@ -793,7 +819,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const orange=M((x,y)=>{let v=n(12);if(y%8==0||y%8==7)v-=20;if(rnd()<.04)v+=34;return[226+v,112+v*.8,30+v*.4]});
 const dark=M((x,y)=>{const v=n(10);return[150+v,64+v*.6,18]});
 const legM=M((x,y)=>{const v=n(10),r=(y%10<2)?-26:0;return[186+v+r,86+v*.7+r,24+r*.3]});
@@ -900,7 +926,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const gel=M((x,y)=>{const v=n(9)+(y<5?26:0);if(rnd()<.03)return[190,232,255];return[70+v,166+v,232+v*.6]},6,{transparent:true,opacity:.72,depthWrite:false});
 const coreM=M((x,y)=>{const v=n(14);return[30+v,92+v,190+v]});
 const black=M((x,y)=>[14+n(4),24+n(5),52+n(6)]);
@@ -982,8 +1008,8 @@ export const criar_slime_sombrio: FabricaCriaturaHex = (cache, usarSombras) => {
     const k = 'slime_sombrio_m' + _mSeq++;
     let mat = cache.cache.get(k);
     if (!mat) {
-      mat = new T.MeshPhongMaterial(
-        Object.assign({ map: tex(fn, rep), flatShading: true, shininess: 0, specular: 0 }, o),
+      mat = new T.MeshLambertMaterial(
+        Object.assign({ map: tex(fn, rep), flatShading: true }, o),
       );
       cache.cache.set(k, mat);
       cache.materiais.push(mat);
@@ -1148,7 +1174,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="ovelha_m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="ovelha_m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b,a)=>M((x,y)=>{const v=n(a||8);return[r+v,g+v,b+v]});
 // lã: cachos claros e sombras; pele tosquiada: marcas da máquina
 const wool=M((x,y)=>{const v=n(7)+Math.sin(x*.8+Math.sin(y*.8)*2)*Math.sin(y*.8)*14;return[232+v,225+v,208+v]},3);
@@ -1202,7 +1228,7 @@ const root=J('root',scene);
 const BY=.49;
 const body=J('body',root,0,BY,0);
 const coat=[],bare=[];
-const G=(parent,list)=>{const g=new T.Group();parent.add(g);list.push(g);return g};
+const G=(parent,list)=>{const g=new T.Group();g.userData.grupoToggle=list===coat?'la':'pelada';parent.add(g);list.push(g);return g};
 const bw=G(body,coat),bs=G(body,bare);
 // tronco: cada anel hexagonal é [z, raio, altura do centro]
 function loft(p,rings,m){const k=rings.length-1,g=new T.CylinderGeometry(1,1,1,6,k);g.rotateY(Math.PI/6);g.rotateX(Math.PI/2);
@@ -1275,7 +1301,7 @@ for(const [N,x,z,front,ph] of[['FL',1,.2,1,0],['FR',-1,.2,1,Math.PI],['BL',1,-.2
   const foot=J('foot'+N,knee,0,-.18,0);bar(foot,V(0,0,0),V(0,-.05,.008),.03,.042,dark,false,5);
   legs.push({N,front,ph,hip,knee,foot});
 }
-function fleece(on){coat.forEach(g=>g.visible=on);bare.forEach(g=>g.visible=!on)}
+function fleece(on){coat.forEach(g=>g.visible=on);bare.forEach(g=>g.visible=!on);if(root.userData.meshesLa)root.userData.meshesLa.forEach(m=>m.visible=on);if(root.userData.meshesPelada)root.userData.meshesPelada.forEach(m=>m.visible=!on)}
 fleece(true);
 
 let mode='idle',graze=0,last=0;

@@ -15,6 +15,9 @@ import {
   testarContatoCorpoGolpe,
 } from './combateLogica';
 import { CATALOGO_CRIATURAS, obterCandidatasParaBioma } from './criaturas/catalogo';
+import * as THREE from 'three';
+import { SistemaProjeteisEImpactos } from './projeteis';
+import { criar_troll } from './criaturas/modelos/monstrosDiaNoiteModelos';
 
 test('golpe em cone atinge criatura à frente e ignora atrás ou fora do alcance', () => {
   const origem = { x: 0, y: 1.65, z: 0 };
@@ -224,3 +227,104 @@ test('formiga gigante aparece nos desertos em qualquer horário e surge em bando
     assert.ok(tam >= 2 && tam <= 3);
   }
 });
+
+test('sistema de projéteis suporta bola roxa, pedra de troll, espinho de cacto e ácido de inseto', () => {
+  const sistema = new SistemaProjeteisEImpactos();
+  const origem = new THREE.Vector3(0, 1.5, 0);
+
+  sistema.dispararMagia(origem, new THREE.Vector3(0, 0, 1), 10, 9, 'Bruxa');
+  sistema.dispararProjetilMonstro({
+    tipo: 'pedra_troll',
+    origem,
+    velocidadeVec: new THREE.Vector3(0, 5, 12),
+    dano: 14,
+    origemNome: 'Troll da Pedra',
+  });
+  sistema.dispararProjetilMonstro({
+    tipo: 'espinho_cacto',
+    origem,
+    velocidadeVec: new THREE.Vector3(0, 0.5, 14),
+    dano: 5,
+    origemNome: 'Monstro Cacto',
+  });
+  sistema.dispararProjetilMonstro({
+    tipo: 'acido_inseto',
+    origem,
+    velocidadeVec: new THREE.Vector3(0, 2, 11),
+    dano: 6,
+    origemNome: 'Formiga Gigante',
+  });
+
+  assert.equal(sistema.magias.length, 4);
+  assert.equal(sistema.magias[0].tipo, 'energia_roxa');
+  assert.equal(sistema.magias[0].gravidade, 0);
+  assert.equal(sistema.magias[0].origemNome, 'Bruxa');
+
+  assert.equal(sistema.magias[1].tipo, 'pedra_troll');
+  assert.ok(sistema.magias[1].gravidade > 5);
+  assert.equal(sistema.magias[1].origemNome, 'Troll da Pedra');
+
+  assert.equal(sistema.magias[2].tipo, 'espinho_cacto');
+  assert.ok(sistema.magias[2].gravidade > 0);
+  assert.equal(sistema.magias[2].origemNome, 'Monstro Cacto');
+
+  assert.equal(sistema.magias[3].tipo, 'acido_inseto');
+  assert.ok(sistema.magias[3].gravidade > 0);
+  assert.equal(sistema.magias[3].origemNome, 'Formiga Gigante');
+
+  for (const m of sistema.magias) {
+    sistema.orientarProjetilMonstro(m, 0.016);
+  }
+  sistema.dispose();
+});
+
+test('troll executa animação arremesso abaixando-se, pegando pedra no chão e lançando', () => {
+  const noop = () => {};
+  const ctx = {
+    createImageData: (w: number, h: number) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h }),
+    putImageData: noop,
+    fillRect: noop,
+    clearRect: noop,
+    beginPath: noop,
+    closePath: noop,
+    moveTo: noop,
+    lineTo: noop,
+    arc: noop,
+    fill: noop,
+    stroke: noop,
+    drawImage: noop,
+    getImageData: (_x: number, _y: number, w: number, h: number) => ({
+      data: new Uint8ClampedArray(w * h * 4),
+      width: w,
+      height: h,
+    }),
+  };
+  (globalThis as Record<string, unknown>).document = {
+    createElement: () => ({ width: 32, height: 32, getContext: () => ctx }),
+  };
+
+  const cache = { cache: new Map(), materiais: [], texturas: [], dispor: () => {} };
+  const troll = criar_troll(cache, true);
+
+  let pedraMesh: THREE.Object3D | null = null;
+  troll.root.traverse((obj) => {
+    if (obj.userData?.naoMesclar) pedraMesh = obj;
+  });
+  assert.ok(pedraMesh, 'troll deve possuir pedra na mão esquerda marcada com naoMesclar');
+  assert.equal((pedraMesh as THREE.Object3D).visible, false);
+
+  // Início (p = 0 < 0.32): troll começa a abaixar, pedra ainda oculta
+  troll.atualizar(0, 'arremesso');
+  assert.equal((pedraMesh as THREE.Object3D).visible, false);
+
+  // Fase de erguer e preparar o arremesso (t = 0.9 -> p = 0.5): pedra visível na mão
+  troll.atualizar(0.9, 'arremesso');
+  assert.equal((pedraMesh as THREE.Object3D).visible, true);
+
+  // Fase após o lançamento (t = 1.5 -> p = 0.833 >= 0.72): pedra volta a ficar oculta na mão
+  troll.atualizar(1.5, 'arremesso');
+  assert.equal((pedraMesh as THREE.Object3D).visible, false);
+
+  cache.dispor();
+});
+

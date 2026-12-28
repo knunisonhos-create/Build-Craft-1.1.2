@@ -236,8 +236,8 @@ export class RecursosChao {
   readonly grupo = new THREE.Group();
   private readonly geoPedregulho: THREE.BufferGeometry;
   private readonly geoGraveto: THREE.BufferGeometry;
-  private readonly matPedregulho: THREE.MeshStandardMaterial;
-  private readonly matGraveto: THREE.MeshStandardMaterial;
+  private readonly matPedregulho: THREE.MeshLambertMaterial;
+  private readonly matGraveto: THREE.MeshLambertMaterial;
   private meshPedregulhos: THREE.InstancedMesh | null = null;
   private meshGravetos: THREE.InstancedMesh | null = null;
   private itens = new Map<number, ItemRecursoChao>();
@@ -277,19 +277,13 @@ export class RecursosChao {
     this.geoPedregulho = criarGeometriaPedregulho();
     this.geoGraveto = criarGeometriaGraveto();
 
-    this.matPedregulho = new THREE.MeshStandardMaterial({
+    this.matPedregulho = new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      roughness: 1.0,
-      metalness: 0.0,
       flatShading: true,
-      envMapIntensity: 0,
     });
-    this.matGraveto = new THREE.MeshStandardMaterial({
+    this.matGraveto = new THREE.MeshLambertMaterial({
       color: 0xffffff,
-      roughness: 1.0,
-      metalness: 0.0,
       flatShading: true,
-      envMapIntensity: 0,
     });
   }
 
@@ -700,7 +694,8 @@ export class RecursosChao {
           def.detalhe === 'recife' ||
           def.detalhe === 'gelo' ||
           def.detalhe === 'caverna' ||
-          def.detalhe === 'ruina'
+          def.detalhe === 'ruina' ||
+          def.detalhe === 'trilha'
         ) {
           continue;
         }
@@ -801,7 +796,7 @@ export class RecursosChao {
     const montar = (
       subtipo: SubtipoRecursoChao,
       geo: THREE.BufferGeometry,
-      mat: THREE.MeshStandardMaterial,
+      mat: THREE.MeshLambertMaterial,
       lista: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }>,
     ): THREE.InstancedMesh | null => {
       if (lista.length === 0) return null;
@@ -925,7 +920,8 @@ export class RecursosChao {
           def.detalhe === 'recife' ||
           def.detalhe === 'gelo' ||
           def.detalhe === 'caverna' ||
-          def.detalhe === 'ruina'
+          def.detalhe === 'ruina' ||
+          def.detalhe === 'trilha'
         ) {
           continue;
         }
@@ -1024,7 +1020,7 @@ export class RecursosChao {
     const montarChunk = (
       subtipo: SubtipoRecursoChao,
       geo: THREE.BufferGeometry,
-      mat: THREE.MeshStandardMaterial,
+      mat: THREE.MeshLambertMaterial,
       lista: Array<{ x: number; y: number; z: number; esc: number; rot: number; cor: string; key: string }>,
     ) => {
       if (lista.length === 0) return;

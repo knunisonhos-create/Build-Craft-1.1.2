@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
-  Check,
   Compass,
   Feather,
   FolderOpen,
@@ -143,8 +142,6 @@ interface PropsTelaInicial {
   onMudarQualidade: (q: QualidadeGrafica) => void;
   raioRenderChunks: number;
   onMudarRaioRender: (r: number) => void;
-  renderChunkDinamico: boolean;
-  onAlternarRenderChunkDinamico: () => void;
   hora: number;
   onMudarHora: (h: number) => void;
   cicloAutomatico: boolean;
@@ -170,8 +167,6 @@ export function TelaInicial({
   onMudarQualidade,
   raioRenderChunks,
   onMudarRaioRender,
-  renderChunkDinamico,
-  onAlternarRenderChunkDinamico,
   hora,
   onMudarHora,
   cicloAutomatico,
@@ -483,46 +478,6 @@ export function TelaInicial({
                   onChange={(e) => onMudarRaioRender(Number(e.target.value))}
                   className="w-full accent-[#e59d3a]"
                 />
-                <button
-                  type="button"
-                  role="checkbox"
-                  aria-checked={renderChunkDinamico}
-                  data-sfx="latch"
-                  onClick={onAlternarRenderChunkDinamico}
-                  className={`mt-3 flex w-full items-start gap-3 rounded-xl border p-3 text-left transition ${
-                    renderChunkDinamico
-                      ? 'border-[#f4c668]/65 bg-[#d98a2b]/14 hover:bg-[#d98a2b]/22'
-                      : 'border-slate-500/30 bg-[#232e3d]/85 hover:bg-[#2c3a4d]'
-                  }`}
-                >
-                  <span
-                    aria-hidden="true"
-                    className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition ${
-                      renderChunkDinamico
-                        ? 'border-[#f4c668] bg-[#e59d3a] text-[#141a22]'
-                        : 'border-slate-400/60 bg-[#141b24] text-transparent'
-                    }`}
-                  >
-                    <Check className="h-3 w-3 stroke-[3]" />
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold text-slate-100">
-                        Modo render de chunk dinâmico
-                      </span>
-                      <span
-                        className={`text-[10px] font-bold uppercase ${
-                          renderChunkDinamico ? 'text-[#f4c668]' : 'text-slate-400'
-                        }`}
-                      >
-                        {renderChunkDinamico ? 'Ativado' : 'Desativado'}
-                      </span>
-                    </div>
-                    <p className="mt-1 text-[11px] leading-snug text-slate-300/90">
-                      Reduz automaticamente a distância dos chunks quando o FPS cai abaixo de 30 e restaura o alcance normal ao subir acima de 30 FPS.
-                    </p>
-                  </div>
-                </button>
               </div>
 
               <div>

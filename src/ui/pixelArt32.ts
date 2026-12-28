@@ -803,6 +803,31 @@ const pPetCrocodilo = () =>
     t.px(16, 26, RAMPA.turquesa[4]);
   });
 
+const pPetRaposa = () =>
+  criarSprite((t) => {
+    t.aura(16, 16, 10, RAMPA.laranja[3]);
+    // Orelhas grandes de raposa com ponta preta
+    t.poligono([[6, 13], [8, 4], [13, 10]], RAMPA.laranja, 453);
+    t.poligono([[26, 13], [24, 4], [19, 10]], RAMPA.laranja, 454);
+    t.px(8, 5, RAMPA.preto[0]);
+    t.px(9, 6, RAMPA.preto[0]);
+    t.px(24, 5, RAMPA.preto[0]);
+    t.px(23, 6, RAMPA.preto[0]);
+    // Cabeça laranja e bochechas creme
+    t.poligono([[7, 12], [16, 9], [25, 12], [25, 19], [19, 24], [13, 24], [7, 19]], RAMPA.laranja, 455);
+    t.elipse(11, 20, 4.0, 2.8, RAMPA.branco, 456);
+    t.elipse(21, 20, 4.0, 2.8, RAMPA.branco, 457);
+    // Focinho fino e nariz preto
+    t.elipse(16, 21, 3.2, 2.5, RAMPA.branco, 458);
+    t.disco(16, 21, 1.5, RAMPA.preto, 459);
+    // Olhos âmbar brilhantes
+    t.px(12, 15, RAMPA.amarelo[4]);
+    t.px(20, 15, RAMPA.amarelo[4]);
+    // Coleira esmeralda de pet
+    t.rect(11, 25, 10, 3, RAMPA.folha, 460);
+    t.px(16, 26, RAMPA.ouro[4]);
+  });
+
 // ---------------------------------------------------------------------------
 // MAPA COMPLETO DE TODOS OS 291 ITENS
 // ---------------------------------------------------------------------------
@@ -977,6 +1002,7 @@ const SPRITES_BASE_32: Record<TipoItemId, SpritePixelArtDef> = {
   pet_lobo: pPetLobo(),
   pet_javali: pPetJavali(),
   pet_crocodilo: pPetCrocodilo(),
+  pet_raposa: pPetRaposa(),
 
   // === Minérios, barras, pedras, cristais ===
   terra_seca: pTerra(RAMPA.terra, 555),

@@ -18,7 +18,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const skin=M((x,y)=>{let v=n(10);if(rnd()<.04)v-=22;if(rnd()<.03)v+=14;return[214+v,160+v,122+v*.9]});
 const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return[126+v,62+v*.7,36+v*.5]});
 const tunic=M((x,y)=>{const w=((x>>1)+(y>>1))%2?8:-8;const v=n(8)+w;return[146+v,98+v*.8,62+v*.6]});
@@ -89,7 +89,7 @@ const braid2=J('braid2',braid1,0,-.16,0);hang(braid2,.045,.035,.16,hair);hex(bra
 // braços
 for(const s of[-1,1]){
   const side=s<0?'L':'R';
-  const sh=J('shoulder'+side,chest,s*.185,.06,0);hang(sh,.04,.036,.27,skin);hang(sh,.058,.052,.12,dress);
+  const sh=J('shoulder'+side,chest,s*.185,.068,0);hex(sh,.04,.036,.24,skin,-.15);hex(sh,.058,.052,.135,dress,-.0525);
   const el=J('elbow'+side,sh,0,-.27,0);hang(el,.036,.03,.25,skin);
   const hd=J('hand'+side,el,0,-.25,0);hex(hd,.034,.034,.07,skin,-.02);
 }
@@ -120,13 +120,13 @@ function tick(t){
   rest();
   const b=Math.sin(t*2.2);
   chest.rotation.x+=b*.025;head.rotation.y=Math.sin(t*.7)*.3;B.braid1.rotation.set(.12+Math.sin(t*2)*.03,0,0);B.braid2.rotation.set(Math.sin(t*2-.6)*.06,0,0);
-  if(mode=='walk'){
-    const a=t*6,s=Math.sin(a);
+  if(mode=='walk'||mode=='run'){
+    const a=t*(mode=='run'?9.5:6),s=Math.sin(a);
     hips.position.y=.85+Math.abs(Math.cos(a))*.03;hips.rotation.y=s*.12;hips.rotation.z=Math.cos(a)*.04;
     chest.rotation.y=-s*.12;
-    B.thighL.rotation.x=-s*.65;B.thighR.rotation.x=s*.65;
+    B.thighL.rotation.x=-s*(mode=='run'?.85:.65);B.thighR.rotation.x=s*(mode=='run'?.85:.65);
     B.shinL.rotation.x=Math.max(0,Math.cos(a))*.9;B.shinR.rotation.x=Math.max(0,-Math.cos(a))*.9;
-    B.shoulderL.rotation.x=.1+s*.55;B.shoulderR.rotation.x=.1-s*.55;
+    B.shoulderL.rotation.x=.1+s*(mode=='run'?.75:.55);B.shoulderR.rotation.x=.1-s*(mode=='run'?.75:.55);
     head.rotation.z=Math.cos(a)*.05;B.braid1.rotation.set(.25+Math.abs(Math.sin(a))*.2,0,Math.sin(a)*.12);B.braid2.rotation.x=.1+Math.abs(Math.cos(a))*.25;
   }else if(mode=='capinar'){
     // Abaixar / arrancar mato: tronco inclina para frente, quadril desce, braços descem até o chão e puxam
@@ -191,7 +191,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const skin=M((x,y)=>{let v=n(10);if(rnd()<.04)v-=22;if(rnd()<.03)v+=14;return[214+v,160+v,122+v*.9]});
 const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return[84+v,56+v*.8,34+v*.6]});
 const tunic=M((x,y)=>{const w=((x>>1)+(y>>1))%2?8:-8;const v=n(8)+w;return[146+v,98+v*.8,62+v*.6]});
@@ -251,7 +251,7 @@ hex(head,.131,.131,.03,belt,.255);
 // braços
 for(const s of[-1,1]){
   const side=s<0?'L':'R';
-  const sh=J('shoulder'+side,chest,s*.21,.06,0);hang(sh,.045,.04,.27,skin);hang(sh,.058,.05,.2,tunic);
+  const sh=J('shoulder'+side,chest,s*.21,.068,0);hex(sh,.045,.04,.24,skin,-.15);hex(sh,.058,.05,.215,tunic,-.0925);
   const el=J('elbow'+side,sh,0,-.27,0);hang(el,.042,.034,.25,skin);
   const hd=J('hand'+side,el,0,-.25,0);hex(hd,.04,.04,.07,skin,-.02);
 }
@@ -282,13 +282,13 @@ function tick(t){
   rest();
   const b=Math.sin(t*2.2);
   chest.rotation.x+=b*.025;head.rotation.y=Math.sin(t*.7)*.3;
-  if(mode=='walk'){
-    const a=t*6,s=Math.sin(a);
+  if(mode=='walk'||mode=='run'){
+    const a=t*(mode=='run'?9.5:6),s=Math.sin(a);
     hips.position.y=.85+Math.abs(Math.cos(a))*.03;hips.rotation.y=s*.12;hips.rotation.z=Math.cos(a)*.04;
     chest.rotation.y=-s*.12;
-    B.thighL.rotation.x=-s*.65;B.thighR.rotation.x=s*.65;
+    B.thighL.rotation.x=-s*(mode=='run'?.85:.65);B.thighR.rotation.x=s*(mode=='run'?.85:.65);
     B.shinL.rotation.x=Math.max(0,Math.cos(a))*.9;B.shinR.rotation.x=Math.max(0,-Math.cos(a))*.9;
-    B.shoulderL.rotation.x=.1+s*.55;B.shoulderR.rotation.x=.1-s*.55;
+    B.shoulderL.rotation.x=.1+s*(mode=='run'?.75:.55);B.shoulderR.rotation.x=.1-s*(mode=='run'?.75:.55);
     head.rotation.z=Math.cos(a)*.05;
   }else if(mode=='capinar'){
     // Abaixar / arrancar mato: tronco inclina para frente, quadril desce, braços descem até o chão e puxam
@@ -353,7 +353,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const skin=M((x,y)=>{let v=n(10);if(rnd()<.04)v-=22;if(rnd()<.03)v+=14;return[214+v,160+v,122+v*.9]});
 const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return[84+v,56+v*.8,34+v*.6]});
 const tunic=M((x,y)=>{const w=((x>>1)+(y>>1))%2?8:-8;const v=n(8)+w;return[146+v,98+v*.8,62+v*.6]});
@@ -503,8 +503,8 @@ export const criar_necromante: FabricaCriaturaHex = (cache, usarSombras) => {
     const k = 'nec_m' + _mSeq++;
     let mat = cache.cache.get(k);
     if (!mat) {
-      mat = new T.MeshPhongMaterial(
-        Object.assign({ map: tex(fn, rep), flatShading: true, shininess: 0, specular: 0 }, o),
+      mat = new T.MeshLambertMaterial(
+        Object.assign({ map: tex(fn, rep), flatShading: true }, o),
       );
       cache.cache.set(k, mat);
       cache.materiais.push(mat);
@@ -541,7 +541,7 @@ export const criar_necromante: FabricaCriaturaHex = (cache, usarSombras) => {
     const v = n(8);
     return [62 + v, 44 + v, 30 + v];
   });
-  const crystalMat = new T.MeshPhongMaterial({
+  const crystalMat = new T.MeshLambertMaterial({
     color: '#c084fc',
     emissive: 0x9333ea,
     emissiveIntensity: 0.9,

@@ -14,13 +14,26 @@ export interface OpcaoContextoWebGL2 {
  */
 export const OPCOES_CONTEXTO_WEBGL2: readonly OpcaoContextoWebGL2[] = [
   {
-    rotulo: 'padrao-msaa',
+    rotulo: 'high-perf-sem-msaa',
+    atributos: {
+      antialias: false,
+      alpha: false,
+      depth: true,
+      stencil: false,
+      powerPreference: 'high-performance',
+      failIfMajorPerformanceCaveat: false,
+    },
+    antialias: false,
+    alpha: false,
+  },
+  {
+    rotulo: 'high-perf-msaa',
     atributos: {
       antialias: true,
       alpha: false,
       depth: true,
       stencil: false,
-      powerPreference: 'default',
+      powerPreference: 'high-performance',
       failIfMajorPerformanceCaveat: false,
     },
     antialias: true,
@@ -59,6 +72,40 @@ export const OPCOES_CONTEXTO_WEBGL2: readonly OpcaoContextoWebGL2[] = [
     alpha: true,
   },
 ];
+
+/** Retorna as opções de contexto WebGL2 priorizando high-performance e desativando MSAA em Baixa/Média. */
+export function obterOpcoesContextoWebGL2(
+  qualidade: 'baixa' | 'media' | 'alta' = 'media',
+): readonly OpcaoContextoWebGL2[] {
+  if (qualidade === 'alta') {
+    return [
+      OPCOES_CONTEXTO_WEBGL2[1],
+      OPCOES_CONTEXTO_WEBGL2[0],
+      OPCOES_CONTEXTO_WEBGL2[2],
+      OPCOES_CONTEXTO_WEBGL2[3],
+      OPCOES_CONTEXTO_WEBGL2[4],
+    ];
+  }
+  return OPCOES_CONTEXTO_WEBGL2;
+}
+
+/** Extrai o nome legível da GPU ativa (para confirmar se não caiu na GPU integrada/software). */
+export function obterNomeGpuWebGL(
+  gl: WebGLRenderingContext | WebGL2RenderingContext | null | undefined,
+): string {
+  if (!gl) return 'Desconhecida';
+  try {
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const bruto = String(gl.getParameter(ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER) ?? '').trim();
+    if (!bruto) return 'Desconhecida';
+    // Encurta strings longas do ANGLE (ex.: "ANGLE (NVIDIA, NVIDIA GeForce RTX 3060 Direct3D11...)")
+    const mAngle = bruto.match(/ANGLE \([^,]+,\s*([^,()]+?)(?:\s+Direct3D|\s+OpenGL|\s+Vulkan|\s*\()/i);
+    if (mAngle?.[1]) return mAngle[1].trim().slice(0, 40);
+    return bruto.slice(0, 40);
+  } catch {
+    return 'Desconhecida';
+  }
+}
 
 export function deveInterromperFallbackWebGL(statusMessage: string): boolean {
   return /gl_vendor\s*=\s*disabled|gl_renderer\s*=\s*disabled|context loss and was blocked|webgl.*disabled|bindtocurrentsequence/i.test(

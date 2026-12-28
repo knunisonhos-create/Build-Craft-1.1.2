@@ -1070,8 +1070,8 @@ function gerarPadraoBase(padrao: IdPadraoBloco, size: number, seed: number): Fac
       return { topo: c, lado: makeStrataCanvas(size, ['#d2cec2', '#bcb8aa', '#e0ddd2'], seed + 5, 10) };
     }
     case 'cave_stone': {
-      const c = makeCrackedCanvas(size, '#5c5963', 'rgba(24,22,28,0.58)', 16, seed, 5, '#736f7a');
-      return { topo: c, lado: makeStrataCanvas(size, ['#58555e', '#45424a', '#6a6671'], seed + 9, 12) };
+      const c = makeCrackedCanvas(size, '#8a8f96', 'rgba(48,52,58,0.38)', 16, seed, 5, '#a2a7ae');
+      return { topo: c, lado: makeStrataCanvas(size, ['#888d94', '#747980', '#989da4', '#666b72'], seed + 9, 12) };
     }
     case 'deep_stone': {
       const c = makeStrataCanvas(size, ['#3f3c47', '#302e36', '#4e4a58'], seed, 11);
@@ -1227,6 +1227,7 @@ export function resolverConfigTexturaTile(def: DefinicaoTile): ConfigTexturaTile
   if (id === 'pedra_coberta_de_musgo' || id === 'musgo_de_pedra') return { padrao: 'mossy_stone', bordaSuperficie: false, pesoCorTopo: 0.55, pesoCorLado: 0.55 };
   if (id === 'mesa_de_arenito' || id === 'rocha_erodida') return { padrao: 'red_sandstone', bordaSuperficie: false, pesoCorTopo: 0.52, pesoCorLado: 0.52 };
   if (id === 'parede_de_penhasco' || id === 'penhasco') return { padrao: 'cliff_rock', bordaSuperficie: false, pesoCorTopo: 0.6, pesoCorLado: 0.6 };
+  if (id === 'estrada_pedra_cinza') return { padrao: 'stone', bordaSuperficie: false, pesoCorTopo: 0.68, pesoCorLado: 0.68 };
   if (id === 'caverna_entrada' || id === 'toca_de_urso') return { padrao: 'cave_stone', bordaSuperficie: false, pesoCorTopo: 0.55, pesoCorLado: 0.55 };
   if (id === 'rocha_escura') return { padrao: 'dark_stone', bordaSuperficie: false, pesoCorTopo: 0.55, pesoCorLado: 0.55 };
   if (id.includes('rocha_roxa_rachada') || id.includes('terreno_rochoso_ingreme') || id.includes('talude')) {

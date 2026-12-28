@@ -123,46 +123,49 @@ function criarTexturaRochaProps(): THREE.CanvasTexture | null {
   return tex;
 }
 
-/** Material de rocha com projeção triplanar pixel-art (densidade compatível com blocos do chão). */
-function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
+/** Material de rocha com leitura UV única projetada por eixo dominante no vertex shader (leve, sem 3 amostras triplanares). */
+function criarMaterialRochaTexturizada(tex: THREE.CanvasTexture | null): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({
     color: '#ffffff',
     map: tex ?? undefined,
     vertexColors: true,
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
     flatShading: true,
   });
   if (!tex) return mat;
   mat.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPosRocha;\nvarying vec3 vNormRocha;')
-      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvPosRocha = position;\nvNormRocha = normal;');
+      .replace('#include <common>', '#include <common>\nvarying vec2 vUvRocha;')
+      .replace(
+        '#include <begin_vertex>',
+        /* glsl */ `
+        #include <begin_vertex>
+        vec3 nAbsRocha = abs(normal);
+        float escRocha = 0.68;
+        if (nAbsRocha.y >= nAbsRocha.x && nAbsRocha.y >= nAbsRocha.z) {
+          vUvRocha = position.xz * escRocha;
+        } else if (nAbsRocha.x >= nAbsRocha.z) {
+          vUvRocha = position.zy * escRocha;
+        } else {
+          vUvRocha = position.xy * escRocha;
+        }
+        `,
+      );
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', '#include <common>\nvarying vec3 vPosRocha;\nvarying vec3 vNormRocha;')
+      .replace('#include <common>', '#include <common>\nvarying vec2 vUvRocha;')
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
         #ifdef USE_MAP
-          vec3 nRocha = abs(normalize(vNormRocha));
-          nRocha = pow(nRocha, vec3(4.0));
-          nRocha /= max(0.0001, nRocha.x + nRocha.y + nRocha.z);
-          // Escala menor para pixels grandes e legíveis, equivalentes aos blocos do terreno
-          float escRocha = 0.68;
-          vec4 cx = texture2D(map, vPosRocha.zy * escRocha);
-          vec4 cy = texture2D(map, vPosRocha.xz * escRocha);
-          vec4 cz = texture2D(map, vPosRocha.xy * escRocha);
-          vec4 sampledDiffuseColor = cx * nRocha.x + cy * nRocha.y + cz * nRocha.z;
+          vec4 sampledDiffuseColor = texture2D(map, vUvRocha);
           float lumRocha = dot(sampledDiffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
-          // Contraste acentuado em torno do tom neutro (~0.76) para destacar cada pixel da rocha
+          // Contraste acentuado em torno do tom neutro (~0.68) para destacar cada pixel da rocha
           float detalheRocha = clamp(1.0 + (lumRocha - 0.68) * 1.18, 0.64, 1.18);
           diffuseColor.rgb *= detalheRocha;
         #endif
         `,
       );
   };
-  mat.customProgramCacheKey = () => 'prop-rocha-triplanar-v3-chunky';
+  mat.customProgramCacheKey = () => 'prop-rocha-uv-simples-v4';
   return mat;
 }
 
@@ -197,7 +200,7 @@ interface ModeloProp {
   /** Geometria sprite cruzado pixel-art (juncos, ervas). */
   sprite?: THREE.BufferGeometry;
   /** Material sprite específico (ex.: junco, erva). */
-  spriteMat?: THREE.MeshStandardMaterial;
+  spriteMat?: THREE.MeshLambertMaterial;
   /** Se true, usa material cristalino emissivo/brilhante. */
   ehCristal?: boolean;
   /** Se true, usa material acetinado para destacar frutas silvestres no arbusto. */
@@ -1710,14 +1713,11 @@ function criarTexturaFolhas(): THREE.CanvasTexture | null {
   return tex;
 }
 
-function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas: THREE.CanvasTexture | null): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
+function criarMaterialFolhagemComVento(uniformsVento: UniformsVento, mapaFolhas: THREE.CanvasTexture | null): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({
     color: '#ffffff',
     map: mapaFolhas ?? undefined,
     vertexColors: true,
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
     flatShading: true,
   });
 
@@ -1810,29 +1810,29 @@ export class GerenciadorProps {
   readonly grupo = new THREE.Group();
   private readonly modelos: Record<TipoProp, ModeloProp>;
   private readonly modelosExtrasArvore: Record<ExtraVisualArvore, THREE.BufferGeometry>;
-  private readonly matRigido: THREE.MeshStandardMaterial;
-  private readonly matRocha: THREE.MeshStandardMaterial;
+  private readonly matRigido: THREE.MeshLambertMaterial;
+  private readonly matRocha: THREE.MeshLambertMaterial;
   private readonly matMinerio: THREE.MeshStandardMaterial;
-  private readonly matAmora: THREE.MeshStandardMaterial;
+  private readonly matAmora: THREE.MeshLambertMaterial;
   private readonly texArbustoFolha: THREE.CanvasTexture | null;
-  private readonly matArbustoFolha: THREE.MeshStandardMaterial;
+  private readonly matArbustoFolha: THREE.MeshLambertMaterial;
   private readonly texRocha: THREE.CanvasTexture | null;
-  private readonly matRigidoArvore: THREE.MeshStandardMaterial;
+  private readonly matRigidoArvore: THREE.MeshLambertMaterial;
   private readonly texCasca: THREE.CanvasTexture | null;
   private readonly texFolhas: THREE.CanvasTexture | null;
   private readonly matCristal: THREE.MeshStandardMaterial;
   private readonly texCristalSombrio: THREE.CanvasTexture | null;
   private readonly matCristalSombrio: THREE.MeshStandardMaterial;
-  private readonly matFruta: THREE.MeshStandardMaterial;
-  private readonly matFolhagem: THREE.MeshStandardMaterial;
-  private readonly matDistanteEstatico: THREE.MeshStandardMaterial;
+  private readonly matFruta: THREE.MeshLambertMaterial;
+  private readonly matFolhagem: THREE.MeshLambertMaterial;
+  private readonly matDistanteEstatico: THREE.MeshLambertMaterial;
   private readonly geoProxyTronco: THREE.BufferGeometry;
   private readonly geoProxyCopaLarga: THREE.BufferGeometry;
   private readonly geoProxyCopaConifera: THREE.BufferGeometry;
   private readonly geoProxyRocha: THREE.BufferGeometry;
   private readonly geoProxyArbusto: THREE.BufferGeometry;
   private readonly spriteTexs: THREE.CanvasTexture[] = [];
-  private readonly spriteMats: THREE.MeshStandardMaterial[] = [];
+  private readonly spriteMats: THREE.MeshLambertMaterial[] = [];
   private readonly uniformsVento: UniformsVento;
   private meshesGrandes: THREE.InstancedMesh[] = [];
   private meshesPequenos: THREE.InstancedMesh[] = [];
@@ -1851,12 +1851,9 @@ export class GerenciadorProps {
 
     this.modelos = criarBibliotecaModelos();
     this.modelosExtrasArvore = criarModelosExtrasArvore();
-    this.matDistanteEstatico = new THREE.MeshStandardMaterial({
+    this.matDistanteEstatico = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
       flatShading: true,
     });
     const gTronco = new THREE.CylinderGeometry(0.45, 0.55, 1, 5, 1, true);
@@ -1921,30 +1918,21 @@ export class GerenciadorProps {
       tex.needsUpdate = true;
       return tex;
     })();
-    this.matArbustoFolha = new THREE.MeshStandardMaterial({
+    this.matArbustoFolha = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       map: this.texArbustoFolha ?? undefined,
       alphaTest: 0.45,
       side: THREE.DoubleSide,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
     });
-    this.matAmora = new THREE.MeshStandardMaterial({
+    this.matAmora = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.0,
-      envMapIntensity: 0,
       flatShading: true,
     });
 
-    this.matRigido = new THREE.MeshStandardMaterial({
+    this.matRigido = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
       flatShading: true,
     });
     this.matMinerio = new THREE.MeshStandardMaterial({
@@ -2009,25 +1997,19 @@ export class GerenciadorProps {
       opacity: 0.93,
       flatShading: true,
     });
-    this.matFruta = new THREE.MeshStandardMaterial({
+    this.matFruta = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       vertexColors: true,
-      roughness: 0.9,
-      metalness: 0.0,
-      envMapIntensity: 0,
       flatShading: true,
     });
     this.texRocha = criarTexturaRochaProps();
     this.matRocha = criarMaterialRochaTexturizada(this.texRocha);
     this.texCasca = criarTexturaCascaVertical();
     this.texFolhas = criarTexturaFolhas();
-    this.matRigidoArvore = new THREE.MeshStandardMaterial({
+    this.matRigidoArvore = new THREE.MeshLambertMaterial({
       color: '#ffffff',
       map: this.texCasca ?? undefined,
       vertexColors: true,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
       flatShading: true,
     });
     this.matFolhagem = criarMaterialFolhagemComVento(this.uniformsVento, this.texFolhas);
@@ -2171,6 +2153,8 @@ export class GerenciadorProps {
         }
 
         const im = new THREE.InstancedMesh(geo, mat, qtd);
+        im.matrixAutoUpdate = false;
+        im.updateMatrix();
         im.userData.propTipo = lote.tipo;
         im.userData.ehPequeno = mod.ehPequeno;
         im.userData.geoPropria = ehFolia;
@@ -2294,6 +2278,8 @@ export class GerenciadorProps {
       const qtd = buf.length / 4;
       if (qtd === 0) continue;
       const im = new THREE.InstancedMesh(this.modelosExtrasArvore[extra], this.matRigido, qtd);
+      im.matrixAutoUpdate = false;
+      im.updateMatrix();
       im.userData.ehExtraArvore = true;
       im.userData.extraTipo = extra;
       im.userData.categoriaProp = 'recurso_pequeno';
@@ -2458,6 +2444,8 @@ export class GerenciadorProps {
       const qtd = buf.length / stride;
       if (qtd === 0) return;
       const im = new THREE.InstancedMesh(geo, this.matDistanteEstatico, qtd);
+      im.matrixAutoUpdate = false;
+      im.updateMatrix();
       im.userData.ehProxyDistante = true;
       im.userData.categoriaProp = categoria;
       im.userData.ehPequeno = false;
@@ -2489,6 +2477,8 @@ export class GerenciadorProps {
     if (rochas.length > 0) {
       const qtd = rochas.length / 10;
       const im = new THREE.InstancedMesh(this.geoProxyRocha, this.matDistanteEstatico, qtd);
+      im.matrixAutoUpdate = false;
+      im.updateMatrix();
       im.userData.ehProxyDistante = true;
       im.userData.categoriaProp = 'rocha_grande';
       im.userData.ehPequeno = false;
@@ -2516,6 +2506,8 @@ export class GerenciadorProps {
     if (arbustos.length > 0) {
       const qtd = arbustos.length / 8;
       const im = new THREE.InstancedMesh(this.geoProxyArbusto, this.matDistanteEstatico, qtd);
+      im.matrixAutoUpdate = false;
+      im.updateMatrix();
       im.userData.ehProxyDistante = true;
       im.userData.categoriaProp = 'arbusto';
       im.userData.ehPequeno = true;
@@ -2628,6 +2620,8 @@ export class GerenciadorProps {
           geo.setAttribute('aVento', new THREE.InstancedBufferAttribute(ventos, 1));
         }
         const im = new THREE.InstancedMesh(geo, mat, qtd);
+        im.matrixAutoUpdate = false;
+        im.updateMatrix();
         im.userData.propTipo = lote.tipo;
         im.userData.ehPequeno = mod.ehPequeno;
         im.userData.categoriaProp = categoriaProp;

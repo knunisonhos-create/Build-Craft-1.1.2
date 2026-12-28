@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import { AlertTriangle, Menu, RefreshCw, RotateCcw, Volume2, VolumeX } from 'lucide-react';
 import {
   alternarMudoAudio,
@@ -10,7 +10,7 @@ import { sistemaTrilha } from './audio/sistemaTrilha';
 import { sistemaSomMonstros } from './audio/sistemaSomMonstros';
 import { BIOMAS, LISTA_BIOMAS } from './dados/biomas';
 import { gerarIlhaCompleta } from './gen/geracao';
-import { SPAWN_DIST_ENTRADA_CAVERNA } from './gen/mundo/cavernas';
+import { PREFIXO_BAU_CAVERNA, SPAWN_DIST_ENTRADA_CAVERNA } from './gen/mundo/cavernas';
 import GeradorMundoWorker from './gen/worker.ts?worker';
 import { calcularZonasChuva, escolherSpawnJogador } from './jogo/mundoAtivo';
 import { obterDiaNoMundo } from './jogo/encontroInimigosLogica';
@@ -84,6 +84,14 @@ import {
   resolverDiasCarneParaDomar,
   type EstadoGaiolaDados,
 } from './jogo/gaiolaLogica';
+import {
+  DIAS_MACA_PARA_DOMAR,
+  alimentarCavaloComMaca,
+  colocarSelaNoCavalo,
+  encontrarMacaDisponivelParaCavalo,
+  retirarSelaDoCavalo,
+  type EstadoCavaloDados,
+} from './jogo/cavaloDomacaoLogica';
 import { CATALOGO_CRIATURAS } from './render/criaturas/catalogo';
 import {
   classificarClimaBioma,
@@ -132,7 +140,11 @@ import {
   type EstadoVida,
 } from './jogo/vidaLogica';
 import { AR_MAX_SUBMERSO_SEG } from './jogo/mergulhoLogica';
-import { gerarLootBauRuina, PREFIXO_BAU_RUINA } from './jogo/vilarejoRuinasLogica';
+import {
+  gerarLootBauCaverna,
+  gerarLootBauRuina,
+  PREFIXO_BAU_RUINA,
+} from './jogo/vilarejoRuinasLogica';
 import { hashSeed } from './gen/ruido';
 import { DURACAO_IMUNIDADE_ESQUIVA_SEG } from './render/combateLogica';
 import {
@@ -353,6 +365,7 @@ interface SaveLimpo {
   progressoVilas?: EstadoProgressoVilas | null;
   vilaPrincipal?: EstadoVilaPrincipalSave | null;
   acampamento?: EstadoAcampamentoSave | null;
+  cavaloMontado?: EstadoCavaloDados | null;
   modoVoo?: boolean;
   habilidades?: EstadoHabilidades;
 }
@@ -812,7 +825,17 @@ function carregarSaveLimpo(): SaveLimpo | null {
               gaiolasColocadas: Array.isArray(data.acampamento.gaiolasColocadas)
                 ? data.acampamento.gaiolasColocadas
                 : [],
+              cavalosPersistidos: Array.isArray(data.acampamento.cavalosPersistidos)
+                ? data.acampamento.cavalosPersistidos
+                : [],
             }
+          : null,
+      cavaloMontado:
+        data.cavaloMontado &&
+        typeof data.cavaloMontado === 'object' &&
+        typeof data.cavaloMontado.id === 'string' &&
+        Boolean(data.cavaloMontado.selado)
+          ? data.cavaloMontado
           : null,
     };
   } catch {
@@ -827,6 +850,49 @@ function gravarSaveLimpo(save: SaveLimpo): void {
     // ignora limite de storage
   }
 }
+
+const BadgeFpsIsolado = memo(function BadgeFpsIsolado({
+  listenerRef,
+}: {
+  listenerRef: MutableRefObject<((fps: number, gpu: string) => void) | null>;
+}) {
+  const [info, setInfo] = useState<{ fps: number; gpu: string }>({ fps: 0, gpu: '' });
+
+  useEffect(() => {
+    listenerRef.current = (fps, gpu) => {
+      setInfo((prev) => (prev.fps === fps && prev.gpu === gpu ? prev : { fps, gpu }));
+    };
+    return () => {
+      listenerRef.current = null;
+    };
+  }, [listenerRef]);
+
+  return (
+    <div
+      className="pointer-events-none fixed right-4 top-4 z-30 flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0e161e]/80 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-slate-100 shadow-lg backdrop-blur-sm"
+      aria-label={`Taxa de quadros: ${info.fps} FPS`}
+      title={info.gpu ? `GPU ativa: ${info.gpu}` : 'GPU ativa'}
+    >
+      <span className="text-[10px] font-bold tracking-wider text-slate-400">FPS</span>
+      <span
+        className={
+          info.fps >= 50
+            ? 'text-emerald-300'
+            : info.fps >= 30
+              ? 'text-amber-300'
+              : 'text-red-300'
+        }
+      >
+        {info.fps > 0 ? info.fps : '--'}
+      </span>
+      {info.gpu && (
+        <span className="hidden max-w-[140px] truncate border-l border-white/15 pl-1.5 text-[10px] font-normal text-slate-300 sm:inline">
+          {info.gpu}
+        </span>
+      )}
+    </div>
+  );
+});
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
@@ -854,8 +920,7 @@ export default function App() {
   const [contextoPerdido, setContextoPerdido] = useState(false);
 
   const [qualidade, setQualidade] = useState<QualidadeGrafica>('media');
-  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 15);
-  const [renderChunkDinamico, setRenderChunkDinamico] = useState(true);
+  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 8);
   const [hora, setHora] = useState(HORA_INICIAL_JOGO);
   const [cicloAutomatico, setCicloAutomatico] = useState(true);
   const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
@@ -1129,6 +1194,8 @@ export default function App() {
   const [dormindoEmCasa, setDormindoEmCasa] = useState(false);
   const [dormindoNaTenda, setDormindoNaTenda] = useState(false);
   const [gaiolaAberta, setGaiolaAberta] = useState<EstadoGaiolaDados | null>(null);
+  const [cavaloAberto, setCavaloAberto] = useState<EstadoCavaloDados | null>(null);
+  const [cavaloMontado, setCavaloMontado] = useState<EstadoCavaloDados | null>(null);
   const [sacoDormirAtivoId, setSacoDormirAtivoId] = useState<string>('inicial');
   const [menuFogueiraAberto, setMenuFogueiraAberto] = useState(false);
   const [fogueiraAtivaId, setFogueiraAtivaId] = useState<string>('inicial');
@@ -1157,7 +1224,10 @@ export default function App() {
     submerso: false,
     arSeg: AR_MAX_SUBMERSO_SEG,
   });
-  const [fpsAtual, setFpsAtual] = useState(0);
+  const fpsListenerRef = useRef<((fps: number, gpu: string) => void) | null>(null);
+  const nomeGpuRef = useRef<string>('');
+  const ultimaCelulaFogRef = useRef<string>('');
+  const ultimaHoraUiRef = useRef<number>(HORA_INICIAL_JOGO);
   const timerFlashRef = useRef<number | null>(null);
   const timerAvisoRef = useRef<number | null>(null);
   const rafSonoRef = useRef<number | null>(null);
@@ -1191,6 +1261,23 @@ export default function App() {
       timerAvisoRef.current = null;
     }, ehAlertaCheia ? 3200 : 2400);
   }, []);
+
+  const desmontarCavaloAtual = useCallback(
+    (silencioso = false) => {
+      const dados = cavaloMontadoRef.current;
+      if (dados) {
+        engineRef.current?.desmontarCavalo(dados);
+      }
+      cavaloMontadoRef.current = null;
+      setCavaloMontado(null);
+      setEstadoMagia((e) => (e.modoMontaria ? { ...e, modoMontaria: false } : e));
+      if (!silencioso) {
+        tocarSfxUi('click');
+        mostrarAvisoHud('Você desmontou do cavalo.');
+      }
+    },
+    [mostrarAvisoHud],
+  );
 
   const ganharXpJogador = useCallback((xpBruto: number) => {
     const res = concederXpHabilidades(habilidadesRef.current, xpBruto);
@@ -1264,6 +1351,8 @@ export default function App() {
   const dormindoEmCasaRef = useRef(dormindoEmCasa);
   const dormindoNaTendaRef = useRef(dormindoNaTenda);
   const gaiolaAbertaRef = useRef(gaiolaAberta);
+  const cavaloAbertoRef = useRef(cavaloAberto);
+  const cavaloMontadoRef = useRef(cavaloMontado);
   const menuFogueiraRef = useRef(menuFogueiraAberto);
   const fogueiraAtivaIdRef = useRef(fogueiraAtivaId);
   const sacoDormirAtivoIdRef = useRef(sacoDormirAtivoId);
@@ -1282,7 +1371,6 @@ export default function App() {
   const telaRef = useRef(tela);
   const qualidadeRef = useRef(qualidade);
   const raioRenderChunksRef = useRef(raioRenderChunks);
-  const renderChunkDinamicoRef = useRef(renderChunkDinamico);
   const cicloAutomaticoRef = useRef(cicloAutomatico);
   const ambienteAudioRef = useRef<{ biomaId: string; ehAgua: boolean; intensidadeChuva: number }>({
     biomaId: BIOMAS_SELECIONAVEIS[0].id,
@@ -1419,6 +1507,8 @@ export default function App() {
   useEffect(() => { dormindoEmCasaRef.current = dormindoEmCasa; }, [dormindoEmCasa]);
   useEffect(() => { dormindoNaTendaRef.current = dormindoNaTenda; }, [dormindoNaTenda]);
   useEffect(() => { gaiolaAbertaRef.current = gaiolaAberta; }, [gaiolaAberta]);
+  useEffect(() => { cavaloAbertoRef.current = cavaloAberto; }, [cavaloAberto]);
+  useEffect(() => { cavaloMontadoRef.current = cavaloMontado; }, [cavaloMontado]);
   useEffect(() => { menuFogueiraRef.current = menuFogueiraAberto; }, [menuFogueiraAberto]);
   useEffect(() => { fogueiraAtivaIdRef.current = fogueiraAtivaId; }, [fogueiraAtivaId]);
   useEffect(() => { sacoDormirAtivoIdRef.current = sacoDormirAtivoId; }, [sacoDormirAtivoId]);
@@ -1452,7 +1542,6 @@ export default function App() {
   useEffect(() => { infoConstrucaoRef.current = infoConstrucao; }, [infoConstrucao]);
   useEffect(() => { qualidadeRef.current = qualidade; }, [qualidade]);
   useEffect(() => { raioRenderChunksRef.current = raioRenderChunks; }, [raioRenderChunks]);
-  useEffect(() => { renderChunkDinamicoRef.current = renderChunkDinamico; }, [renderChunkDinamico]);
   useEffect(() => { cicloAutomaticoRef.current = cicloAutomatico; }, [cicloAutomatico]);
   useEffect(() => {
     telaRef.current = tela;
@@ -1547,7 +1636,7 @@ export default function App() {
         onHoverTile: () => {},
         onCliqueTile: () => {},
         onTelemetria: (fps) => {
-          setFpsAtual((prev) => (prev === fps ? prev : fps));
+          fpsListenerRef.current?.(fps, nomeGpuRef.current);
         },
         onCantosMinimap: (cantos) => {
           minimapRef.current?.atualizarCantos(cantos);
@@ -1567,16 +1656,20 @@ export default function App() {
             return { x: vp.mundoX, z: vp.mundoZ, yaw: nextYaw };
           });
           if (telaRef.current === 'jogando') {
-            const raioRevelar = Math.round(RAIO_REVELACAO_MAPA * bonusHabilidadesRef.current.cartografoMult);
-            const mudou = revelarAreaExplorada(celulasExploradasRef.current, vp.mundoX, vp.mundoZ, raioRevelar);
-            if (mudou) {
-              const agoraMs = performance.now();
-              if (mapaExpandidoRef.current || agoraMs - ultimoSyncCelulasRef.current >= 3000) {
-                celulasPendentesSyncRef.current = false;
-                ultimoSyncCelulasRef.current = agoraMs;
-                setCelulasExploradas(new Set(celulasExploradasRef.current));
-              } else {
-                celulasPendentesSyncRef.current = true;
+            const celFog = `${Math.floor(vp.mundoX / 4)},${Math.floor(vp.mundoZ / 4)}`;
+            if (celFog !== ultimaCelulaFogRef.current) {
+              ultimaCelulaFogRef.current = celFog;
+              const raioRevelar = Math.round(RAIO_REVELACAO_MAPA * bonusHabilidadesRef.current.cartografoMult);
+              const mudou = revelarAreaExplorada(celulasExploradasRef.current, vp.mundoX, vp.mundoZ, raioRevelar);
+              if (mudou) {
+                const agoraMs = performance.now();
+                if (mapaExpandidoRef.current || agoraMs - ultimoSyncCelulasRef.current >= 3000) {
+                  celulasPendentesSyncRef.current = false;
+                  ultimoSyncCelulasRef.current = agoraMs;
+                  setCelulasExploradas(new Set(celulasExploradasRef.current));
+                } else {
+                  celulasPendentesSyncRef.current = true;
+                }
               }
             }
           }
@@ -1585,7 +1678,10 @@ export default function App() {
         onHoraAuto: (h) => {
           const horaAnterior = horaRef.current;
           horaRef.current = h;
-          setHora(h);
+          if (Math.abs(h - ultimaHoraUiRef.current) >= 1 / 60 || Math.abs(h - ultimaHoraUiRef.current) > 12) {
+            ultimaHoraUiRef.current = h;
+            setHora(h);
+          }
           if (telaRef.current === 'jogando' && !dormindoRef.current && !vidaMortaRef.current) {
             let deltaHoras = h - horaAnterior;
             if (deltaHoras < -12) deltaHoras += 24;
@@ -1830,6 +1926,7 @@ export default function App() {
             forjaAbertoIdRef.current !== null ||
             menuFogueiraRef.current ||
             gaiolaAbertaRef.current !== null ||
+            cavaloAbertoRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
@@ -1850,6 +1947,7 @@ export default function App() {
             forjaAbertoIdRef.current !== null ||
             menuFogueiraRef.current ||
             gaiolaAbertaRef.current !== null ||
+            cavaloAbertoRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
@@ -1870,6 +1968,7 @@ export default function App() {
             forjaAbertoIdRef.current !== null ||
             menuFogueiraRef.current ||
             gaiolaAbertaRef.current !== null ||
+            cavaloAbertoRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
@@ -1890,12 +1989,30 @@ export default function App() {
             forjaAbertoIdRef.current !== null ||
             modalDormirRef.current ||
             menuFogueiraRef.current ||
+            cavaloAbertoRef.current !== null ||
             vidaMortaRef.current
           ) {
             return;
           }
           tocarSfxUi('menu_open');
           setGaiolaAberta({ ...estado });
+        },
+        onInteragirCavalo: (estado) => {
+          if (
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            menuFogueiraRef.current ||
+            gaiolaAbertaRef.current !== null ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          tocarSfxUi('menu_open');
+          setCavaloAberto({ ...estado });
         },
         onGaiolaCapturou: (estado) => {
           const nomeAnimal = estado.animalTipo
@@ -2309,6 +2426,14 @@ export default function App() {
             const tier = engineRef.current?.obterTierBauRuina(bauId) ?? 1;
             const lootSeed = hashSeed(`${ultimoParamsRef.current?.seed ?? ''}:${bauId}`) & 0x7fffffff;
             const loot = gerarLootBauRuina(tier, lootSeed);
+            const proxExtras = { ...bausExtrasRef.current, [bauId]: loot };
+            bausExtrasRef.current = proxExtras;
+            setBausExtras(proxExtras);
+          } else if (bauId.startsWith(PREFIXO_BAU_CAVERNA) && !bausExtrasRef.current[bauId]) {
+            const infoCav = engineRef.current?.obterInfoBauCaverna(bauId);
+            const prof = infoCav?.profundidade ?? 1;
+            const lootSeed = hashSeed(`${ultimoParamsRef.current?.seed ?? ''}:${bauId}`) & 0x7fffffff;
+            const loot = gerarLootBauCaverna(prof, lootSeed);
             const proxExtras = { ...bausExtrasRef.current, [bauId]: loot };
             bausExtrasRef.current = proxExtras;
             setBausExtras(proxExtras);
@@ -2829,6 +2954,10 @@ export default function App() {
             setGaiolaAberta(null);
             return;
           }
+          if (cavaloAbertoRef.current !== null) {
+            setCavaloAberto(null);
+            return;
+          }
           if (habilidadesAbertoRef.current) {
             setHabilidadesAberto(false);
             return;
@@ -2914,12 +3043,12 @@ export default function App() {
       return;
     }
     engineRef.current = engine;
+    nomeGpuRef.current = engine.obterNomeGpu();
     engine.definirModo(ModoVisualizacao.TilesFinais);
     engine.definirMargemEsquerda(0);
     engine.definirQualidade(qualidadeRef.current);
     engine.definirCicloAutomatico(cicloAutomaticoRef.current);
     engine.definirParametrosStreaming(raioRenderChunksRef.current, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
-    engine.definirRenderChunkDinamico(renderChunkDinamicoRef.current);
     engine.definirArmaEquipada(obterArmaAtiva(inventarioRef.current).itemId);
     engine.definirEnergiaMax(atributosRef.current.estaminaMax);
     engine.definirJogadorMorto(vidaMortaRef.current);
@@ -2932,6 +3061,7 @@ export default function App() {
         forjaAbertoIdRef.current !== null ||
         modalDormirRef.current ||
         gaiolaAbertaRef.current !== null ||
+        cavaloAbertoRef.current !== null ||
         dormindoRef.current ||
         vidaMortaRef.current,
     );
@@ -3107,6 +3237,15 @@ export default function App() {
         setModalDormirAberto(false);
         setDormindoNaTenda(false);
         setGaiolaAberta(null);
+        setCavaloAberto(null);
+        const cavMontadoLoad = s.cavaloMontado && s.cavaloMontado.selado ? s.cavaloMontado : null;
+        cavaloMontadoRef.current = cavMontadoLoad;
+        setCavaloMontado(cavMontadoLoad);
+        setEstadoMagia((e) => ({
+          ...e,
+          modoMontaria: Boolean(cavMontadoLoad),
+          modoBarco: cavMontadoLoad ? false : e.modoBarco,
+        }));
         setMenuFogueiraAberto(false);
         setDormindo(false);
         setFadeSono(0);
@@ -3310,6 +3449,10 @@ export default function App() {
         setModalDormirAberto(false);
         setDormindoNaTenda(false);
         setGaiolaAberta(null);
+        setCavaloAberto(null);
+        cavaloMontadoRef.current = null;
+        setCavaloMontado(null);
+        setEstadoMagia((e) => ({ ...e, modoMontaria: false, modoBarco: false }));
         setMenuFogueiraAberto(false);
         setEstadoFogueira(criarEstadoFogueiraInicial());
         setDormindo(false);
@@ -3400,6 +3543,7 @@ export default function App() {
           progressoVilas: progressoVilasRef.current,
           vilaPrincipal: engine.exportarVilaPrincipal(),
           acampamento: engine.exportarEstadoAcampamento(),
+          cavaloMontado: null,
           modoVoo: mvNovo,
         };
         gravarSaveLimpo(novoSave);
@@ -3631,6 +3775,12 @@ export default function App() {
   }, [vida.morto]);
 
   useEffect(() => {
+    if (vida.morto && cavaloMontadoRef.current) {
+      desmontarCavaloAtual(true);
+    }
+  }, [vida.morto, desmontarCavaloAtual]);
+
+  useEffect(() => {
     const travado =
       inventarioAberto ||
       habilidadesAberto ||
@@ -3645,6 +3795,7 @@ export default function App() {
       forjaAbertoId !== null ||
       modalDormirAberto ||
       gaiolaAberta !== null ||
+      cavaloAberto !== null ||
       menuFogueiraAberto ||
       mapaExpandidoAberto ||
       dormindo ||
@@ -3668,6 +3819,7 @@ export default function App() {
     forjaAbertoId,
     modalDormirAberto,
     gaiolaAberta,
+    cavaloAberto,
     menuFogueiraAberto,
     mapaExpandidoAberto,
     dormindo,
@@ -3703,9 +3855,6 @@ export default function App() {
   useEffect(() => {
     engineRef.current?.definirParametrosStreaming(raioRenderChunks, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
   }, [raioRenderChunks]);
-  useEffect(() => {
-    engineRef.current?.definirRenderChunkDinamico(renderChunkDinamico);
-  }, [renderChunkDinamico]);
 
   const curarVidaJogador = useCallback((quantidade: number) => {
     if (quantidade <= 0) return;
@@ -4028,19 +4177,25 @@ export default function App() {
       setInventarioAberto(false);
       mostrarAvisoHud('Gancho travado! Segure W para subir pela corda.');
     } else if (itemId === 'barco') {
+      if (cavaloMontadoRef.current || estadoMagiaRef.current.modoMontaria) {
+        desmontarCavaloAtual(true);
+      }
       setEstadoMagia((e) => {
         const prox = !e.modoBarco;
         mostrarAvisoHud(prox ? 'Barco pronto: navegação mais rápida!' : 'Barco guardado.');
         return { ...e, modoBarco: prox, modoMontaria: false };
       });
     } else if (itemId === 'sela') {
-      setEstadoMagia((e) => {
-        const prox = !e.modoMontaria;
-        mostrarAvisoHud(prox ? 'Sela equipada: deslocamento montado ativo!' : 'Desmontado.');
-        return { ...e, modoMontaria: prox, modoBarco: false };
-      });
+      if (estadoMagiaRef.current.modoMontaria) {
+        desmontarCavaloAtual();
+      } else {
+        tocarSfxUi('denied');
+        mostrarAvisoHud(
+          'Amarre um cavalo com corda, alimente-o com maçãs por 3 dias e clique nele para colocar a sela.',
+        );
+      }
     }
-  }, [marcadoresMapa, posJogadorMapa.x, posJogadorMapa.z, mostrarAvisoHud]);
+  }, [desmontarCavaloAtual, marcadoresMapa, posJogadorMapa.x, posJogadorMapa.z, mostrarAvisoHud]);
 
   const alternarArmaAB = useCallback(() => {
     setInventario((prev) => alternarArmaABLogica(prev));
@@ -4386,6 +4541,7 @@ export default function App() {
         ev.preventDefault();
         setModalDormirAberto(false);
         setGaiolaAberta(null);
+        setCavaloAberto(null);
         setMenuFogueiraAberto(false);
         setBauAberto(false);
         setFornoAbertoId(null);
@@ -4400,6 +4556,7 @@ export default function App() {
         ev.preventDefault();
         setModalDormirAberto(false);
         setGaiolaAberta(null);
+        setCavaloAberto(null);
         setMenuFogueiraAberto(false);
         setBauAberto(false);
         setFornoAbertoId(null);
@@ -4421,6 +4578,7 @@ export default function App() {
         ev.preventDefault();
         setModalDormirAberto(false);
         setGaiolaAberta(null);
+        setCavaloAberto(null);
         setMenuFogueiraAberto(false);
         setBauAberto(false);
         setFornoAbertoId(null);
@@ -4442,6 +4600,7 @@ export default function App() {
         ev.preventDefault();
         setModalDormirAberto(false);
         setGaiolaAberta(null);
+        setCavaloAberto(null);
         setMenuFogueiraAberto(false);
         setBauAberto(false);
         setFornoAbertoId(null);
@@ -4450,6 +4609,27 @@ export default function App() {
         setInventarioAberto(false);
         setHabilidadesAberto((aberto) => !aberto);
         return;
+      }
+
+      if (ev.code === 'KeyR') {
+        if (
+          (estadoMagiaRef.current.modoMontaria || cavaloMontadoRef.current !== null) &&
+          !inventarioAbertoRef.current &&
+          !bauAbertoRef.current &&
+          !menuPausaAbertoRef.current &&
+          !mapaExpandidoRef.current &&
+          !habilidadesAbertoRef.current &&
+          cavaloAbertoRef.current === null &&
+          gaiolaAbertaRef.current === null &&
+          modalDormirRef.current === false &&
+          fornoAbertoIdRef.current === null &&
+          forjaAbertoIdRef.current === null &&
+          !menuFogueiraRef.current
+        ) {
+          ev.preventDefault();
+          desmontarCavaloAtual();
+          return;
+        }
       }
 
       if (ev.code === 'Escape') {
@@ -4483,6 +4663,9 @@ export default function App() {
         } else if (gaiolaAbertaRef.current !== null) {
           ev.preventDefault();
           setGaiolaAberta(null);
+        } else if (cavaloAbertoRef.current !== null) {
+          ev.preventDefault();
+          setCavaloAberto(null);
         } else if (modoConstrucaoRef.current) {
           ev.preventDefault();
           if (infoConstrucaoRef.current.ancorado) {
@@ -4876,6 +5059,7 @@ export default function App() {
         buffMinhoca: buffMinhocaRef.current,
         fome: inventarioRef.current.fome,
         sono: inventarioRef.current.sono,
+        cavaloMontado: cavaloMontadoRef.current,
         modoVoo: modoVooAtivoRef.current,
         habilidades: habilidadesRef.current,
       };
@@ -4972,8 +5156,15 @@ export default function App() {
     const timerId = window.setInterval(() => {
       const idx = savePartesRef.current.indice % ordemFatias.length;
       savePartesRef.current.indice = (idx + 1) % ordemFatias.length;
-      salvarJogoAgora(false, ordemFatias[idx]);
-    }, 2500);
+      const fatia = ordemFatias[idx];
+      const executar = () => salvarJogoAgora(false, fatia);
+      if ('requestIdleCallback' in window) {
+        (window as Window & { requestIdleCallback: (cb: () => void, opts?: { timeout: number }) => number })
+          .requestIdleCallback(executar, { timeout: 2000 });
+      } else {
+        executar();
+      }
+    }, 15000);
     const onBeforeUnload = () => {
       salvarJogoAgora(true);
     };
@@ -5035,6 +5226,9 @@ export default function App() {
     setModalDormirAberto(false);
     setDormindoNaTenda(false);
     setGaiolaAberta(null);
+    setCavaloAberto(null);
+    cavaloMontadoRef.current = null;
+    setCavaloMontado(null);
     setMenuFogueiraAberto(false);
     setDormindo(false);
     setFadeSono(0);
@@ -5063,6 +5257,7 @@ export default function App() {
     setModalDormirAberto(false);
     setDormindoNaTenda(false);
     setGaiolaAberta(null);
+    setCavaloAberto(null);
     setMenuFogueiraAberto(false);
     setDormindo(false);
     setFadeSono(0);
@@ -5135,8 +5330,6 @@ export default function App() {
           onMudarQualidade={setQualidade}
           raioRenderChunks={raioRenderChunks}
           onMudarRaioRender={setRaioRenderChunks}
-          renderChunkDinamico={renderChunkDinamico}
-          onAlternarRenderChunkDinamico={() => setRenderChunkDinamico((v) => !v)}
           hora={hora}
           onMudarHora={(h) => {
             setCicloAutomatico(false);
@@ -5254,23 +5447,7 @@ export default function App() {
             </button>
           </div>
 
-          <div
-            className="pointer-events-none fixed right-4 top-4 z-30 flex items-center gap-1.5 rounded-lg border border-white/15 bg-[#0e161e]/80 px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-slate-100 shadow-lg backdrop-blur-sm"
-            aria-label={`Taxa de quadros: ${fpsAtual} FPS`}
-          >
-            <span className="text-[10px] font-bold tracking-wider text-slate-400">FPS</span>
-            <span
-              className={
-                fpsAtual >= 50
-                  ? 'text-emerald-300'
-                  : fpsAtual >= 30
-                    ? 'text-amber-300'
-                    : 'text-red-300'
-              }
-            >
-              {fpsAtual > 0 ? fpsAtual : '--'}
-            </span>
-          </div>
+          <BadgeFpsIsolado listenerRef={fpsListenerRef} />
 
           <MenuPausa
             aberto={menuPausaAberto}
@@ -5283,8 +5460,6 @@ export default function App() {
             onMudarQualidade={setQualidade}
             raioRenderChunks={raioRenderChunks}
             onMudarRaioRender={setRaioRenderChunks}
-            renderChunkDinamico={renderChunkDinamico}
-            onAlternarRenderChunkDinamico={() => setRenderChunkDinamico((v) => !v)}
             hora={hora}
             onMudarHora={(h) => {
               setCicloAutomatico(false);
@@ -5434,9 +5609,14 @@ export default function App() {
                 </div>
               )}
               {estadoMagia.modoMontaria && (
-                <div className="flex items-center gap-1.5 rounded-lg border border-amber-300/50 bg-[#241c10]/88 px-2 py-1 text-xs font-semibold text-amber-100 shadow-lg">
-                  <span>Montaria</span>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => desmontarCavaloAtual()}
+                  title="Clique ou pressione R para desmontar do cavalo"
+                  className="pointer-events-auto flex cursor-pointer items-center gap-1.5 rounded-lg border border-amber-300/55 bg-[#241c10]/90 px-2.5 py-1 text-xs font-semibold text-amber-100 shadow-lg transition hover:bg-[#342815]"
+                >
+                  <span>Montaria · Desmontar [R]</span>
+                </button>
               )}
               {estadoCulinaria.fomeLentaSeg > 0 && (
                 <div className="flex items-center gap-1.5 rounded-lg border border-amber-300/45 bg-[#241b0f]/88 px-2 py-1 text-xs font-semibold text-amber-100 shadow-lg">
@@ -5689,9 +5869,25 @@ export default function App() {
                     ? `Clique esquerdo: Soltar ${alvoMira.nome}`
                     : `Clique esquerdo: Laçar ${alvoMira.nome} com corda`)}
                 {alvoMira.tipo === 'prender_corda' &&
-                  `Clique esquerdo: Amarrar ${alvoMira.animalNome} na ${alvoMira.destino === 'arvore' ? 'árvore' : 'cerca'}`}
+                  `Clique esquerdo: Amarrar ${alvoMira.animalNome} ${
+                    alvoMira.destino === 'cerca'
+                      ? 'na cerca'
+                      : alvoMira.destino === 'construcao'
+                        ? 'na construção'
+                        : alvoMira.destino === 'rocha'
+                          ? 'na rocha'
+                          : alvoMira.destino === 'objeto'
+                            ? 'no apoio'
+                            : 'na árvore'
+                  }`}
                 {alvoMira.tipo === 'animal_amarrado' &&
                   `Clique esquerdo: Desamarrar ${alvoMira.nome} (recuperar corda)`}
+                {alvoMira.tipo === 'cavalo_interagir' &&
+                  (!alvoMira.domado
+                    ? `Clique esquerdo: Cuidar do Cavalo (${alvoMira.diasAlimentado}/${alvoMira.diasNecessarios} maçãs)`
+                    : !alvoMira.selado
+                      ? 'Clique esquerdo: Cavalo domado! Colocar Sela'
+                      : 'Clique esquerdo: Montar no Cavalo / Gerenciar')}
                 {alvoMira.tipo === 'fogueira' &&
                   (alvoMira.acesa
                     ? `Clique esquerdo: Fogueira (${formatarHorasFogueira(alvoMira.horasRestantes)})`
@@ -6393,6 +6589,10 @@ export default function App() {
           {bauAberto && !vida.morto && !dormindo && (() => {
             const ehBauInicial = bauAtivoId === 'inicial';
             const ehBauRuina = bauAtivoId.startsWith(PREFIXO_BAU_RUINA);
+            const ehBauCaverna = bauAtivoId.startsWith(PREFIXO_BAU_CAVERNA);
+            const infoBauCaverna = ehBauCaverna
+              ? engineRef.current?.obterInfoBauCaverna(bauAtivoId) ?? null
+              : null;
             const bauAtual = ehBauInicial
               ? bau
               : (bausExtras[bauAtivoId] ?? criarBauTesteInicial());
@@ -6421,9 +6621,11 @@ export default function App() {
                     ? 'Baú de equipamentos'
                     : ehBauRuina
                       ? 'Baú das Ruínas'
-                      : 'Baú'
+                      : ehBauCaverna
+                        ? `Baú da Caverna (${infoBauCaverna?.nomeProfundidade ?? 'Rasa'})`
+                        : 'Baú'
                 }
-                podeRecolher={!ehBauRuina}
+                podeRecolher={!ehBauRuina && !ehBauCaverna}
                 estaVazio={vazio}
                 onRecolher={() => {
                   const idAlvo = bauAtivoIdRef.current;
@@ -6639,7 +6841,7 @@ export default function App() {
                     <p className="mt-2 text-xs text-slate-200">
                       Capturado: <span className="font-semibold text-emerald-200">{animalNome}</span>
                       <span className="mt-1 block text-[11px] text-slate-400">
-                        Animais dóceis não são domados na gaiola — você pode soltá-lo ou laçá-lo com a corda.
+                        Este animal não é domado na gaiola — você pode soltá-lo ou laçá-lo com a corda.
                       </span>
                     </p>
                   )}
@@ -6757,6 +6959,209 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => setGaiolaAberta(null)}
+                      className="w-full rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/20"
+                    >
+                      Fechar
+                    </button>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
+          {cavaloAberto && !vida.morto && !dormindo && (() => {
+            const diaAtualCavalo = obterDiaNoMundo(engineRef.current?.obterHorasDecorridasMundo() ?? 0);
+            const macaDisp = encontrarMacaDisponivelParaCavalo(inventario);
+            const qtdSelas = contarItemNaMochila(inventario, 'sela');
+            const jaAlimentouHoje =
+              cavaloAberto.ultimoDiaAlimentadoMaca !== null &&
+              cavaloAberto.ultimoDiaAlimentadoMaca >= diaAtualCavalo;
+            const domadoEfetivo =
+              cavaloAberto.domado || cavaloAberto.diasAlimentadoMaca >= DIAS_MACA_PARA_DOMAR;
+            return (
+              <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 px-4">
+                <div className="w-full max-w-xs rounded-xl border border-amber-300/45 bg-[#0e161e]/95 p-5 text-center shadow-2xl">
+                  <p className="font-display text-base font-semibold text-slate-100">
+                    Cavalo
+                  </p>
+                  <div className="mt-2 space-y-1.5">
+                    <p className="text-xs font-semibold text-amber-200">
+                      {cavaloAberto.selado
+                        ? 'Montaria selada e pronta para cavalgar'
+                        : domadoEfetivo
+                          ? 'Cavalo domado! Falta colocar a Sela'
+                          : cavaloAberto.amarrado
+                            ? `Doma com maçãs: ${cavaloAberto.diasAlimentadoMaca}/${DIAS_MACA_PARA_DOMAR} dias`
+                            : 'Cavalo solto (amarre com corda para iniciar doma)'}
+                    </p>
+                    {!domadoEfetivo && (
+                      <div className="mx-auto mt-1 h-2 w-full overflow-hidden rounded-full bg-white/10">
+                        <div
+                          className="h-full rounded-full bg-emerald-400 transition-all"
+                          style={{
+                            width: `${Math.min(100, (cavaloAberto.diasAlimentadoMaca / DIAS_MACA_PARA_DOMAR) * 100)}%`,
+                          }}
+                        />
+                      </div>
+                    )}
+                    {!domadoEfetivo && (
+                      <p className="text-[10px] text-slate-400">
+                        {!cavaloAberto.amarrado
+                          ? 'Use uma Corda para amarrar o cavalo em uma árvore ou outro apoio.'
+                          : jaAlimentouHoje
+                            ? `Já alimentado no dia ${diaAtualCavalo}. Volte amanhã com maçã.`
+                            : macaDisp
+                              ? `Disponível: ${CATALOGO_ITENS[macaDisp].nome}`
+                              : 'Sem Maçã silvestre na mochila ou barra.'}
+                      </p>
+                    )}
+                    {domadoEfetivo && !cavaloAberto.selado && (
+                      <p className="text-[10px] text-slate-400">
+                        {qtdSelas > 0
+                          ? `Sela disponível na mochila (×${qtdSelas}).`
+                          : 'Fabrique uma Sela na Mesa de Artesanato para montar.'}
+                      </p>
+                    )}
+                    {cavaloAberto.selado && (
+                      <p className="text-[10px] text-slate-400">
+                        Montado: corre sem gastar energia, mas não sobe escadas em barrancos.
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="mt-4 flex flex-col gap-2">
+                    {!domadoEfetivo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = alimentarCavaloComMaca(
+                            cavaloAberto,
+                            inventarioRef.current,
+                            diaAtualCavalo,
+                          );
+                          if (!res.ok) {
+                            tocarSfxUi('denied');
+                            mostrarAvisoHud(res.mensagem);
+                            return;
+                          }
+                          inventarioRef.current = res.inv;
+                          setInventario(res.inv);
+                          engineRef.current?.atualizarEstadoCavalo(res.cavalo);
+                          setCavaloAberto(res.cavalo);
+                          tocarSfxUi('gather');
+                          mostrarAvisoHud(res.mensagem);
+                        }}
+                        className="w-full rounded-lg border border-[#f4c668]/60 bg-[#f4c668]/20 px-4 py-2 text-xs font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/30"
+                      >
+                        Alimentar com Maçã silvestre
+                      </button>
+                    )}
+
+                    {domadoEfetivo && !cavaloAberto.selado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = colocarSelaNoCavalo(cavaloAberto, inventarioRef.current);
+                          if (!res.ok) {
+                            tocarSfxUi('denied');
+                            mostrarAvisoHud(res.mensagem);
+                            return;
+                          }
+                          inventarioRef.current = res.inv;
+                          setInventario(res.inv);
+                          engineRef.current?.atualizarEstadoCavalo(res.cavalo);
+                          setCavaloAberto(res.cavalo);
+                          tocarSfxUi('equip');
+                          mostrarAvisoHud(res.mensagem);
+                        }}
+                        className="w-full rounded-lg border border-emerald-400/60 bg-emerald-500/25 px-4 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/35"
+                      >
+                        Colocar Sela
+                      </button>
+                    )}
+
+                    {cavaloAberto.selado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (estadoMagiaRef.current.modoMontaria) {
+                            desmontarCavaloAtual(true);
+                          }
+                          const montado = engineRef.current?.montarNoCavalo(cavaloAberto.uid);
+                          if (!montado) {
+                            tocarSfxUi('denied');
+                            mostrarAvisoHud('Não foi possível montar neste cavalo.');
+                            return;
+                          }
+                          cavaloMontadoRef.current = montado;
+                          setCavaloMontado(montado);
+                          setEstadoMagia((e) => ({ ...e, modoMontaria: true, modoBarco: false }));
+                          setCavaloAberto(null);
+                          tocarSfxUi('equip');
+                          mostrarAvisoHud('Montado no cavalo! Pressione R para desmontar.');
+                        }}
+                        className="w-full rounded-lg border border-amber-300/70 bg-amber-500/25 px-4 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/35"
+                      >
+                        Montar no Cavalo
+                      </button>
+                    )}
+
+                    {cavaloAberto.selado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = retirarSelaDoCavalo(cavaloAberto, inventarioRef.current);
+                          if (!res.ok) {
+                            tocarSfxUi('denied');
+                            mostrarAvisoHud(res.mensagem);
+                            return;
+                          }
+                          inventarioRef.current = res.inv;
+                          setInventario(res.inv);
+                          engineRef.current?.atualizarEstadoCavalo(res.cavalo);
+                          setCavaloAberto(res.cavalo);
+                          tocarSfxUi('gather');
+                          mostrarAvisoHud(res.mensagem);
+                        }}
+                        className="w-full rounded-lg border border-sky-400/40 bg-sky-500/15 px-4 py-2 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25"
+                      >
+                        Retirar Sela
+                      </button>
+                    )}
+
+                    {cavaloAberto.amarrado && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const add = adicionarItemNaMochila(inventarioRef.current, 'corda', 1);
+                          if (add.adicionados <= 0) {
+                            tocarSfxUi('denied');
+                            mostrarAvisoHud('Mochila cheia para guardar a corda!');
+                            return;
+                          }
+                          inventarioRef.current = add.inv;
+                          setInventario(add.inv);
+                          const proxCav: EstadoCavaloDados = {
+                            ...cavaloAberto,
+                            amarrado: false,
+                            ancoraX: undefined,
+                            ancoraY: undefined,
+                            ancoraZ: undefined,
+                          };
+                          engineRef.current?.atualizarEstadoCavalo(proxCav);
+                          setCavaloAberto(proxCav);
+                          tocarSfxUi('gather');
+                          mostrarAvisoHud('Cavalo desamarrado! +1 Corda');
+                        }}
+                        className="w-full rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/20"
+                      >
+                        Desamarrar (recuperar corda)
+                      </button>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => setCavaloAberto(null)}
                       className="w-full rounded-lg border border-white/20 bg-white/10 px-4 py-2 text-xs font-semibold text-slate-200 transition hover:bg-white/20"
                     >
                       Fechar

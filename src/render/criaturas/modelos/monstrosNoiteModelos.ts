@@ -18,7 +18,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const cloth=(r,g,b,o)=>M((x,y)=>{const v=n(8)+((x+y)%2?4:-4)+(x%9==0?-8:0);return[r+v,g+v,b+v]},6,o);
 const robe=cloth(52,38,66),hatM=cloth(38,30,48),cape=cloth(30,26,36,{side:T.DoubleSide}),purple=cloth(110,54,128);
 const skin=M((x,y)=>{let v=n(12);if(rnd()<.05)v-=30;return[148+v,164+v,118+v*.7]});
@@ -134,7 +134,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const bone=M((x,y)=>{let v=n(12);if(rnd()<.05)v-=45;if(y%13==0)v-=20;return[208+v,200+v,166+v*.8]},3);
 const rot=M((x,y)=>{const v=n(18);if(rnd()<.08)return[110+v,40,38];return[92+v,116+v,70+v*.6]});
 const rag=M((x,y)=>{const v=n(10)+((x+y)%2?5:-5);return[70+v,54+v,46+v]},6,{side:T.DoubleSide});
@@ -266,8 +266,8 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
-const shiny={shininess:45,specular:0x55506a};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const shiny={};
 const goo=M((x,y)=>{const q=Math.sin(x*.39+Math.sin(y*.39)*2)*Math.sin(y*.39),v=n(6);return q>.55?[46+v,38+v,62+v]:[17+v,15+v,23+v]},3,shiny);
 const flesh=M((x,y)=>{const v=n(10);return[92+v,8,20+v*.5]});
 const fang=M((x,y)=>{const v=n(8);return[224+v,218+v,198+v]});
@@ -368,7 +368,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const skin=M((x,y)=>{let v=n(10);if(rnd()<.04)v-=22;if(rnd()<.03)v+=14;return[214+v,160+v,122+v*.9]});
 const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return[44+v,32+v*.8,36+v*.6]});
 const shirt=M((x,y)=>{const w=((x>>1)+(y>>1))%2?6:-6;const v=n(8)+w;return[84+v,90+v,82+v*.9]});
@@ -518,7 +518,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b)=>M((x,y)=>{let v=n(10)+((x*5+(y>>2))%7==0?-14:0);if(rnd()<.04)v+=20;return[r+v,g+v,b+v]});
 const fur=tone(70,72,78),darkFur=tone(44,46,52),light=tone(108,110,116);
 const black=M((x,y)=>[16+n(5),14+n(5),16+n(5)]);
@@ -621,7 +621,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b)=>M((x,y)=>{let v=n(12)+((x*5+(y>>2))%7==0?-16:0);if(rnd()<.04)v+=22;return[r+v,g+v,b+v]});
 const fur=tone(78,62,52),darkFur=tone(42,34,32),light=tone(122,104,88);
 const black=M((x,y)=>[16+n(5),12+n(5),12+n(5)]);
@@ -755,7 +755,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 // pelo: fiapos escuros e pontos claros
 const fur=(r,g,b)=>M((x,y)=>{let v=n(9)+(((x*3+y*5)%9==0)?-18:0);if(rnd()<.06)v+=18;return[r+v,g+v*.9,b+v*.8]});
 const coat=fur(88,74,68),dark=fur(46,38,40),light=fur(140,122,110);

@@ -615,7 +615,11 @@ export function criarBauMadeiraPadrao(
 export class AcampamentoInicial {
   readonly grupo = new THREE.Group();
   private readonly grupoConstruido = new THREE.Group();
-  private readonly luzFogueira = new THREE.PointLight(0xff9438, 0, 26, 1.2);
+  private luzFogueiraAtiva = false;
+  private luzFogueiraX = 0;
+  private luzFogueiraY = 0;
+  private luzFogueiraZ = 0;
+  private luzFogueiraInt = 0;
 
   private readonly recursosFogueira: RecursosFogueiraPadrao;
   private readonly recursosBau: RecursosBauPadrao;
@@ -779,9 +783,6 @@ export class AcampamentoInicial {
     this.grupo.add(this.grupoCasasColocadas);
     this.grupo.add(this.grupoTendasColocadas);
     this.grupo.add(this.grupoGaiolasColocadas);
-    this.luzFogueira.intensity = 0;
-    this.luzFogueira.castShadow = false;
-    this.grupo.add(this.luzFogueira);
 
     const rng = criarRng(11);
     const noise = (amp: number) => (rng() - 0.5) * 2 * amp;
@@ -1673,7 +1674,8 @@ export class AcampamentoInicial {
     for (const f of this.chamas) f.visible = acesa;
     for (const s of this.fumacas) s.visible = acesa;
     if (!acesa && this.fogueirasColocadas.size === 0) {
-      this.luzFogueira.intensity = 0;
+      this.luzFogueiraAtiva = false;
+      this.luzFogueiraInt = 0;
     }
   }
 
@@ -1713,7 +1715,8 @@ export class AcampamentoInicial {
     this.bauAberto = false;
     this.anguloTampa = 0;
     this.yFogueiraInicial = 0;
-    this.luzFogueira.intensity = 0;
+    this.luzFogueiraAtiva = false;
+    this.luzFogueiraInt = 0;
     this.ativo = false;
     this.limparSacosColocados();
     this.limparFogueirasColocadas();
@@ -1894,9 +1897,12 @@ export class AcampamentoInicial {
       this.fumacas.push(s);
     }
 
-    // Posiciona a luz quente permanente sobre a fogueira
-    this.luzFogueira.position.set(centroX, yFogueira + 0.95, centroZ);
-    this.luzFogueira.intensity = this.fogueiraAcesa ? 10 : 0;
+    // Registra fonte luminosa da fogueira para o pool global de PointLights
+    this.luzFogueiraX = centroX;
+    this.luzFogueiraY = yFogueira + 0.95;
+    this.luzFogueiraZ = centroZ;
+    this.luzFogueiraAtiva = this.fogueiraAcesa;
+    this.luzFogueiraInt = this.fogueiraAcesa ? 10 : 0;
 
     // Saco de dormir ao lado da fogueira (offset local (1.5, 0, 0.8) rotacionado conforme orientação)
     const cosY = Math.cos(yawOrientacao);
@@ -2060,10 +2066,14 @@ export class AcampamentoInicial {
     }
 
     if (encontrouLuz) {
-      this.luzFogueira.position.set(luzX, luzY, luzZ);
-      this.luzFogueira.intensity = calcularIntensidadeLuzFogueira(fatorNoite, tempo, animar);
+      this.luzFogueiraAtiva = true;
+      this.luzFogueiraX = luzX;
+      this.luzFogueiraY = luzY;
+      this.luzFogueiraZ = luzZ;
+      this.luzFogueiraInt = calcularIntensidadeLuzFogueira(fatorNoite, tempo, animar);
     } else {
-      this.luzFogueira.intensity = 0;
+      this.luzFogueiraAtiva = false;
+      this.luzFogueiraInt = 0;
     }
 
     if (this.tampaBau) {
@@ -2079,6 +2089,19 @@ export class AcampamentoInicial {
         b.tampa.rotation.x = b.anguloTampa;
       }
     }
+  }
+
+  obterFonteLuzFogueira(): { x: number; y: number; z: number; cor: number; intensidade: number; distancia: number; decay: number } | null {
+    if (!this.luzFogueiraAtiva || this.luzFogueiraInt <= 0.01) return null;
+    return {
+      x: this.luzFogueiraX,
+      y: this.luzFogueiraY,
+      z: this.luzFogueiraZ,
+      cor: 0xff9438,
+      intensidade: this.luzFogueiraInt,
+      distancia: 26,
+      decay: 1.2,
+    };
   }
 
   dispose(): void {

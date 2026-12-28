@@ -30,10 +30,20 @@ if not exist "node_modules" (
 )
 
 echo.
-echo [2/2] Ligando o jogo e abrindo o navegador em http://localhost:3000 ...
+echo [2/3] Preparando build de producao otimizada...
+call npm run build
+if errorlevel 1 (
+  echo.
+  echo [ERRO] Falha ao gerar build de producao.
+  pause
+  exit /b 1
+)
+
+echo.
+echo [3/3] Ligando o jogo otimizado e abrindo o navegador em http://localhost:3000 ...
 echo ^(Mantenha esta janela aberta enquanto joga; feche para encerrar.^)
 echo.
 
 start "" cmd /c "timeout /t 2 /nobreak >nul && start http://localhost:3000"
-call npm run dev
+call npm run preview -- --port 3000 --host localhost
 pause

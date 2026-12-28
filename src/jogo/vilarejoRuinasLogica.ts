@@ -139,7 +139,7 @@ const POOL_GUARDAS_POR_TIER: Record<TierRuina, readonly TipoCriatura[]> = {
   4: ['troll', 'monstro_neves', 'lobisomem_bipe', 'bruxa', 'ladra', 'esqueleto'],
 };
 
-const POOL_LOOT_POR_TIER: Record<TierRuina, ReadonlyArray<{ id: TipoItemId; min: number; max: number }>> = {
+export const POOL_LOOT_POR_TIER: Record<TierRuina, ReadonlyArray<{ id: TipoItemId; min: number; max: number }>> = {
   1: [
     { id: 'pao', min: 2, max: 5 },
     { id: 'carne_crua', min: 2, max: 4 },
@@ -504,6 +504,50 @@ export function gerarLootBauRuina(
 
     const qtd = pick.min + Math.floor(hashDet(seedHash * 79 + i * 29 + 4) * (pick.max - pick.min + 1));
     let slotIdx = Math.floor(hashDet(seedHash * 97 + i * 31 + 5) * slots.length);
+    while (usados.has(slotIdx)) {
+      slotIdx = (slotIdx + 1) % slots.length;
+    }
+    usados.add(slotIdx);
+
+    slots[slotIdx] = {
+      itemId: pick.id,
+      quantidade: Math.max(1, Math.min(def.maxStack, qtd)),
+      ...(typeof def.durabilidadeMax === 'number' ? { durabilidade: def.durabilidadeMax } : {}),
+    };
+  }
+
+  return slots;
+}
+
+/**
+ * Gera os itens do baú no fim de uma caverna.
+ * Quanto maior a profundidade (1 = Rasa, 2 = Média, 3 = Profunda, 4 = Abissal),
+ * mais raros e valiosos os itens garantidos no baú.
+ */
+export function gerarLootBauCaverna(
+  profundidade: TierRuina,
+  seedHash: number,
+): Array<SlotInventario | null> {
+  const slots = criarBauTesteInicial();
+  const minItens = profundidade === 1 ? 2 : profundidade === 2 ? 3 : profundidade === 3 ? 4 : 5;
+  const maxItens = profundidade === 1 ? 3 : profundidade === 2 ? 4 : profundidade === 3 ? 5 : 7;
+  const qtdSlots = minItens + Math.floor(hashDet(seedHash * 41 + 3) * (maxItens - minItens + 1));
+
+  const poolPrincipal = POOL_LOOT_POR_TIER[profundidade];
+  const poolSecundario = profundidade > 1 ? POOL_LOOT_POR_TIER[(profundidade - 1) as TierRuina] : poolPrincipal;
+  const usados = new Set<number>();
+
+  // Garante pelo menos 1 item raro da faixa exata da profundidade (2 no nível Abissal)
+  const garantidosPrincipal = profundidade === 4 ? 2 : 1;
+  for (let i = 0; i < qtdSlots && i < slots.length; i++) {
+    const usarPrincipal = i < garantidosPrincipal || hashDet(seedHash * 61 + i * 17 + 7) < 0.72;
+    const pool = usarPrincipal ? poolPrincipal : poolSecundario;
+    const pick = pool[Math.floor(hashDet(seedHash * 73 + i * 23 + 11) * pool.length)];
+    const def = CATALOGO_ITENS[pick.id];
+    if (!def) continue;
+
+    const qtd = pick.min + Math.floor(hashDet(seedHash * 83 + i * 31 + 13) * (pick.max - pick.min + 1));
+    let slotIdx = Math.floor(hashDet(seedHash * 101 + i * 37 + 17) * slots.length);
     while (usados.has(slotIdx)) {
       slotIdx = (slotIdx + 1) % slots.length;
     }

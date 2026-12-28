@@ -3,13 +3,13 @@ import { clamp } from '../gen/ruido';
 /** Altura fixa de voo acima do terreno de referência (em blocos/unidades de mundo). */
 export const ALTURA_VOO_BLOCOS = 30.0;
 
-/** Raio de renderização de chunks em voo (30 chunks = 480 blocos) para horizonte amplo e leve. */
-export const RAIO_RENDER_CHUNKS_VOO = 30;
+/** Raio de renderização de chunks em voo (14 chunks = 224 blocos) apoiado pelo horizonte distante. */
+export const RAIO_RENDER_CHUNKS_VOO = 14;
 
 /** Velocidade vertical máxima suave durante decolagem, acompanhamento de relevo e pouso (blocos/s). */
 export const VEL_VOO_VERTICAL_MAX = 20.0;
 
-/** Calcula o raio efetivo de chunks: no solo usa a configuração normal; no voo expande para >= 30 chunks. */
+/** Calcula o raio efetivo de chunks: no solo usa a configuração normal; no voo expande para >= 14 chunks. */
 export function calcularRaioRenderEfetivo(raioBase: number, voando: boolean): number {
   return voando ? Math.max(raioBase, RAIO_RENDER_CHUNKS_VOO) : raioBase;
 }

@@ -124,20 +124,22 @@ function criarTexturaPlacaLoja(): THREE.CanvasTexture {
 export class VilaHexagonal {
   readonly grupo = new THREE.Group();
   private readonly grupoConstrucoes = new THREE.Group();
-  private readonly luzNoite = new THREE.PointLight(0xffb55a, 0, 28, 1.25);
+  private readonly grupoMesclado = new THREE.Group();
+  private readonly malhasMescladas: THREE.Mesh[] = [];
+  private fatorNoiteAtual = 0;
   private texMadeira: THREE.CanvasTexture;
   private texParede: THREE.CanvasTexture;
   private texTelha: THREE.CanvasTexture;
   private texPedra: THREE.CanvasTexture;
   private readonly texTerraArada: THREE.CanvasTexture;
   private readonly texPlacaLoja: THREE.CanvasTexture;
-  private readonly matMadeira: THREE.MeshStandardMaterial;
-  private readonly matParede: THREE.MeshStandardMaterial;
-  private readonly matTelha: THREE.MeshStandardMaterial;
-  private readonly matPedra: THREE.MeshStandardMaterial;
-  private readonly matTerraArada: THREE.MeshStandardMaterial;
-  private readonly matPlacaLoja: THREE.MeshStandardMaterial;
-  private readonly matPorta: THREE.MeshStandardMaterial;
+  private readonly matMadeira: THREE.MeshLambertMaterial;
+  private readonly matParede: THREE.MeshLambertMaterial;
+  private readonly matTelha: THREE.MeshLambertMaterial;
+  private readonly matPedra: THREE.MeshLambertMaterial;
+  private readonly matTerraArada: THREE.MeshLambertMaterial;
+  private readonly matPlacaLoja: THREE.MeshLambertMaterial;
+  private readonly matPorta: THREE.MeshLambertMaterial;
   private readonly matJanela: THREE.MeshBasicMaterial;
   private readonly matChama: THREE.MeshBasicMaterial;
   private readonly matAguaPoco: THREE.MeshBasicMaterial;
@@ -177,8 +179,7 @@ export class VilaHexagonal {
 
   constructor() {
     this.grupo.add(this.grupoConstrucoes);
-    this.luzNoite.intensity = 0;
-    this.grupo.add(this.luzNoite);
+    this.grupo.add(this.grupoMesclado);
 
     this.texMadeira = criarTexturaCasa([138, 96, 62], 12);
     this.texParede = criarTexturaCasa([214, 198, 166], 10);
@@ -187,13 +188,13 @@ export class VilaHexagonal {
     this.texTerraArada = criarTexturaCasa([92, 62, 38], 14);
     this.texPlacaLoja = criarTexturaPlacaLoja();
 
-    this.matMadeira = new THREE.MeshStandardMaterial({ map: this.texMadeira, roughness: 1.0, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-    this.matParede = new THREE.MeshStandardMaterial({ map: this.texParede, roughness: 1.0, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-    this.matTelha = new THREE.MeshStandardMaterial({ map: this.texTelha, roughness: 1.0, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-    this.matPedra = new THREE.MeshStandardMaterial({ map: this.texPedra, roughness: 1.0, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-    this.matTerraArada = new THREE.MeshStandardMaterial({ map: this.texTerraArada, roughness: 1.0, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-    this.matPlacaLoja = new THREE.MeshStandardMaterial({ map: this.texPlacaLoja, roughness: 1.0, metalness: 0.0, envMapIntensity: 0 });
-    this.matPorta = new THREE.MeshStandardMaterial({ color: 0x5c3820, roughness: 1.0, metalness: 0.0, envMapIntensity: 0, flatShading: true });
+    this.matMadeira = new THREE.MeshLambertMaterial({ map: this.texMadeira, flatShading: true });
+    this.matParede = new THREE.MeshLambertMaterial({ map: this.texParede, flatShading: true });
+    this.matTelha = new THREE.MeshLambertMaterial({ map: this.texTelha, flatShading: true });
+    this.matPedra = new THREE.MeshLambertMaterial({ map: this.texPedra, flatShading: true });
+    this.matTerraArada = new THREE.MeshLambertMaterial({ map: this.texTerraArada, flatShading: true });
+    this.matPlacaLoja = new THREE.MeshLambertMaterial({ map: this.texPlacaLoja });
+    this.matPorta = new THREE.MeshLambertMaterial({ color: 0x5c3820, flatShading: true });
     this.matJanela = new THREE.MeshBasicMaterial({ color: 0xffd27a });
     this.matChama = new THREE.MeshBasicMaterial({ color: 0xffb347 });
     this.matAguaPoco = new THREE.MeshBasicMaterial({ color: 0x3b86b8 });
@@ -204,6 +205,7 @@ export class VilaHexagonal {
       this.limparGrupoCulturas(h);
     }
     this.hortas = [];
+    this.limparMescladas();
     while (this.grupoConstrucoes.children.length > 0) {
       this.grupoConstrucoes.remove(this.grupoConstrucoes.children[0]);
     }
@@ -215,7 +217,7 @@ export class VilaHexagonal {
     this.geoPortaCasa = null;
     this.geoJanelaCasa = null;
     this.geoChamineCasa = null;
-    this.luzNoite.intensity = 0;
+    this.fatorNoiteAtual = 0;
     this.casas = [];
     this.celulasHorta = [];
     this.posicaoBalcaoLoja = null;
@@ -314,7 +316,6 @@ export class VilaHexagonal {
     // 1. Poço / praça hexagonal central — TODAS as casas, Loja, poço e horta usam exatamente esta alturaBase
     const yCentro = alturaBaseFixa !== undefined ? alturaBaseFixa : avaliarAltura(centroX, centroZ);
     this.alturaBase = yCentro;
-    this.luzNoite.position.set(centroX, yCentro + 4.2, centroZ);
 
     const poco = new THREE.Group();
     poco.position.set(centroX, yCentro, centroZ);
@@ -485,6 +486,120 @@ export class VilaHexagonal {
       });
       this.zonasConstrucao.push(criarZonaCirculo(fx, fz, 0.35));
     }
+    this.mesclarMalhasEstaticas(usarSombras);
+  }
+
+  private limparMescladas(): void {
+    for (const m of this.malhasMescladas) {
+      this.grupoMesclado.remove(m);
+      m.geometry.dispose();
+    }
+    this.malhasMescladas.length = 0;
+  }
+
+  /**
+   * Agrupa/mescla por material todas as malhas estáticas das construções da vila
+   * (casas, praça, poço, postes, sulcos da horta) e congela suas matrizes para reduzir draw calls.
+   */
+  private mesclarMalhasEstaticas(usarSombras: boolean): void {
+    this.grupoConstrucoes.updateMatrixWorld(true);
+    const invBase = this.grupoMesclado.matrixWorld.clone().invert();
+    const interativos = new Set<THREE.Object3D>([
+      ...this.alvosInteracaoLoja,
+      ...this.alvosCerca,
+    ]);
+    const gruposCulturas = new Set<THREE.Object3D>(this.hortas.map((h) => h.grupoCulturas));
+
+    const ehProtegido = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur && cur !== this.grupoConstrucoes) {
+        if (gruposCulturas.has(cur) || interativos.has(cur)) return true;
+        cur = cur.parent;
+      }
+      return false;
+    };
+
+    const porMaterial = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const sombreadoPorMat = new Map<THREE.Material, boolean>();
+    const aOcultar: THREE.Mesh[] = [];
+
+    this.grupoConstrucoes.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      if (Array.isArray(obj.material)) return;
+      if (!obj.geometry || (!obj.visible && !obj.userData.mescladoVila)) return;
+      if (ehProtegido(obj)) {
+        obj.matrixAutoUpdate = false;
+        obj.updateMatrix();
+        return;
+      }
+      const mat = obj.material;
+      if (!mat.visible || (mat instanceof THREE.MeshBasicMaterial && mat.colorWrite === false)) return;
+
+      const geoSrc = obj.geometry;
+      let g = geoSrc.index ? geoSrc.toNonIndexed() : geoSrc.clone();
+      // Remove atributos extras incompatíveis com mergeGeometries
+      for (const attr of Object.keys(g.attributes)) {
+        if (attr !== 'position' && attr !== 'normal' && attr !== 'uv') {
+          g.deleteAttribute(attr);
+        }
+      }
+      if (!g.getAttribute('normal')) g.computeVertexNormals();
+      if (!g.getAttribute('uv')) {
+        const count = g.getAttribute('position').count;
+        g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(count * 2), 2));
+      }
+      const rel = invBase.clone().multiply(obj.matrixWorld);
+      g.applyMatrix4(rel);
+
+      let lista = porMaterial.get(mat);
+      if (!lista) {
+        lista = [];
+        porMaterial.set(mat, lista);
+      }
+      lista.push(g);
+      if (obj.castShadow) sombreadoPorMat.set(mat, true);
+      aOcultar.push(obj);
+    });
+
+    if (aOcultar.length === 0) return;
+    this.limparMescladas();
+
+    for (const [mat, lista] of porMaterial.entries()) {
+      const merged = mergeGeometries(lista, false);
+      for (const g of lista) g.dispose();
+      if (!merged) continue;
+      merged.computeBoundingSphere();
+      const mesh = new THREE.Mesh(merged, mat);
+      const ehBasico = mat instanceof THREE.MeshBasicMaterial;
+      mesh.castShadow = !ehBasico && usarSombras && Boolean(sombreadoPorMat.get(mat));
+      mesh.receiveShadow = !ehBasico;
+      mesh.matrixAutoUpdate = false;
+      mesh.updateMatrix();
+      this.grupoMesclado.add(mesh);
+      this.malhasMescladas.push(mesh);
+    }
+
+    // Oculta as peças já mescladas (sem descartar as geometrias compartilhadas)
+    for (const m of aOcultar) {
+      m.visible = false;
+      m.userData.mescladoVila = true;
+      m.matrixAutoUpdate = false;
+      m.updateMatrix();
+    }
+  }
+
+  /** Retorna a posição e intensidade da fonte de luz noturna da vila para o pool global de PointLights. */
+  obterFonteLuzNoite(t: number): { x: number; y: number; z: number; cor: number; intensidade: number; distancia: number } | null {
+    if (!this.ativa || this.fatorNoiteAtual <= 0.01) return null;
+    const flicker = 0.92 + Math.sin(t * 7.3) * 0.05 + Math.sin(t * 13.1) * 0.03;
+    return {
+      x: this.centroX + this.grupo.position.x,
+      y: this.alturaBase + 3.2,
+      z: this.centroZ + this.grupo.position.z,
+      cor: 0xffb55a,
+      intensidade: this.fatorNoiteAtual * 12 * flicker,
+      distancia: 28,
+    };
   }
 
   private garantirGeometriasCasa(): void {
@@ -619,6 +734,7 @@ export class VilaHexagonal {
         this.casas.push(novaCasa);
         this.zonasConstrucao.push(criarZonaCirculo(cx, cz, 2.75));
         this.raio = Math.max(this.raio, raioAnel + 2.5);
+        this.mesclarMalhasEstaticas(usarSombras);
         return novaCasa;
       }
     }
@@ -1083,9 +1199,15 @@ export class VilaHexagonal {
     const mPedra = new THREE.Mesh(mergedMuretaPedra, this.matPedra);
     mPedra.castShadow = usarSombras;
     mPedra.receiveShadow = true;
+    mPedra.matrixAutoUpdate = false;
+    mPedra.updateMatrix();
     const mMadeira = new THREE.Mesh(mergedPortaoMadeira, this.matMadeira);
     mMadeira.castShadow = usarSombras;
+    mMadeira.matrixAutoUpdate = false;
+    mMadeira.updateMatrix();
     grupoMureta.add(mPedra, mMadeira);
+    grupoMureta.matrixAutoUpdate = false;
+    grupoMureta.updateMatrix();
 
     if (bloquearSeObjetoPesado(grupoMureta, 'mureta_pedra_vila_nivel_8')) {
       mergedMuretaPedra.dispose();
@@ -1215,10 +1337,9 @@ export class VilaHexagonal {
     }
   }
 
-  atualizarNoite(fatorNoite: number, t: number): void {
+  atualizarNoite(fatorNoite: number, _t: number): void {
     if (!this.ativa) return;
-    const flicker = 0.92 + Math.sin(t * 7.3) * 0.05 + Math.sin(t * 13.1) * 0.03;
-    this.luzNoite.intensity = fatorNoite * 12 * flicker;
+    this.fatorNoiteAtual = fatorNoite;
     this.matJanela.color.setHex(fatorNoite > 0.25 ? 0xffd27a : 0x5c4f3b);
     this.matChama.color.setHex(fatorNoite > 0.25 ? 0xffb347 : 0x7c5c32);
   }

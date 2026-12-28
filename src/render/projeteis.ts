@@ -1,11 +1,18 @@
 /**
- * Projéteis de flecha em 3D (cena principal) e rajadas rápidas de partículas de impacto.
+ * Projéteis de flecha e ataques à distância de monstros em 3D (cena principal),
+ * além de rajadas rápidas de partículas de impacto.
  * Usa geometrias e materiais compartilhados para evitar alocações de GPU por disparo.
  */
 
 import * as THREE from 'three';
 
 const EIXO_FRENTE = new THREE.Vector3(0, 0, -1);
+
+export type TipoProjetilMonstro =
+  | 'energia_roxa'
+  | 'pedra_troll'
+  | 'espinho_cacto'
+  | 'acido_inseto';
 
 export interface DadosProjetilFlecha {
   grupo: THREE.Group;
@@ -20,10 +27,15 @@ export interface DadosProjetilFlecha {
 
 export interface DadosProjetilMagia {
   mesh: THREE.Mesh;
+  tipo: TipoProjetilMonstro;
+  origemNome: string;
   pos: THREE.Vector3;
   posAnt: THREE.Vector3;
   vel: THREE.Vector3;
+  gravidade: number;
   dano: number;
+  raioAcerto: number;
+  corImpacto: number;
   tempoVida: number;
 }
 
@@ -36,11 +48,18 @@ export class SistemaProjeteisEImpactos {
   private readonly geoPontaFerro: THREE.ConeGeometry;
   private readonly geoPontaMadeira: THREE.ConeGeometry;
   private readonly geoPena: THREE.BoxGeometry;
-  private readonly geoOrbeMagia: THREE.OctahedronGeometry;
+  private readonly geoOrbeMagia: THREE.IcosahedronGeometry;
+  private readonly geoPedraTroll: THREE.DodecahedronGeometry;
+  private readonly geoEspinhoCacto: THREE.ConeGeometry;
+  private readonly geoAcidoInseto: THREE.IcosahedronGeometry;
+
   private readonly matMadeira: THREE.MeshPhongMaterial;
   private readonly matFerro: THREE.MeshPhongMaterial;
   private readonly matPena: THREE.MeshPhongMaterial;
   private readonly matOrbeMagia: THREE.MeshBasicMaterial;
+  private readonly matPedraTroll: THREE.MeshLambertMaterial;
+  private readonly matEspinhoCacto: THREE.MeshLambertMaterial;
+  private readonly matAcidoInseto: THREE.MeshBasicMaterial;
 
   private readonly maxParticulas = 192;
   private readonly posParticulas: Float32Array;
@@ -68,12 +87,19 @@ export class SistemaProjeteisEImpactos {
     this.geoPena = new THREE.BoxGeometry(0.008, 0.048, 0.14);
     this.geoPena.translate(0, 0.022, -0.09);
 
-    this.geoOrbeMagia = new THREE.OctahedronGeometry(0.16, 0);
+    this.geoOrbeMagia = new THREE.IcosahedronGeometry(0.18, 0);
+    this.geoPedraTroll = new THREE.DodecahedronGeometry(0.32, 0);
+    this.geoEspinhoCacto = new THREE.ConeGeometry(0.055, 0.38, 5);
+    this.geoEspinhoCacto.rotateX(-Math.PI * 0.5);
+    this.geoAcidoInseto = new THREE.IcosahedronGeometry(0.14, 0);
 
     this.matMadeira = new THREE.MeshPhongMaterial({ color: 0x8b5a2b, flatShading: true, shininess: 0 });
     this.matFerro = new THREE.MeshPhongMaterial({ color: 0xcbd5e1, flatShading: true, shininess: 24 });
     this.matPena = new THREE.MeshPhongMaterial({ color: 0xf1ece1, flatShading: true, shininess: 0 });
-    this.matOrbeMagia = new THREE.MeshBasicMaterial({ color: 0xc084fc });
+    this.matOrbeMagia = new THREE.MeshBasicMaterial({ color: 0xb94cff });
+    this.matPedraTroll = new THREE.MeshLambertMaterial({ color: 0x7c7b74, flatShading: true });
+    this.matEspinhoCacto = new THREE.MeshLambertMaterial({ color: 0xecdfa8, flatShading: true });
+    this.matAcidoInseto = new THREE.MeshBasicMaterial({ color: 0x84cc16 });
 
     this.posParticulas = new Float32Array(this.maxParticulas * 3);
     this.corParticulas = new Float32Array(this.maxParticulas * 3);
@@ -146,18 +172,70 @@ export class SistemaProjeteisEImpactos {
     direcao: THREE.Vector3,
     velocidade: number,
     dano: number,
+    origemNome = 'Necromante',
   ): void {
-    const mesh = new THREE.Mesh(this.geoOrbeMagia, this.matOrbeMagia);
     const dirNorm = direcao.clone().normalize();
+    this.dispararProjetilMonstro({
+      tipo: 'energia_roxa',
+      origem,
+      velocidadeVec: dirNorm.multiplyScalar(velocidade),
+      dano,
+      origemNome,
+    });
+  }
+
+  dispararProjetilMonstro(opts: {
+    tipo: TipoProjetilMonstro;
+    origem: THREE.Vector3;
+    velocidadeVec: THREE.Vector3;
+    dano: number;
+    origemNome: string;
+  }): void {
+    const { tipo, origem, velocidadeVec, dano, origemNome } = opts;
+    let geo: THREE.BufferGeometry = this.geoOrbeMagia;
+    let mat: THREE.Material = this.matOrbeMagia;
+    let gravidade = 0;
+    let raioAcerto = 0.78;
+    let corImpacto = 0xc084fc;
+
+    if (tipo === 'pedra_troll') {
+      geo = this.geoPedraTroll;
+      mat = this.matPedraTroll;
+      gravidade = 11.5;
+      raioAcerto = 0.96;
+      corImpacto = 0x9ca3af;
+    } else if (tipo === 'espinho_cacto') {
+      geo = this.geoEspinhoCacto;
+      mat = this.matEspinhoCacto;
+      gravidade = 1.6;
+      raioAcerto = 0.72;
+      corImpacto = 0xecdfa8;
+    } else if (tipo === 'acido_inseto') {
+      geo = this.geoAcidoInseto;
+      mat = this.matAcidoInseto;
+      gravidade = 5.5;
+      raioAcerto = 0.76;
+      corImpacto = 0x84cc16;
+    }
+
+    const mesh = new THREE.Mesh(geo, mat);
     const pos = origem.clone();
     mesh.position.copy(pos);
+    if (tipo === 'espinho_cacto' && velocidadeVec.lengthSq() > 1e-4) {
+      mesh.quaternion.setFromUnitVectors(EIXO_FRENTE, velocidadeVec.clone().normalize());
+    }
     this.grupo.add(mesh);
     this.magias.push({
       mesh,
+      tipo,
+      origemNome,
       pos,
       posAnt: pos.clone(),
-      vel: dirNorm.multiplyScalar(velocidade),
+      vel: velocidadeVec.clone(),
+      gravidade,
       dano,
+      raioAcerto,
+      corImpacto,
       tempoVida: 0,
     });
   }
@@ -174,6 +252,22 @@ export class SistemaProjeteisEImpactos {
       f.grupo.quaternion.setFromUnitVectors(EIXO_FRENTE, f.vel.clone().multiplyScalar(1 / len));
     }
     f.grupo.position.copy(f.pos);
+  }
+
+  orientarProjetilMonstro(m: DadosProjetilMagia, dt: number): void {
+    m.mesh.position.copy(m.pos);
+    if (m.tipo === 'espinho_cacto') {
+      const len = m.vel.length();
+      if (len > 1e-4) {
+        m.mesh.quaternion.setFromUnitVectors(EIXO_FRENTE, m.vel.clone().multiplyScalar(1 / len));
+      }
+    } else if (m.tipo === 'pedra_troll') {
+      m.mesh.rotation.y += dt * 6.5;
+      m.mesh.rotation.x += dt * 8.0;
+    } else {
+      m.mesh.rotation.y += dt * 7.5;
+      m.mesh.rotation.x += dt * 5.0;
+    }
   }
 
   emitirImpacto(x: number, y: number, z: number, corHex: number, quantidade = 10): void {
@@ -275,10 +369,16 @@ export class SistemaProjeteisEImpactos {
     this.geoPontaMadeira.dispose();
     this.geoPena.dispose();
     this.geoOrbeMagia.dispose();
+    this.geoPedraTroll.dispose();
+    this.geoEspinhoCacto.dispose();
+    this.geoAcidoInseto.dispose();
     this.matMadeira.dispose();
     this.matFerro.dispose();
     this.matPena.dispose();
     this.matOrbeMagia.dispose();
+    this.matPedraTroll.dispose();
+    this.matEspinhoCacto.dispose();
+    this.matAcidoInseto.dispose();
     this.geoParticulas.dispose();
     this.matParticulas.dispose();
   }

@@ -381,7 +381,8 @@ export type TipoItemId =
   | 'gaiola_grande'
   | 'pet_lobo'
   | 'pet_javali'
-  | 'pet_crocodilo';
+  | 'pet_crocodilo'
+  | 'pet_raposa';
 
 export const ITENS_LEGUMES: readonly TipoItemId[] = [
   'cenoura',
@@ -2546,7 +2547,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     maxStack: 3,
     cor: '#7a8494',
     material: 'Madeira e ferro',
-    descricao: 'Gaiola de madeira e ferro posicionada aberta no chão em cruz 3×3. Captura animais de médio porte; animais hostis podem ser alimentados com carne por 3 dias para virar pet.',
+    descricao: 'Gaiola de madeira e ferro posicionada aberta no chão em cruz 3×3. Captura animais de médio porte; lobos, javalis, crocodilos e raposas podem ser alimentados com carne por 3 dias para virar pet.',
   },
   pet_lobo: {
     id: 'pet_lobo',
@@ -2592,6 +2593,21 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     descricao: 'Crocodilo domesticado na gaiola após 3 dias de alimento. Equipado no slot de Pet, segue você e ataca inimigos.',
     slotEquip: 'pet',
     protecaoBonus: 2,
+  },
+  pet_raposa: {
+    id: 'pet_raposa',
+    nome: 'Raposa companheira',
+    categoria: 'equipamento',
+    categoriaEconomia: 'equipamento',
+    valorBase: 145,
+    peso: 0.5,
+    maxStack: 1,
+    cor: '#e07a2f',
+    material: 'Pet domesticado',
+    durabilidadeMax: 280,
+    descricao: 'Raposa domesticada na gaiola após 3 dias de alimento. Equipada no slot de Pet, segue você e ataca inimigos.',
+    slotEquip: 'pet',
+    protecaoBonus: 1,
   },
   carne_assada: {
     id: 'carne_assada',
@@ -3240,7 +3256,7 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     maxStack: 1,
     cor: '#7c4d2b',
     material: 'Couro e cobre',
-    descricao: 'Ao usar, ativa/desativa a montaria (+45% velocidade de viagem).',
+    descricao: 'Coloque em um cavalo amarrado e alimentado com maçãs por 3 dias para torná-lo sua montaria (+45% velocidade e corrida sem gastar energia, mas não sobe escadas em barrancos).',
   },
   // === INGREDIENTES NOVOS (8 ausentes) ===
   maca_silvestre: {

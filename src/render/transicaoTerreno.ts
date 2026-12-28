@@ -150,9 +150,21 @@ export function calcularTransicaoTile(tIdx: number, viz: ArrayLike<number>, out?
   return res;
 }
 
+/** Distância (m) a partir da qual a mistura de bordas de biomas começa a esmaecer. */
+export const DIST_TRANSICAO_TERRENO_INICIO = 22.0;
+/** Distância (m) além da qual apenas a textura principal do tile é amostrada (zero custo de vizinhos). */
+export const DIST_TRANSICAO_TERRENO_FIM = 34.0;
+/** Recuo local extra (0..1) dentro da célula do atlas (já protegida por ATLAS_SANGRIA_PX) para impedir bleed. */
+export const ATLAS_MARGEM_LOCAL_UV = 0.008;
+
+function smoothstepJS(edge0: number, edge1: number, x: number): number {
+  const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+  return t * t * (3 - 2 * t);
+}
+
 /**
- * Fração (0..1) de pixels do vizinho mostrada em um ponto local (lx, lz) do tile,
- * com máscara pixel-art em xadrez suave. Usada nos testes e espelha o shader.
+ * Peso suave (0..1) da mistura do vizinho em um ponto local (lx, lz) do tile,
+ * baseado apenas na distância da borda compartilhada. Espelha o gradiente contínuo do shader.
  */
 export function pesoTransicaoLado(lado: number, lx: number, lz: number): number {
   let d: number;
@@ -160,7 +172,7 @@ export function pesoTransicaoLado(lado: number, lx: number, lz: number): number 
   else if (lado === 1) d = 1 - lx; // leste
   else if (lado === 2) d = 1 - lz; // sul
   else d = lx; // oeste
-  return 0.66 - 0.46 * Math.max(0, Math.min(1, d));
+  return smoothstepJS(0.76, 0.0, Math.max(0, Math.min(1, d))) * 0.5;
 }
 
 /** Acumulador de atributos por vértice, mantido em sincronia com o número de vértices emitidos. */

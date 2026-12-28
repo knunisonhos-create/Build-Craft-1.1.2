@@ -12,6 +12,7 @@ import * as THREE from 'three';
 import { LISTA_BIOMAS } from '../dados/biomas';
 import type { AcampamentoBandidosPlanejado } from '../jogo/acampamentoBandidosLogica';
 import type { CasaNecromantePlanejada } from '../jogo/casaNecromanteLogica';
+import type { EstadoCavaloDados, EstadoCavaloSalvo } from '../jogo/cavaloDomacaoLogica';
 import type { InfoCidadeMapa } from '../jogo/distribuicaoCidadesMundo';
 import type { CavernaPlanejada } from '../gen/mundo/cavernas';
 import {
@@ -29,13 +30,17 @@ import {
   type DefinicaoCriatura,
   type TipoCriatura,
 } from './criaturas/catalogo';
+import type { TipoProjetilMonstro } from './projeteis';
 import {
+  aplicarSombrasCriatura,
+  compactarCriaturaHex,
   criarCacheMateriaisEspecie,
   descartarGeometriasCriatura,
   type CacheMateriaisEspecie,
   type InstanciaCriaturaHex,
   type ModoAnimacaoCriatura,
 } from './criaturas/helpersHex';
+import { bloquearSeObjetoPesado } from './guardaPesoObjetos';
 import {
   calcularPoseMorte,
   obterPosturaCriatura,
@@ -48,6 +53,7 @@ import {
   obterTamanhoBandoCriatura,
   sanitizarPosicaoEAlturaCriatura,
   selecionarNpcAlvoMonstro,
+  sortearPontoFugaAleatorio,
   testarAcertoCone,
   testarContatoCorpoGolpe,
 } from './combateLogica';
@@ -201,6 +207,20 @@ export interface ContextoAtualizacaoCriaturas {
     alvoZ: number;
     dano: number;
   }) => void;
+  /** Disparado quando bruxa, necromante, troll, cacto ou formiga lançam um ataque à distância. */
+  onDisparoProjetilMonstro?: (evento: {
+    tipo: TipoProjetilMonstro;
+    origemX: number;
+    origemY: number;
+    origemZ: number;
+    alvoX: number;
+    alvoY: number;
+    alvoZ: number;
+    dano: number;
+    origemNome: string;
+  }) => void;
+  /** Emite rajada rápida de partículas em um ponto do mundo (ex.: pedra arrancada do chão pelo Troll). */
+  onParticulasCriatura?: (x: number, y: number, z: number, corHex: number, quantidade?: number) => void;
   /** Efeito visual de invocação dos esqueletos pelo necromante. */
   onInvocacaoNecromante?: (x: number, y: number, z: number) => void;
   /** Disparado quando uma casa de necromante se torna hostil (fecha diálogo aberto). */
@@ -236,6 +256,11 @@ interface EntidadeAtiva {
   ataqueDuracao: number;
   ataqueProgresso: number;
   ataqueJaAcertou: boolean;
+  arremessoTrollEmAndamento?: boolean;
+  arremessoTrollProgresso?: number;
+  arremessoTrollJaArrancou?: boolean;
+  arremessoTrollJaLancou?: boolean;
+  cooldownArremessoTroll?: number;
   tempoVoo: number;
   voando: boolean;
   alturaVoo: number;
@@ -245,6 +270,7 @@ interface EntidadeAtiva {
   knockZ: number;
   danoFlash: number;
   flashAtivo: boolean;
+  sombraAtivaCache?: boolean;
   matsOriginais: Map<THREE.Mesh, THREE.Material | THREE.Material[]>;
   tempoFuga: number;
   fugaOrigemX: number;
@@ -400,6 +426,26 @@ interface EntidadeAtiva {
   lacoJogador?: boolean;
   /** Animal passivo preso em uma árvore ou cerca da vila por uma corda. */
   ancoraCorda?: { x: number; y: number; z: number };
+  /** Dados de doma e sela quando a entidade é um cavalo interagível pelo jogador. */
+  cavaloId?: string;
+  diasAlimentadoMaca?: number;
+  ultimoDiaAlimentadoMaca?: number | null;
+  cavaloDomado?: boolean;
+  cavaloSelado?: boolean;
+  /** Acumulador de dt para throttling de IA em criaturas distantes (5–10 Hz). */
+  aiDtAcumulado?: number;
+  aiProximoTick?: number;
+}
+
+function ehCavaloProtegido(e: EntidadeAtiva): boolean {
+  return (
+    e.def.id === 'cavalo' &&
+    (Boolean(e.ancoraCorda) ||
+      Boolean(e.lacoJogador) ||
+      Boolean(e.cavaloDomado) ||
+      Boolean(e.cavaloSelado) ||
+      (e.diasAlimentadoMaca ?? 0) > 0)
+  );
 }
 
 function calcularRaioCorpo(def: DefinicaoCriatura): number {
@@ -424,6 +470,8 @@ const RAIO_DESPAWN = 125;
 const RAIO_SEGURO_ACAMPAMENTO = 24;
 const RAIO_SEGURO_VILA = 20;
 const DIST_ANIM_COMPLETA_SQ = 34 * 34;
+const DIST_SOMBRA_CRIATURA_SQ = 30 * 30;
+const DIST_VISIBILIDADE_CRIATURA_SQ = 82 * 82;
 const COOLDOWN_DANO_JOGADOR = 0.85;
 const TEMPO_DESISTENCIA_PADRAO = 30;
 const COOLDOWN_REAGRESSAO_SEG = 6.5;
@@ -457,13 +505,15 @@ export class GerenciadorCriaturas {
   private readonly entidades: EntidadeAtiva[] = [];
   private readonly cachesPorEspecie = new Map<TipoCriatura, CacheMateriaisEspecie>();
   private readonly dimensoesPorEspecie = new Map<TipoCriatura, { altura: number; centroY: number }>();
-  private readonly matFlashDano = new THREE.MeshPhongMaterial({
+  private readonly matFlashDano = new THREE.MeshLambertMaterial({
     color: 0xff6b5a,
     emissive: 0xff2211,
     emissiveIntensity: 0.72,
     flatShading: true,
-    shininess: 0,
   });
+  private readonly orcamentoAStar = { restante: 2, prazoMs: 0 };
+  private readonly cacheAndabilidadeChunks = new Map<string, Int8Array>();
+  private cacheAndabilidadeUltimaLimpeza = 0;
   private proximoUid = 1;
   private acumuladorSpawn = 0;
   private cooldownSpawnHostil = 18;
@@ -863,6 +913,12 @@ export class GerenciadorCriaturas {
     const def = CATALOGO_CRIATURAS[tipo];
     const cache = this.obterCache(tipo);
     const inst = def.criarModelo(cache, usarSombras);
+    compactarCriaturaHex(inst.root, cache, usarSombras);
+    // Respeita guarda de peso de objetos 3D também nas criaturas (após compactação em SkinnedMesh)
+    bloquearSeObjetoPesado(inst.root, `criatura_${def.id}`, {
+      maxPecas: 12,
+      maxTriangulos: 4000,
+    });
     const dims = this.obterDimensoesEspecie(tipo, inst, def);
     inst.root.scale.setScalar(def.escala);
     const voandoInicial = Boolean(def.voa && (tipo === 'harpia' || Math.random() < 0.65));
@@ -948,6 +1004,11 @@ export class GerenciadorCriaturas {
       caminho: criarEstadoCaminhoAgente(),
       comLa: def.id === 'ovelha' ? true : undefined,
       horaTosquia: undefined,
+      cavaloId: def.id === 'cavalo' ? `cav_${this.proximoUid - 1}` : undefined,
+      diasAlimentadoMaca: def.id === 'cavalo' ? 0 : undefined,
+      ultimoDiaAlimentadoMaca: def.id === 'cavalo' ? null : undefined,
+      cavaloDomado: def.id === 'cavalo' ? false : undefined,
+      cavaloSelado: def.id === 'cavalo' ? false : undefined,
       cooldownSomProximidade: 0.4 + Math.random() * 2.5,
       estavaNoRaioSom: false,
     };
@@ -1165,7 +1226,8 @@ export class GerenciadorCriaturas {
         !e.ehEsqueletoAmigoNecromante &&
         (e.def.comportamento === 'aldeao' ||
           e.def.comportamento === 'guarda' ||
-          e.ehAjudanteEsqueletoJogador)
+          e.ehAjudanteEsqueletoJogador ||
+          ehCavaloProtegido(e))
       ) {
         continue;
       }
@@ -1366,6 +1428,10 @@ export class GerenciadorCriaturas {
     e.ataqueProgresso = 0;
     e.ataqueJaAcertou = false;
     e.tempoAtaqueAnim = 0;
+    e.arremessoTrollEmAndamento = false;
+    e.arremessoTrollProgresso = 0;
+    e.arremessoTrollJaArrancou = false;
+    e.arremessoTrollJaLancou = false;
     e.cooldownAtaque = Math.max(e.cooldownAtaque, 0.5);
   }
 
@@ -1395,7 +1461,8 @@ export class GerenciadorCriaturas {
         !e.ehEsqueletoAmigoNecromante &&
         (e.def.comportamento === 'aldeao' ||
           e.def.comportamento === 'guarda' ||
-          e.ehAjudanteEsqueletoJogador)
+          e.ehAjudanteEsqueletoJogador ||
+          ehCavaloProtegido(e))
       ) {
         continue;
       }
@@ -1488,7 +1555,8 @@ export class GerenciadorCriaturas {
         !e.ehEsqueletoAmigoNecromante &&
         (e.def.comportamento === 'aldeao' ||
           e.def.comportamento === 'guarda' ||
-          e.ehAjudanteEsqueletoJogador)
+          e.ehAjudanteEsqueletoJogador ||
+          ehCavaloProtegido(e))
       ) {
         continue;
       }
@@ -1690,6 +1758,71 @@ export class GerenciadorCriaturas {
       e.voando = true;
       e.tempoVoo = Math.max(e.tempoVoo, duracao + 2.0);
     }
+  }
+
+  private acionarFugaAldeao(alvo: EntidadeAtiva, duracao = 8.0): void {
+    if (
+      alvo.def.comportamento !== 'aldeao' ||
+      alvo.ehNpcNecromante ||
+      alvo.papelVila === 'vendedor' ||
+      alvo.ehVendedorCidade
+    ) {
+      return;
+    }
+    const inicioFuga = alvo.tempoFuga <= 0.25;
+    alvo.tempoFuga = Math.max(alvo.tempoFuga, duracao);
+    alvo.tempoTrabalhoVila = 0;
+    if (inicioFuga) {
+      const ponto = sortearPontoFugaAleatorio(alvo.x, alvo.z, 14);
+      alvo.fugaOrigemX = ponto.origemX;
+      alvo.fugaOrigemZ = ponto.origemZ;
+    }
+    if (alvo.ehNpcAjudante) {
+      alvo.tempoFugaVila = Math.max(alvo.tempoFugaVila ?? 0, 12.0);
+    }
+  }
+
+  private executarFugaAldeao(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): boolean {
+    if (
+      e.tempoFuga <= 0 ||
+      e.dormindoNaCasa ||
+      e.ehNpcNecromante ||
+      e.papelVila === 'vendedor' ||
+      e.ehVendedorCidade
+    ) {
+      return false;
+    }
+    if (e.paAnexada) {
+      e.paAnexada.visible = false;
+    }
+    // Mantém o ponto virtual atrás da direção atual conforme o aldeão corre
+    const dx = e.x - e.fugaOrigemX;
+    const dz = e.z - e.fugaOrigemZ;
+    const d = Math.hypot(dx, dz);
+    if (d < 4 || d > 28) {
+      if (d > 0.05) {
+        e.fugaOrigemX = e.x - (dx / d) * 14;
+        e.fugaOrigemZ = e.z - (dz / d) * 14;
+      } else {
+        const ponto = sortearPontoFugaAleatorio(e.x, e.z, 14);
+        e.fugaOrigemX = ponto.origemX;
+        e.fugaOrigemZ = ponto.origemZ;
+      }
+    }
+    const velFuga = Math.max(2.8, e.def.velocidadePerseguicao * 1.75);
+    let moveu = this.moverEmFuga(e, e.fugaOrigemX, e.fugaOrigemZ, velFuga, dt, ctx);
+    if (!moveu) {
+      const novoPonto = sortearPontoFugaAleatorio(e.x, e.z, 14);
+      e.fugaOrigemX = novoPonto.origemX;
+      e.fugaOrigemZ = novoPonto.origemZ;
+      moveu = this.moverEmFuga(e, e.fugaOrigemX, e.fugaOrigemZ, velFuga, dt, ctx);
+    }
+    e.modoAnim = moveu ? 'run' : 'idle';
+    return true;
   }
 
   /** Parâmetros do spawner de hostis conforme as horas decorridas no mundo (Dia 1 x Dia 2+). */
@@ -2172,6 +2305,15 @@ export class GerenciadorCriaturas {
       }
     }
 
+    // Orçamento global de A* por frame (máx. 2 buscas ou 1,5 ms) + expiração do cache de andabilidade por chunk
+    this.orcamentoAStar.restante = 2;
+    this.orcamentoAStar.prazoMs =
+      (typeof performance !== 'undefined' ? performance.now() : Date.now()) + 1.5;
+    if (ctx.tempo - this.cacheAndabilidadeUltimaLimpeza >= 2.5) {
+      this.cacheAndabilidadeChunks.clear();
+      this.cacheAndabilidadeUltimaLimpeza = ctx.tempo;
+    }
+
     for (let i = this.entidades.length - 1; i >= 0; i--) {
       const e = this.entidades[i];
 
@@ -2326,9 +2468,15 @@ export class GerenciadorCriaturas {
             this.removerEntidade(i);
             continue;
           }
-        } else if (e.ehCriaturaMissao || e.ehBandidoAcampamento || e.lacoJogador || e.ancoraCorda) {
-          // Criaturas de missão, bandidos do acampamento ou presas na corda permanecem ativas dia e noite
-          if (dxJ * dxJ + dzJ * dzJ > 240 * 240) {
+        } else if (
+          e.ehCriaturaMissao ||
+          e.ehBandidoAcampamento ||
+          e.lacoJogador ||
+          e.ancoraCorda ||
+          ehCavaloProtegido(e)
+        ) {
+          // Criaturas de missão, bandidos do acampamento, presas na corda ou cavalos domados/selados permanecem ativos
+          if (dxJ * dxJ + dzJ * dzJ > 240 * 240 && !ehCavaloProtegido(e)) {
             this.removerEntidade(i);
             continue;
           }
@@ -2349,6 +2497,7 @@ export class GerenciadorCriaturas {
 
       // Decrementa timers
       if (e.cooldownAtaque > 0) e.cooldownAtaque -= dt;
+      if (e.cooldownArremessoTroll && e.cooldownArremessoTroll > 0) e.cooldownArremessoTroll -= dt;
       if (e.tempoAtaqueAnim > 0) e.tempoAtaqueAnim -= dt;
       if (e.tempoFuga > 0) e.tempoFuga -= dt;
       if (e.tempoFugaVila && e.tempoFugaVila > 0) e.tempoFugaVila -= dt;
@@ -2455,6 +2604,31 @@ export class GerenciadorCriaturas {
       } else if ((e.tempoLento ?? 0) > 0) {
         e.tempoLento = Math.max(0, (e.tempoLento ?? 0) - dt);
         dtEfetivo = dt * 0.45;
+      }
+
+      // Throttling de IA para criaturas distantes (28–52 m: ~10 Hz, >52 m: ~5 Hz)
+      const dxAi = e.x - ctx.jogadorX;
+      const dzAi = e.z - ctx.jogadorZ;
+      const dAiSq = dxAi * dxAi + dzAi * dzAi;
+      const ehPrioridadeAi =
+        dAiSq <= 28 * 28 ||
+        e.lacoJogador ||
+        Boolean(e.ancoraCorda) ||
+        ehCavaloProtegido(e) ||
+        (e.estadoHostil === 'perseguindo' && dAiSq <= 38 * 38) ||
+        Math.abs(e.knockX) > 0.05 ||
+        Math.abs(e.knockZ) > 0.05;
+      if (!ehPrioridadeAi) {
+        const intervaloAi = dAiSq <= 52 * 52 ? 0.1 : 0.2;
+        e.aiDtAcumulado = (e.aiDtAcumulado ?? 0) + dtEfetivo;
+        if (ctx.tempo < (e.aiProximoTick ?? 0)) {
+          continue;
+        }
+        dtEfetivo = Math.min(0.25, e.aiDtAcumulado);
+        e.aiDtAcumulado = 0;
+        e.aiProximoTick = ctx.tempo + intervaloAi + ((e.uid % 5) * 0.013);
+      } else {
+        e.aiDtAcumulado = 0;
       }
 
       // IA por comportamento
@@ -2618,11 +2792,27 @@ export class GerenciadorCriaturas {
       const djx = e.x - ctx.jogadorX;
       const djz = e.z - ctx.jogadorZ;
       const dSq = djx * djx + djz * djz;
+      const visivelDist = dSq <= DIST_VISIBILIDADE_CRIATURA_SQ;
+      if (e.inst.root.visible !== visivelDist) {
+        e.inst.root.visible = visivelDist;
+      }
+      if (!visivelDist) continue;
+
+      const sombraAtiva = ctx.usarSombras && dSq <= DIST_SOMBRA_CRIATURA_SQ;
+      if (e.sombraAtivaCache !== sombraAtiva) {
+        e.sombraAtivaCache = sombraAtiva;
+        aplicarSombrasCriatura(e.inst.root, sombraAtiva);
+      }
+
       if (dSq <= DIST_ANIM_COMPLETA_SQ) {
         const divisor = dSq < 18 * 18 ? 1 : dSq < 28 * 28 ? 2 : 4;
         if (divisor === 1 || (this.frameCount + e.uid) % divisor === 0) {
           const modoFinal: ModoAnimacaoCriatura =
-            e.tempoAtaqueAnim > 0 && !e.def.voa ? 'atk' : e.modoAnim;
+            e.modoAnim === 'arremesso'
+              ? 'arremesso'
+              : e.tempoAtaqueAnim > 0 && !e.def.voa
+                ? 'atk'
+                : e.modoAnim;
           e.inst.atualizar(ctx.tempo + e.faseAnim, modoFinal);
         }
         if (e.auraCristalSprite) {
@@ -2731,12 +2921,13 @@ export class GerenciadorCriaturas {
       const consulta = this.obterConsultaTiles(ctx, e, evitarAgua);
       const ehPerseguicao = e.estadoHostil === 'perseguindo';
       const wp = proximoWaypointAgente(e.caminho, e.x, e.z, tx, tz, ctx.tempo, consulta, {
-        maxNos: ehPerseguicao ? 1500 : 900,
-        margem: ehPerseguicao ? 14 : 8,
+        maxNos: ehPerseguicao ? 1200 : 800,
+        margem: ehPerseguicao ? 12 : 8,
         desnivelMax: 1.25,
         permitirDesnivelAlto: false,
         raioChegada: Math.max(0.38, e.raioCorpo * 0.72),
         raioBuscaDestino: e.raioCorpo >= 0.65 ? 5 : 3,
+        orcamento: this.orcamentoAStar,
       });
       if (wp) {
         alvoMovX = wp.x;
@@ -2829,7 +3020,7 @@ export class GerenciadorCriaturas {
         usouDesvio = true;
       } else if (!direto || direto.bloqueouBarranco) {
         e.tempoDecisao = 0.2;
-        e.caminho.calculadoEm = -Infinity;
+        e.caminho.calculadoEm = Math.min(e.caminho.calculadoEm, ctx.tempo - 0.45);
         return dist;
       }
     } else if (!direto || direto.bloqueouBarranco) {
@@ -2842,9 +3033,9 @@ export class GerenciadorCriaturas {
     e.x = finalX;
     e.z = finalZ;
     if (moveu < passo * 0.35 && !e.def.voa) {
-      // Obstáculo sólido bloqueando (pedra/árvore/parede/casa) — força nova rota imediata
+      // Obstáculo sólido bloqueando — agenda recálculo respeitando orçamento A* (sem cascata no mesmo frame)
       e.tempoDecisao = Math.min(e.tempoDecisao, 0.25);
-      e.caminho.calculadoEm = -Infinity;
+      e.caminho.calculadoEm = Math.min(e.caminho.calculadoEm, ctx.tempo - 0.45);
     } else if (usouDesvio) {
       e.caminho.calculadoEm = Math.min(e.caminho.calculadoEm, ctx.tempo - 0.5);
     }
@@ -2885,16 +3076,42 @@ export class GerenciadorCriaturas {
         if (this.impedirMonstroNaMuretaVila(e, cx, cz, cAtual).bloqueado) {
           return true;
         }
+        const chX = Math.floor(tx / 16);
+        const chZ = Math.floor(tz / 16);
+        const lX = tx - chX * 16;
+        const lZ = tz - chZ * 16;
+        const idxCel = lZ * 16 + lX;
+        const podeUsarCache = !cAtual.estaBloqueadoCaverna && e.raioCorpo <= 0.6;
+        if (podeUsarCache) {
+          const chaveCh = `${chX},${chZ}`;
+          const grade = this.cacheAndabilidadeChunks.get(chaveCh);
+          if (grade && grade[idxCel] !== -1) {
+            return grade[idxCel] === 1;
+          }
+        }
+        let bloq = false;
         if (cAtual.estaBloqueadoCaverna?.(cx, cz, e.ySoloCache)) {
-          return true;
+          bloq = true;
+        } else {
+          const am = cAtual.amostrarMundo(cx, cz, e.ySoloCache);
+          if (!am) {
+            bloq = true;
+          } else if (cAtual.resolverColisao) {
+            const [rx, rz] = cAtual.resolverColisao(cx, cz, am.altura, alturaConsulta, raioConsulta);
+            if (Math.hypot(rx - cx, rz - cz) > 0.03) bloq = true;
+          }
         }
-        const am = cAtual.amostrarMundo(cx, cz, e.ySoloCache);
-        if (!am) return true;
-        if (cAtual.resolverColisao) {
-          const [rx, rz] = cAtual.resolverColisao(cx, cz, am.altura, alturaConsulta, raioConsulta);
-          if (Math.hypot(rx - cx, rz - cz) > 0.03) return true;
+        if (podeUsarCache) {
+          const chaveCh = `${chX},${chZ}`;
+          let grade = this.cacheAndabilidadeChunks.get(chaveCh);
+          if (!grade) {
+            grade = new Int8Array(256);
+            grade.fill(-1);
+            this.cacheAndabilidadeChunks.set(chaveCh, grade);
+          }
+          grade[idxCel] = bloq ? 1 : 0;
         }
-        return false;
+        return bloq;
       },
       altura: (tx, tz) => {
         const am = nova.ctx.amostrarMundo(tx + 0.5, tz + 0.5, e.ySoloCache);
@@ -3669,7 +3886,7 @@ export class GerenciadorCriaturas {
     return melhor;
   }
 
-  /** Busca um animal terrestre não-hostil na mira para laçar ou desamarrar com a corda. */
+  /** Busca um animal terrestre não-hostil na mira para laçar, desamarrar ou cuidar/montar (cavalo). */
   buscarPassivoAlvo(
     orig: THREE.Vector3,
     dir: THREE.Vector3,
@@ -3680,6 +3897,10 @@ export class GerenciadorCriaturas {
     nome: string;
     lacado: boolean;
     amarrado: boolean;
+    cavaloDomado: boolean;
+    cavaloSelado: boolean;
+    diasAlimentadoMaca: number;
+    ultimoDiaAlimentadoMaca: number | null;
     x: number;
     y: number;
     z: number;
@@ -3691,6 +3912,10 @@ export class GerenciadorCriaturas {
       nome: string;
       lacado: boolean;
       amarrado: boolean;
+      cavaloDomado: boolean;
+      cavaloSelado: boolean;
+      diasAlimentadoMaca: number;
+      ultimoDiaAlimentadoMaca: number | null;
       x: number;
       y: number;
       z: number;
@@ -3735,6 +3960,10 @@ export class GerenciadorCriaturas {
           nome: e.def.nome,
           lacado: Boolean(e.lacoJogador),
           amarrado: Boolean(e.ancoraCorda),
+          cavaloDomado: Boolean(e.cavaloDomado),
+          cavaloSelado: Boolean(e.cavaloSelado),
+          diasAlimentadoMaca: e.diasAlimentadoMaca ?? 0,
+          ultimoDiaAlimentadoMaca: e.ultimoDiaAlimentadoMaca ?? null,
           x: e.x,
           y: e.y,
           z: e.z,
@@ -3830,6 +4059,171 @@ export class GerenciadorCriaturas {
     const nome = e.def.nome;
     this.limparCordaEntidade(e);
     return { ok: true, nome };
+  }
+
+  private montarEstadoCavalo(e: EntidadeAtiva): EstadoCavaloDados {
+    return {
+      uid: e.uid,
+      id: e.cavaloId ?? `cav_${e.uid}`,
+      x: e.x,
+      y: e.y,
+      z: e.z,
+      yaw: e.yaw,
+      amarrado: Boolean(e.ancoraCorda),
+      ancoraX: e.ancoraCorda?.x,
+      ancoraY: e.ancoraCorda?.y,
+      ancoraZ: e.ancoraCorda?.z,
+      diasAlimentadoMaca: e.diasAlimentadoMaca ?? 0,
+      ultimoDiaAlimentadoMaca: e.ultimoDiaAlimentadoMaca ?? null,
+      domado: Boolean(e.cavaloDomado),
+      selado: Boolean(e.cavaloSelado),
+    };
+  }
+
+  obterEstadoCavalo(uid: number): EstadoCavaloDados | null {
+    const e = this.entidades.find(
+      (item) => item.uid === uid && item.def.id === 'cavalo' && item.vida > 0 && !item.morrendo,
+    );
+    return e ? this.montarEstadoCavalo(e) : null;
+  }
+
+  atualizarEstadoCavalo(dados: EstadoCavaloDados): boolean {
+    const e = this.entidades.find(
+      (item) => item.uid === dados.uid && item.def.id === 'cavalo' && item.vida > 0 && !item.morrendo,
+    );
+    if (!e) return false;
+    e.cavaloId = dados.id;
+    e.diasAlimentadoMaca = dados.diasAlimentadoMaca;
+    e.ultimoDiaAlimentadoMaca = dados.ultimoDiaAlimentadoMaca;
+    e.cavaloDomado = dados.domado;
+    e.cavaloSelado = dados.selado;
+    e.inst.definirSelado?.(dados.selado);
+    if (!dados.amarrado && (e.ancoraCorda || e.lacoJogador)) {
+      this.limparCordaEntidade(e);
+    }
+    return true;
+  }
+
+  removerCavaloPorUid(uid: number): EstadoCavaloDados | null {
+    const idx = this.entidades.findIndex(
+      (item) => item.uid === uid && item.def.id === 'cavalo' && item.vida > 0 && !item.morrendo,
+    );
+    if (idx < 0) return null;
+    const estado = this.montarEstadoCavalo(this.entidades[idx]);
+    this.removerEntidade(idx);
+    return {
+      ...estado,
+      amarrado: false,
+      ancoraX: undefined,
+      ancoraY: undefined,
+      ancoraZ: undefined,
+    };
+  }
+
+  spawnarCavaloPersistido(
+    dados: {
+      id?: string;
+      x: number;
+      y: number;
+      z: number;
+      yaw: number;
+      ancoraCorda?: { x: number; y: number; z: number };
+      diasAlimentadoMaca: number;
+      ultimoDiaAlimentadoMaca: number | null;
+      domado: boolean;
+      selado: boolean;
+    },
+    usarSombras: boolean,
+  ): number {
+    const e = this.criarEntidade('cavalo', dados.x, dados.z, dados.y, false, usarSombras);
+    e.cavaloId = dados.id || e.cavaloId;
+    e.yaw = dados.yaw;
+    e.inst.root.rotation.y = dados.yaw;
+    e.origemX = dados.x;
+    e.origemZ = dados.z;
+    e.alvoX = dados.x;
+    e.alvoZ = dados.z;
+    e.diasAlimentadoMaca = Math.max(0, dados.diasAlimentadoMaca ?? 0);
+    e.ultimoDiaAlimentadoMaca = dados.ultimoDiaAlimentadoMaca ?? null;
+    e.cavaloDomado = Boolean(dados.domado);
+    e.cavaloSelado = Boolean(dados.selado);
+    e.inst.definirSelado?.(Boolean(dados.selado));
+    if (dados.ancoraCorda) {
+      e.ancoraCorda = { ...dados.ancoraCorda };
+      e.cordaMesh = this.criarCorda3D();
+      this.grupo.add(e.cordaMesh);
+    }
+    return e.uid;
+  }
+
+  exportarCavalosPersistidos(offX: number, offZ: number): EstadoCavaloSalvo[] {
+    const out: EstadoCavaloSalvo[] = [];
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.vida <= 0 || e.morrendo || !ehCavaloProtegido(e)) continue;
+      out.push({
+        id: e.cavaloId ?? `cav_${e.uid}`,
+        mundoX: e.x - offX,
+        y: e.y,
+        mundoZ: e.z - offZ,
+        yaw: e.yaw,
+        amarrado: Boolean(e.ancoraCorda),
+        ancoraMundoX: e.ancoraCorda ? e.ancoraCorda.x - offX : undefined,
+        ancoraMundoY: e.ancoraCorda ? e.ancoraCorda.y : undefined,
+        ancoraMundoZ: e.ancoraCorda ? e.ancoraCorda.z - offZ : undefined,
+        diasAlimentadoMaca: e.diasAlimentadoMaca ?? 0,
+        ultimoDiaAlimentadoMaca: e.ultimoDiaAlimentadoMaca ?? null,
+        domado: Boolean(e.cavaloDomado),
+        selado: Boolean(e.cavaloSelado),
+      });
+    }
+    return out;
+  }
+
+  restaurarCavalosPersistidos(
+    lista: EstadoCavaloSalvo[],
+    offX: number,
+    offZ: number,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    usarSombras: boolean,
+  ): void {
+    for (let i = this.entidades.length - 1; i >= 0; i--) {
+      if (ehCavaloProtegido(this.entidades[i])) {
+        this.removerEntidade(i);
+      }
+    }
+    for (const c of lista) {
+      const cx = c.mundoX + offX;
+      const cz = c.mundoZ + offZ;
+      const am = amostrarMundo(cx, cz);
+      const y = am && Number.isFinite(am.altura) ? am.altura : c.y;
+      const ancoraCorda =
+        c.amarrado &&
+        typeof c.ancoraMundoX === 'number' &&
+        typeof c.ancoraMundoY === 'number' &&
+        typeof c.ancoraMundoZ === 'number'
+          ? {
+              x: c.ancoraMundoX + offX,
+              y: c.ancoraMundoY,
+              z: c.ancoraMundoZ + offZ,
+            }
+          : undefined;
+      this.spawnarCavaloPersistido(
+        {
+          id: c.id,
+          x: cx,
+          y,
+          z: cz,
+          yaw: c.yaw ?? 0,
+          ancoraCorda,
+          diasAlimentadoMaca: c.diasAlimentadoMaca ?? 0,
+          ultimoDiaAlimentadoMaca: c.ultimoDiaAlimentadoMaca ?? null,
+          domado: Boolean(c.domado),
+          selado: Boolean(c.selado),
+        },
+        usarSombras,
+      );
+    }
   }
 
   /** Lista animais de porte médio vivos e soltos dentro de um raio (para armadilha de gaiola). */
@@ -4962,14 +5356,22 @@ export class GerenciadorCriaturas {
       ? Infinity
       : Math.hypot(e.x - ctx.jogadorX, e.z - ctx.jogadorZ);
 
+    // Cavalos domados ou selados ficam calmos perto do jogador e não fogem
+    const cavaloCalmo =
+      e.def.id === 'cavalo' && (Boolean(e.cavaloDomado) || Boolean(e.cavaloSelado));
+
     // Apenas animais ariscos fogem por proximidade; dóceis só fogem quando tomam dano
-    if (e.def.temperamento === 'arisco' && distJ < (e.def.raioDeteccao * 0.85) / Math.sqrt(this.domadorMult)) {
+    if (
+      !cavaloCalmo &&
+      e.def.temperamento === 'arisco' &&
+      distJ < (e.def.raioDeteccao * 0.85) / Math.sqrt(this.domadorMult)
+    ) {
       const duracao = e.tempoFuga < 3.0 ? 4.5 + Math.random() * 2.5 : 4.5;
       this.assustarEntidade(e, ctx.jogadorX, ctx.jogadorZ, duracao);
     }
 
     // Continua fugindo com memória e desvio de obstáculos/água enquanto tempoFuga > 0
-    if (e.tempoFuga > 0) {
+    if (!cavaloCalmo && e.tempoFuga > 0) {
       const moveu = this.moverEmFuga(
         e,
         e.fugaOrigemX,
@@ -4990,15 +5392,17 @@ export class GerenciadorCriaturas {
     e.tempoDecisao -= dt;
     const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
     if (e.tempoDecisao <= 0) {
-      if (Math.random() < 0.45) {
+      if (Math.random() < (cavaloCalmo ? 0.72 : 0.45)) {
         e.alvoX = e.x;
         e.alvoZ = e.z;
         e.tempoDecisao = 2.2 + Math.random() * 3.5;
       } else {
         const ang = Math.random() * Math.PI * 2;
-        const r = 4 + Math.random() * 8;
-        e.alvoX = e.x + Math.cos(ang) * r;
-        e.alvoZ = e.z + Math.sin(ang) * r;
+        const r = cavaloCalmo ? 1.2 + Math.random() * 2.4 : 4 + Math.random() * 8;
+        const baseX = cavaloCalmo ? e.origemX : e.x;
+        const baseZ = cavaloCalmo ? e.origemZ : e.z;
+        e.alvoX = baseX + Math.cos(ang) * r;
+        e.alvoZ = baseZ + Math.sin(ang) * r;
         e.tempoDecisao = 3.2 + Math.random() * 3.0;
       }
     }
@@ -5211,6 +5615,10 @@ export class GerenciadorCriaturas {
   }
 
   private atualizarAldeao(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
+    if (this.executarFugaAldeao(e, ctx, dt)) {
+      return;
+    }
+
     const vilaAlvo =
       e.vilaId === 'outra' && ctx.outraVila?.ativa ? ctx.outraVila : ctx.vila;
 
@@ -5990,9 +6398,7 @@ export class GerenciadorCriaturas {
       const kn = Math.hypot(kx, kz) || 1;
       alvoAldeia.knockX = (kx / kn) * 3.8;
       alvoAldeia.knockZ = (kz / kn) * 3.8;
-      if (alvoAldeia.ehNpcAjudante) {
-        alvoAldeia.tempoFugaVila = 12.0;
-      }
+      this.acionarFugaAldeao(alvoAldeia, 8.0);
     }
   }
 
@@ -6060,31 +6466,111 @@ export class GerenciadorCriaturas {
         return;
       }
 
-      // Enquanto executa a animação de golpe, vira-se para o jogador e testa colisão real da arma na janela ativa
+      const ehRangedBruxa = e.def.id === 'bruxa';
+      const ehRangedCacto = e.def.id === 'cacto';
+      const ehRangedInseto = e.def.id === 'formiga';
+      const ehAtirador6Tiles = ehRangedBruxa || ehRangedCacto || ehRangedInseto;
+      const esc = this.obterEscalaEfetiva(e);
+
+      // Troll: se abaixa, arranca uma pedra do chão e arremessa no jogador até 10 tiles
+      if (e.def.id === 'troll' && e.arremessoTrollEmAndamento) {
+        e.arremessoTrollProgresso = (e.arremessoTrollProgresso ?? 0) + dt / 1.8;
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 4.5);
+        e.modoAnim = 'arremesso';
+
+        const fwdX = Math.sin(e.yaw);
+        const fwdZ = Math.cos(e.yaw);
+        const leftX = fwdZ;
+        const leftZ = -fwdX;
+
+        if (!e.arremessoTrollJaArrancou && e.arremessoTrollProgresso >= 0.32) {
+          e.arremessoTrollJaArrancou = true;
+          ctx.onParticulasCriatura?.(
+            e.x + fwdX * 0.85 * esc + leftX * 0.55 * esc,
+            e.y + 0.2,
+            e.z + fwdZ * 0.85 * esc + leftZ * 0.55 * esc,
+            0x8c877c,
+            12,
+          );
+        }
+
+        if (!e.arremessoTrollJaLancou && !ctx.jogadorMorto && e.arremessoTrollProgresso >= 0.72) {
+          e.arremessoTrollJaLancou = true;
+          e.tempoSemAcertarGolpe = 0;
+          const danoPedra = calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal));
+          ctx.onDisparoProjetilMonstro?.({
+            tipo: 'pedra_troll',
+            origemX: e.x + fwdX * 0.7 * esc + leftX * 0.45 * esc,
+            origemY: e.y + 1.45 * esc,
+            origemZ: e.z + fwdZ * 0.7 * esc + leftZ * 0.45 * esc,
+            alvoX: ctx.jogadorX,
+            alvoY: ctx.jogadorY - 0.35,
+            alvoZ: ctx.jogadorZ,
+            dano: danoPedra,
+            origemNome: e.def.nome,
+          });
+        }
+
+        if (e.arremessoTrollProgresso >= 1) {
+          e.arremessoTrollEmAndamento = false;
+        }
+        return;
+      }
+
+      // Enquanto executa a animação de golpe (ou disparo à distância de bruxa/cacto/inseto), vira-se para o jogador
       if (e.ataqueEmAndamento) {
         e.ataqueProgresso += dt / Math.max(0.2, e.ataqueDuracao);
         const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
-        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 4.0);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 4.5);
         e.modoAnim = 'atk';
-        if (!e.ataqueJaAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
-          const hit = avaliarColisaoArmaMonstro({
-            monstroX: e.x,
-            monstroY: e.y,
-            monstroZ: e.z,
-            monstroYaw: e.yaw,
-            escala: this.obterEscalaEfetiva(e),
-            alcanceArma: e.def.raioAtaque,
-            progressoAnim: e.ataqueProgresso,
-            jogadorX: ctx.jogadorX,
-            jogadorY: ctx.jogadorY,
-            jogadorZ: ctx.jogadorZ,
-            golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
-          });
-          if (hit.acertou) {
-            e.ataqueJaAcertou = true;
-            e.tempoSemAcertarGolpe = 0;
-            this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
-            ctx.onDanoJogador(calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal)), e.def.nome);
+        if (!e.ataqueJaAcertou && !ctx.jogadorMorto) {
+          if (ehAtirador6Tiles) {
+            if (e.ataqueProgresso >= 0.45) {
+              e.ataqueJaAcertou = true;
+              e.tempoSemAcertarGolpe = 0;
+              const tipoProj: TipoProjetilMonstro = ehRangedBruxa
+                ? 'energia_roxa'
+                : ehRangedCacto
+                  ? 'espinho_cacto'
+                  : 'acido_inseto';
+              const danoBase = ehRangedInseto ? Math.max(4, e.def.dano + 2) : e.def.dano;
+              const danoProj = calcularDanoCorrompido(danoBase, Boolean(e.corrompidoCristal));
+              const fwdX = Math.sin(e.yaw);
+              const fwdZ = Math.cos(e.yaw);
+              const altOrig = ehRangedInseto ? 0.55 * esc : ehRangedCacto ? 1.05 * esc : 1.35 * esc;
+              ctx.onDisparoProjetilMonstro?.({
+                tipo: tipoProj,
+                origemX: e.x + fwdX * 0.45 * esc,
+                origemY: e.y + altOrig,
+                origemZ: e.z + fwdZ * 0.45 * esc,
+                alvoX: ctx.jogadorX,
+                alvoY: ctx.jogadorY - 0.35,
+                alvoZ: ctx.jogadorZ,
+                dano: danoProj,
+                origemNome: e.def.nome,
+              });
+            }
+          } else if (this.cooldownGlobalDano <= 0) {
+            const hit = avaliarColisaoArmaMonstro({
+              monstroX: e.x,
+              monstroY: e.y,
+              monstroZ: e.z,
+              monstroYaw: e.yaw,
+              escala: esc,
+              alcanceArma: e.def.raioAtaque,
+              progressoAnim: e.ataqueProgresso,
+              jogadorX: ctx.jogadorX,
+              jogadorY: ctx.jogadorY,
+              jogadorZ: ctx.jogadorZ,
+              golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
+            });
+            if (hit.acertou) {
+              e.ataqueJaAcertou = true;
+              e.tempoSemAcertarGolpe = 0;
+              this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+              ctx.onDanoJogador(calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal)), e.def.nome);
+            }
           }
         }
         if (e.ataqueProgresso >= 1) {
@@ -6093,17 +6579,51 @@ export class GerenciadorCriaturas {
         return;
       }
 
+      // Troll arremessa pedra se jogador estiver entre 4.2m e 10m (até 10 tiles)
+      if (
+        e.def.id === 'troll' &&
+        distJog <= 10.0 &&
+        distJog > 4.2 &&
+        (e.cooldownArremessoTroll ?? 0) <= 0
+      ) {
+        e.cooldownArremessoTroll = 4.2;
+        e.cooldownAtaque = Math.max(e.cooldownAtaque, 2.0);
+        e.arremessoTrollEmAndamento = true;
+        e.arremessoTrollProgresso = 0;
+        e.arremessoTrollJaArrancou = false;
+        e.arremessoTrollJaLancou = false;
+        e.tempoSemAcertarGolpe = 0;
+        e.modoAnim = 'arremesso';
+        ctx.onSomCriatura?.({
+          fase: 'combate',
+          tipo: e.def.id,
+          uid: e.uid,
+          x: e.x,
+          z: e.z,
+          distancia: distJog,
+        });
+        return;
+      }
+
+      const alcanceEfetivo = ehAtirador6Tiles ? 6.0 : e.def.raioAtaque;
+      const distParar = ehAtirador6Tiles ? 4.8 : Math.max(0.95, e.def.raioAtaque * 0.72);
+
       // Aproxima-se até a distância de ataque (mantendo folga mínima para não sobrepor o jogador)
-      if (distJog > Math.max(0.95, e.def.raioAtaque * 0.72)) {
+      if (distJog > distParar) {
         this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
         e.modoAnim = e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
+      } else if (ehRangedBruxa && distJog < 2.8 && distJog > 0.1) {
+        const recX = e.x - ((ctx.jogadorX - e.x) / distJog) * 2.5;
+        const recZ = e.z - ((ctx.jogadorZ - e.z) / distJog) * 2.5;
+        this.moverEmDirecao(e, recX, recZ, e.def.velocidade * 0.9, dt, ctx);
+        e.modoAnim = 'walk';
       } else {
         const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
         e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 6.0);
         e.modoAnim = 'idle';
       }
 
-      if (distJog <= e.def.raioAtaque && e.cooldownAtaque <= 0) {
+      if (distJog <= alcanceEfetivo && e.cooldownAtaque <= 0) {
         e.cooldownAtaque = e.def.cooldownAtaque;
         e.ataqueEmAndamento = true;
         e.ataqueDuracao = 0.68;
@@ -6231,9 +6751,7 @@ export class GerenciadorCriaturas {
         const kn = Math.hypot(kx, kz) || 1;
         alvoEnt.knockX = (kx / kn) * 4.8;
         alvoEnt.knockZ = (kz / kn) * 4.8;
-        if (alvoEnt.ehNpcAjudante) {
-          alvoEnt.tempoFugaVila = 12.0;
-        }
+        this.acionarFugaAldeao(alvoEnt, 8.0);
       }
       return;
     }
@@ -6504,7 +7022,7 @@ export class GerenciadorCriaturas {
   }
 
   /**
-   * Sincroniza o Pet equipado no slot de Pet (`esqueleto_ajudante`, `pet_lobo`, `pet_javali`, `pet_crocodilo`).
+   * Sincroniza o Pet equipado no slot de Pet (`esqueleto_ajudante`, `pet_lobo`, `pet_javali`, `pet_crocodilo`, `pet_raposa`).
    */
   sincronizarPetEquipado(
     petItemId: TipoItemId | null,
@@ -6556,7 +7074,9 @@ export class GerenciadorCriaturas {
           ? 9
           : petItemId === 'pet_javali'
             ? 8
-            : 7;
+            : petItemId === 'pet_raposa'
+              ? 6
+              : 7;
     pet.vida = 9999;
     pet.cooldownAjudanteAtaque = 0;
     pet.origemX = sx;
@@ -6611,7 +7131,7 @@ export class GerenciadorCriaturas {
       e.yaw = aproximarAngulo(e.yaw, yawJog, dt * 6.0);
 
       e.cooldownMagiaNecromante = (e.cooldownMagiaNecromante ?? 1.4) - dt;
-      if (e.cooldownMagiaNecromante <= 0 && dJog <= 26) {
+      if (e.cooldownMagiaNecromante <= 0 && dJog <= 6.0) {
         e.cooldownMagiaNecromante = 2.1;
         e.tempoAtaqueAnim = 0.45;
         ctx.onDisparoMagiaNecromante?.({
@@ -6627,12 +7147,12 @@ export class GerenciadorCriaturas {
 
       if (e.tempoAtaqueAnim > 0) {
         e.modoAnim = 'atk';
-      } else if (dJog > 13) {
+      } else if (dJog > 5.5) {
         this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
         e.modoAnim = 'walk';
-      } else if (dJog < 5.0 && dJog > 0.1) {
-        const recX = e.x - ((ctx.jogadorX - e.x) / dJog) * 3.0;
-        const recZ = e.z - ((ctx.jogadorZ - e.z) / dJog) * 3.0;
+      } else if (dJog < 3.0 && dJog > 0.1) {
+        const recX = e.x - ((ctx.jogadorX - e.x) / dJog) * 2.5;
+        const recZ = e.z - ((ctx.jogadorZ - e.z) / dJog) * 2.5;
         this.moverEmDirecao(e, recX, recZ, e.def.velocidade * 0.9, dt, ctx);
         e.modoAnim = 'walk';
       } else {

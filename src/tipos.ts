@@ -248,7 +248,7 @@ export interface ParametrosGeracao {
   biomaInicial?: number;       // Índice do bioma inicial escolhido (0..8)
   iniciarPertoCidadeCosteira?: boolean; // Inicia a janela e o spawn próximos à 5ª cidade costeira
   iniciarNaEntradaCaverna?: boolean;    // Inicia a janela e o spawn diretamente de frente à entrada da caverna
-  raioRenderChunks?: number;   // Padrão 15 chunks
+  raioRenderChunks?: number;   // Padrão 8 chunks
   uploadsPorFrame?: number;    // Padrão 2 uploads de malha por frame
   zonasAplanadas?: ZonaAplanamento[]; // Zonas planas (acampamento inicial, vilas)
   zonasCidadeNivelada?: ZonaCidadeNivelada[]; // Grades terraceadas (cidades muradas)
@@ -279,7 +279,7 @@ export const PARAMETROS_PADRAO: ParametrosGeracao = {
   direcaoVento: 40,
   temperaturaGlobal: 0.0,
   umidadeGlobal: 0.0,
-  raioRenderChunks: 15,
+  raioRenderChunks: 8,
   uploadsPorFrame: 2,
 };
 

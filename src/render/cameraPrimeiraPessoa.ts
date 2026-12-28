@@ -233,6 +233,7 @@ export class ControladorPrimeiraPessoa {
   private multiplicadorDistanciaPulo = 1;
   private multiplicadorSubirEncostas = 1;
   private multiplicadorCustoNado = 1;
+  private modoMontaria = false;
   private emPulo = false;
   private pausaRegenEnergiaSeg = 0;
   private exaustoCorrida = false;
@@ -983,7 +984,7 @@ export class ControladorPrimeiraPessoa {
   }
 
   private tentarIniciarEscalada(baseFootY: number): boolean {
-    if (this.energia < ENERGIA_MIN_ESCALADA) return false;
+    if (this.modoMontaria || this.energia < ENERGIA_MIN_ESCALADA) return false;
     _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
 
     const minSubida = ALTURA_PULO + 0.02;
@@ -1036,6 +1037,19 @@ export class ControladorPrimeiraPessoa {
     if (this.energia > this.energiaMax) {
       this.energia = this.energiaMax;
       this.emitirEnergia();
+    }
+  }
+
+  definirModoMontaria(ativo: boolean): void {
+    this.modoMontaria = ativo;
+    if (ativo) {
+      this.subindoEscada = false;
+      this.escadaAtiva = null;
+      this.escadaAlinhandoTopo = false;
+      this.escalando = false;
+      this.escPitchOffset = 0;
+      this.escRollOffset = 0;
+      this.escadaPitchOffset = 0;
     }
   }
 
@@ -1253,8 +1267,15 @@ export class ControladorPrimeiraPessoa {
     const querCorrer = this.teclas.has('ShiftLeft') || this.teclas.has('ShiftRight');
     const tentandoMover = fwd !== 0 || strafe !== 0;
 
-    // 0. Entrada e movimentação vertical na escada de madeira amarrada fixada na parede
-    if (!this.voando && !this.subindoEscada && fwd > 0 && !querPular && this.callbacks.onConsultarEscadaParede) {
+    // 0. Entrada e movimentação vertical na escada de madeira amarrada fixada na parede (bloqueada em montaria)
+    if (
+      !this.voando &&
+      !this.modoMontaria &&
+      !this.subindoEscada &&
+      fwd > 0 &&
+      !querPular &&
+      this.callbacks.onConsultarEscadaParede
+    ) {
       _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
       const esc = this.callbacks.onConsultarEscadaParede(
         this.posicao.x,
@@ -1440,6 +1461,7 @@ export class ControladorPrimeiraPessoa {
       multCustoGlobal: this.multiplicadorCustoEnergia,
       multCustoNado: this.multiplicadorCustoNado,
       exaustoCorrida: this.exaustoCorrida,
+      modoMontaria: this.modoMontaria,
     });
     let gastandoEnergia = mov.gastandoEnergia;
     const correndo = mov.correndo;

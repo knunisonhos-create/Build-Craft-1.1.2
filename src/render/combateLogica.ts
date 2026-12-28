@@ -1054,6 +1054,7 @@ export function avaliarMovimentoEnergiaTerreno(params: {
   multCustoGlobal?: number;
   multCustoNado?: number;
   exaustoCorrida?: boolean;
+  modoMontaria?: boolean;
 }): EstadoMovimentoTerreno {
   const dtLim = Math.max(0, params.dt);
   const energiaAtual = Math.max(0, params.energia);
@@ -1123,6 +1124,16 @@ export function avaliarMovimentoEnergiaTerreno(params: {
     };
   }
 
+  if (params.modoMontaria && params.tentandoMover && params.querCorrer) {
+    return {
+      vel: VEL_MOV_CORRER,
+      correndo: true,
+      gastandoEnergia: false,
+      energia: energiaAtual,
+      esgotouCorrida: false,
+    };
+  }
+
   if (params.tentandoMover && params.querCorrer && !params.exaustoCorrida && energiaAtual > 1) {
     const novaEnergia = Math.max(0, energiaAtual - CUSTO_ENERGIA_CORRER_SEG * dtLim * multGlobal);
     const esgotou = novaEnergia <= 1;
@@ -1141,5 +1152,24 @@ export function avaliarMovimentoEnergiaTerreno(params: {
     gastandoEnergia: false,
     energia: energiaAtual,
     esgotouCorrida: false,
+  };
+}
+
+/**
+ * Sorteia uma direção aleatória (0..2π) para fuga de um aldeão atacado por um inimigo,
+ * retornando o ponto virtual de origem oposto para guiar `moverEmFuga` em qualquer direção.
+ */
+export function sortearPontoFugaAleatorio(
+  x: number,
+  z: number,
+  distanciaRef = 14,
+  rng: () => number = Math.random,
+): { origemX: number; origemZ: number; anguloRad: number } {
+  const anguloRad = rng() * Math.PI * 2;
+  const dist = Math.max(1, distanciaRef);
+  return {
+    origemX: x - Math.cos(anguloRad) * dist,
+    origemZ: z - Math.sin(anguloRad) * dist,
+    anguloRad,
   };
 }

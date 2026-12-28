@@ -68,13 +68,13 @@ export const NOME_TIPO_CAVERNA: Readonly<Record<TipoCaverna, string>> = {
   ouro: 'Caverna de Ouro',
 };
 
-/** Tint sutil de vértice aplicado às rochas internas para identificar visualmente cada tipo de caverna. */
+/** Tint neutro em pedra cinza aplicado às rochas internas da caverna. */
 export const TINT_ROCHA_CAVERNA: Readonly<Record<TipoCaverna, readonly [number, number, number]>> = {
-  carvao: [0.80, 0.78, 0.82],
-  cobre: [1.05, 0.88, 0.80],
-  ferro: [0.86, 0.90, 0.96],
-  prata: [0.94, 0.98, 1.06],
-  ouro: [1.06, 0.98, 0.78],
+  carvao: [0.96, 0.96, 0.97],
+  cobre: [1.00, 0.99, 0.98],
+  ferro: [0.97, 0.98, 1.00],
+  prata: [0.99, 1.00, 1.01],
+  ouro: [1.00, 0.99, 0.97],
 };
 
 export type TipoMinerioCaverna =
@@ -168,12 +168,36 @@ export interface SalaCavernaInfo {
   tetoY: number;
 }
 
+export type ProfundidadeCaverna = 1 | 2 | 3 | 4;
+
+export const NOMES_PROFUNDIDADE_CAVERNA: Readonly<Record<ProfundidadeCaverna, string>> = {
+  1: 'Rasa',
+  2: 'Média',
+  3: 'Profunda',
+  4: 'Abissal',
+};
+
+export interface BauCavernaInfo {
+  bauId: string;
+  cavernaId: string;
+  gx: number;
+  gz: number;
+  x: number;
+  y: number;
+  z: number;
+  yaw: number;
+  profundidade: ProfundidadeCaverna;
+  nomeProfundidade: string;
+}
+
 export interface CavernaPlanejada {
   id: string;
   tipoCaverna: TipoCaverna;
   nomeTipoCaverna: string;
   temaInimigoCaverna: TemaInimigoCaverna;
   nomeTemaInimigoCaverna: string;
+  profundidade: ProfundidadeCaverna;
+  profundidadeBlocos: number;
   seedNum: number;
   macicoId: number;
   perfilMacico: string;
@@ -190,6 +214,10 @@ export interface CavernaPlanejada {
   maxGx: number;
   minGz: number;
   maxGz: number;
+  minGxTotal: number;
+  maxGxTotal: number;
+  minGzTotal: number;
+  maxGzTotal: number;
   entradaGx: number;
   entradaGz: number;
   entradaY: number;
@@ -201,6 +229,7 @@ export interface CavernaPlanejada {
   salaPisoY: number;
   salaTetoY: number;
   salas: SalaCavernaInfo[];
+  bau: BauCavernaInfo;
   minerios: MinerioCaverna[];
   inimigos: SpawnInimigoCaverna[];
   grade: Uint8Array;
@@ -209,10 +238,17 @@ export interface CavernaPlanejada {
   superficieLajes: Int16Array;
   acessoExterior: Uint8Array;
   bocaPortal: Uint8Array;
+  /** Perfil de alturas (lajes) da estrada externa u = -ESTRADA_CAVERNA_COMPRIMENTO .. -1. */
+  estradaLajes: Int16Array;
 }
 
 export interface PlanoCavernasMundo {
   cavernaPrincipal: CavernaPlanejada | null;
+  cavernas: CavernaPlanejada[];
+  /** Índice espacial por chunk `(cx, cz)` para lookup O(1). */
+  porChunk: Map<number, CavernaPlanejada[]>;
+  /** Índice espacial grosso por balde 64×64 tiles para consultas 3D O(1). */
+  porBalde: Map<number, CavernaPlanejada[]>;
   minCx: number;
   maxCx: number;
   minCz: number;
@@ -233,14 +269,30 @@ export interface ResultadoConsultaCaverna3D {
   distanciaCentroSala: number;
 }
 
+export const TOTAL_CAVERNAS_MUNDO = 100;
+export const PREFIXO_BAU_CAVERNA = 'caverna_bau_';
 export const GRADE_CAVERNA_U = 68;
 export const GRADE_CAVERNA_V = 42;
 /** Coluna U onde começa o portal coberto da caverna (recuado para dentro da montanha). */
 export const ENTRADA_CAVERNA_U = 8;
+/** Eixo central V da entrada e da estrada (portal ocupa v = 20..23, centro = 21.5). */
+export const CAVERNA_CENTRO_V = 21;
+/** Comprimento em tiles da estrada livre externa antes de u=0 (total >= 12 tiles até o acesso). */
+export const ESTRADA_CAVERNA_COMPRIMENTO = 12;
 /** Distância (em tiles) do jogador à boca do portal ao iniciar um Novo Jogo. */
 export const SPAWN_DIST_ENTRADA_CAVERNA = 11;
 
 const PISO_MIN_LAJES = Math.round(ALTURA_AGUA_MAR / ALTURA_LAJE) + 10; // >= 2.5 blocos acima do mar
+const PISO_MIN_LAJES_INTERIOR = Math.round(ALTURA_AGUA_MAR / ALTURA_LAJE) + 3; // >= 0.75 bloco acima do mar
+const BALDE_SHIFT = 6; // baldes espaciais de 64×64 tiles
+
+function chaveBalde(bx: number, bz: number): number {
+  return (bx + 2048) * 4096 + (bz + 2048);
+}
+
+function chaveChunk(cx: number, cz: number): number {
+  return (cx + 4096) * 8192 + (cz + 4096);
+}
 
 function uvParaMundo(
   origemGx: number,
@@ -318,6 +370,7 @@ interface GradeConstruida {
 function construirGradeMultiNivel(
   seedNum: number,
   pisoEntradaLajes: number,
+  dropExtraNivel = 0,
 ): GradeConstruida {
   const uMax = GRADE_CAVERNA_U;
   const vMax = GRADE_CAVERNA_V;
@@ -333,10 +386,18 @@ function construirGradeMultiNivel(
   const entradaV = centroV;
 
   // Garante margem confortável para 2 descidas de nível sem invadir o nível do mar
-  const pisoBase = Math.max(PISO_MIN_LAJES + 20, pisoEntradaLajes);
-  const pisoNivel1 = pisoBase - 8; // -2.0 blocos
-  const pisoSala3 = pisoNivel1 - 2; // -2.5 blocos
-  const pisoNivel2 = pisoNivel1 - 8; // -4.0 blocos
+  const pisoBase = Math.max(PISO_MIN_LAJES_INTERIOR + 11, pisoEntradaLajes);
+  const drop1Base = pisoBase >= 36 ? 8 : 6;
+  const drop2Base = pisoBase >= 36 ? 8 : 5;
+  const pisoNivel1 = Math.max(
+    PISO_MIN_LAJES_INTERIOR + 6,
+    pisoBase - (drop1Base + Math.min(4, Math.floor(dropExtraNivel * 0.5))),
+  );
+  const pisoSala3 = Math.max(PISO_MIN_LAJES_INTERIOR + 4, pisoNivel1 - 2);
+  const pisoNivel2 = Math.max(
+    PISO_MIN_LAJES_INTERIOR,
+    pisoNivel1 - (drop2Base + Math.min(5, Math.ceil(dropExtraNivel * 0.5))),
+  );
 
   const setCel = (
     u: number,
@@ -422,11 +483,12 @@ function construirGradeMultiNivel(
   // 4) Sala 1 (Nível 0 — Antecâmara): centro (24, 21), ~5.0–5.75 blocos de altura
   escavarSala(24, centroV, 5.4, 5.0, pisoBase, 19, 3, 0x8d4c);
 
-  // 5) Rampa 1 (u = 29..36): desce 8 lajes em 8 tiles (1 laje/tile, inclinação contínua suave)
+  // 5) Rampa 1 (u = 29..36): desce continuamente de pisoBase até pisoNivel1
   for (let u = 29; u <= 36; u++) {
     const passo = u - 28; // 1..8
-    const pisoR = pisoBase - passo;
-    const altLivre = Math.round(14 + 10 * smoothstep(0.1, 1.0, passo / 8));
+    const tR1 = passo / 8;
+    const pisoR = Math.round(pisoBase + (pisoNivel1 - pisoBase) * tR1);
+    const altLivre = Math.round(14 + 10 * smoothstep(0.1, 1.0, tR1));
     for (let dv = -1; dv <= 2; dv++) {
       const arco = dv === 0 || dv === 1 ? 1 : 0;
       setCel(u, centroV + dv, CODIGO_CELULA_CAVERNA.RAMPA, pisoR, pisoR + altLivre + arco);
@@ -445,7 +507,7 @@ function construirGradeMultiNivel(
   // 7) Galeria Lateral Norte + Sala 3 (Nível -1 — Câmara dos Minérios)
   for (let v = 11; v <= 16; v++) {
     const t = (16 - v) / 5; // 0 (Sala 2) -> 1 (Sala 3)
-    const pisoG = pisoNivel1 - Math.round(t * 2);
+    const pisoG = Math.round(pisoNivel1 + (pisoSala3 - pisoNivel1) * t);
     for (let u = 41; u <= 43; u++) {
       setCel(u, v, CODIGO_CELULA_CAVERNA.CORREDOR, pisoG, pisoG + (u === 42 ? 16 : 14), true);
     }
@@ -460,8 +522,8 @@ function construirGradeMultiNivel(
   // 8) Rampa 2 (u = 48..55, curvando suavemente para o sul) -> Sala 4 (Nível -2 — Câmara Profunda)
   for (let u = 48; u <= 55; u++) {
     const passo = u - 47; // 1..8
-    const pisoR = pisoNivel1 - passo;
     const t = passo / 8;
+    const pisoR = Math.round(pisoNivel1 + (pisoNivel2 - pisoNivel1) * t);
     const cvR = centroV + Math.round(t * 6); // 21 -> 27
     const altLivre = Math.round(16 + 10 * smoothstep(0.1, 1.0, t));
     for (let dv = -1; dv <= 2; dv++) {
@@ -536,17 +598,14 @@ export function calcularFatorEscuridaoCavernaPosicao(
   footY: number,
   wz: number,
 ): number {
-  const c = plano?.cavernaPrincipal;
+  const c = obterCavernaNaCelula(plano, Math.floor(wx), Math.floor(wz));
   if (!c) return 0;
-  if (wx < c.minGx - 1 || wx > c.maxGx + 2 || wz < c.minGz - 1 || wz > c.maxGz + 2) {
-    return 0;
-  }
   const uFloat = (wx - (c.origemGx + 0.5)) * c.dirX + (wz - (c.origemGz + 0.5)) * c.dirZ;
   const vFloat = (wx - (c.origemGx + 0.5)) * c.perpX + (wz - (c.origemGz + 0.5)) * c.perpZ;
   if (vFloat < 1 || vFloat > c.vMax - 2) return 0;
-  if (uFloat <= ENTRADA_CAVERNA_U + 0.1) return 0;
-  // Fade suave longitudinal: começa logo após entrar sob o portal e chega a 1.0 no corredor interno
-  const fLong = smoothstep(ENTRADA_CAVERNA_U + 0.1, ENTRADA_CAVERNA_U + 6.0, uFloat);
+  if (uFloat <= ENTRADA_CAVERNA_U + 0.05) return 0;
+  // Fade suave longitudinal: corta a luz solar logo após entrar sob o arco de pedra
+  const fLong = smoothstep(ENTRADA_CAVERNA_U + 0.05, ENTRADA_CAVERNA_U + 3.4, uFloat);
   if (fLong <= 0) return 0;
   // Garante que caminhar no topo da montanha sobre a caverna nunca escureça a tela
   const cons = consultarCavernaEmMundo(plano, wx, footY, wz);
@@ -611,6 +670,7 @@ function gerarSpawnsInimigosCaverna(
 
   const ehLocalLivre = (u: number, v: number): boolean => {
     if (u <= ENTRADA_CAVERNA_U + 4 || u >= uMax - 2 || v < 2 || v >= vMax - 2) return false;
+    if (Math.hypot(u - 60, v - 28) < 1.9) return false;
     const cod = layout.grade[v * uMax + u];
     if (cod !== CODIGO_CELULA_CAVERNA.SALA && cod !== CODIGO_CELULA_CAVERNA.CORREDOR) return false;
     // Evita colar imediatamente na parede rochosa
@@ -864,7 +924,8 @@ function gerarMineriosCaverna(
     for (let v = 2; v < vMax - 2; v++) {
       const idx = v * uMax + u;
       if (layout.grade[idx] !== CODIGO_CELULA_CAVERNA.SALA) continue;
-      // Mantém 1 tile de folga do centro de cada sala para circulação livre
+      // Mantém 1 tile de folga do centro de cada sala e do local do baú (u=60, v=28)
+      if (Math.hypot(u - 60, v - 28) < 2.2) continue;
       let pertoCentro = false;
       for (const s of layout.salasLocal) {
         if (Math.hypot(u - s.u, v - s.v) < 1.8) {
@@ -937,6 +998,7 @@ export function gerarPlanoCavernasMundo(
   }
   const candidatos: CandidatoMacico[] = [];
 
+  // Prioriza montanhas mais próximas do spawn e sem viés excessivo para picos gigantes
   for (let ii = 0; ii < todasMassas.length; ii++) {
     const ilha = todasMassas[ii];
     if (!ilha.ehContinente && ilha.raio < 220) continue;
@@ -948,8 +1010,9 @@ export function gerarPlanoCavernasMundo(
       const mz = (m.z0 + m.z1) * 0.5;
       const distSpawn = Math.hypot(mx - spawnX, mz - spawnZ);
       if (distSpawn < 56) continue;
-      const penDist = distSpawn < 70 ? (70 - distSpawn) * 5 : distSpawn * 0.16;
-      const bonusAltura = Math.min(48, m.alturaBlocos) * 1.15;
+      const penDist = distSpawn < 70 ? (70 - distSpawn) * 5 : distSpawn * 0.14;
+      // Valoriza montanhas médias-altas (suficientes para cobrir a caverna) sem privilegiar topos extremos
+      const bonusAltura = Math.min(34, m.alturaBlocos) * 0.55 - Math.max(0, m.alturaBlocos - 44) * 0.35;
       const bonusPerfil =
         m.perfil === 'macico_arredondado' || m.perfil === 'cordilheira_degraus' || m.perfil === 'serra_crista'
           ? 12
@@ -971,268 +1034,809 @@ export function gerarPlanoCavernasMundo(
     [0, -1],
   ];
   const rotStart = (seedNum >>> 4) & 3;
-  const centroV = 21;
+  const centroV = CAVERNA_CENTRO_V;
+  const pisoBaixoRapidoLajes = PISO_MIN_LAJES + 24; // ~8.5 blocos: encosta baixa ideal perto do pé da montanha
 
-  // Primeiro passo exige encaixe ultra-recuado em rocha sólida nos ombros e sobre o portal;
-  // segundo passo relaxa ligeiramente a margem apenas caso nenhuma montanha da seed passe no rígido.
-  const passes: ReadonlyArray<{ margemPortal: number; margemOmbro: number; margemMiolo: number; maxDiffAprox: number }> = [
-    { margemPortal: 10, margemOmbro: 8, margemMiolo: 16, maxDiffAprox: 14 },
-    { margemPortal: 6, margemOmbro: 4, margemMiolo: 12, maxDiffAprox: 20 },
+  // Passa 1: prioriza estritamente a base/parte mais baixa da montanha (<= 38% da altura do maciço).
+  // Passa 2: relaxa para até 50% da altura caso a seed não encaixe no pé da montanha.
+  // Passa 3: fallback amplo de segurança para garantir caverna em todas as seeds.
+  const passes: ReadonlyArray<{
+    margemPortal: number;
+    margemOmbro: number;
+    margemMiolo: number;
+    maxDiffAprox: number;
+    maxRatioAltura: number;
+    maxEntradaLajesAbs: number;
+  }> = [
+    { margemPortal: 10, margemOmbro: 8, margemMiolo: 16, maxDiffAprox: 14, maxRatioAltura: 0.38, maxEntradaLajesAbs: PISO_MIN_LAJES + 38 },
+    { margemPortal: 8, margemOmbro: 6, margemMiolo: 14, maxDiffAprox: 18, maxRatioAltura: 0.50, maxEntradaLajesAbs: PISO_MIN_LAJES + 64 },
+    { margemPortal: 6, margemOmbro: 4, margemMiolo: 12, maxDiffAprox: 20, maxRatioAltura: 1.0, maxEntradaLajesAbs: 220 },
   ];
 
+  // Pontos-chave para rejeição rápida antes de varrer toda a grade 68×42
+  const pontosChaveSala: ReadonlyArray<[number, number]> = [
+    [ENTRADA_CAVERNA_U, centroV],
+    [ENTRADA_CAVERNA_U + 3, centroV],
+    [24, centroV],
+    [42, centroV],
+    [42, 7],
+    [58, 28],
+  ];
+
+  interface MelhorCandidatoCav {
+    scoreBaixa: number;
+    m: MacicoTectonico;
+    dirX: -1 | 0 | 1;
+    dirZ: -1 | 0 | 1;
+    perpX: number;
+    perpZ: number;
+    origemGx: number;
+    origemGz: number;
+    entGx: number;
+    entGz: number;
+    layout: GradeConstruida;
+    superficieLajes: Int16Array;
+  }
+
+  const calcularProfundidadeCaverna = (
+    alturaMacico: number,
+    distSpawn: number,
+    seedItem: number,
+  ): ProfundidadeCaverna => {
+    const r = hash2D(seedItem & 0xffff, (seedItem >>> 16) & 0xffff, seedNum ^ 0x517cc1b7);
+    const fAlt = clamp((alturaMacico - 14) / 68, 0, 1);
+    const fDist = clamp(distSpawn / 2400, 0, 1);
+    const score = fAlt * 0.36 + fDist * 0.24 + r * 0.40;
+    if (score >= 0.72) return 4;
+    if (score >= 0.56) return 3;
+    if (score >= 0.40) return 2;
+    return 1;
+  };
+
+  const construirCavernaDeCandidato = (
+    cand: MelhorCandidatoCav,
+    indiceCav: number,
+    profundidadeForcada?: ProfundidadeCaverna,
+  ): CavernaPlanejada => {
+    const { m, dirX, dirZ, perpX, perpZ, origemGx, origemGz, entGx, entGz, layout, superficieLajes } = cand;
+
+    // 1) Esculpe o piso da ABERTURA (u = 0..7) em rampa MONOTÔNICA suave sem lombada nem fosso bloqueando a entrada
+    const pU0Nat = superficieLajes[centroV * GRADE_CAVERNA_U + 0];
+    const pInicioBase = clamp(pU0Nat, Math.max(PISO_MIN_LAJES_INTERIOR + 2, layout.pisoBase - 12), layout.pisoBase + 10);
+    for (let u = 0; u < ENTRADA_CAVERNA_U; u++) {
+      const tRamp = smoothstep(0, ENTRADA_CAVERNA_U, u);
+      const hEixo = Math.round(pInicioBase * (1 - tRamp) + layout.pisoBase * tRamp);
+      for (let v = 0; v < GRADE_CAVERNA_V; v++) {
+        const idx = v * GRADE_CAVERNA_U + u;
+        if (layout.acessoExterior[idx] !== 1) continue;
+        const distCentro = Math.abs(v - (centroV + 0.5));
+        const tOmbro = distCentro <= 1.8 ? 0 : smoothstep(1.8, 3.6, distCentro);
+        const hAlvo = Math.round(hEixo * (1 - tOmbro * 0.45) + superficieLajes[idx] * (tOmbro * 0.45));
+        layout.pisoLajes[idx] = Math.max(PISO_MIN_LAJES + 2, hAlvo);
+        layout.tetoLajes[idx] = layout.pisoLajes[idx] + 14;
+      }
+    }
+
+    // Garante passo máximo <= 2 lajes/tile de u=7 até u=0
+    for (let v = 0; v < GRADE_CAVERNA_V; v++) {
+      for (let u = ENTRADA_CAVERNA_U - 1; u >= 0; u--) {
+        const idx = v * GRADE_CAVERNA_U + u;
+        if (layout.acessoExterior[idx] !== 1) continue;
+        const proxLajes = u === ENTRADA_CAVERNA_U - 1
+          ? layout.pisoBase
+          : layout.acessoExterior[v * GRADE_CAVERNA_U + (u + 1)] === 1
+            ? layout.pisoLajes[v * GRADE_CAVERNA_U + (u + 1)]
+            : layout.pisoBase;
+        if (layout.pisoLajes[idx] < proxLajes - 2) {
+          layout.pisoLajes[idx] = proxLajes - 2;
+        } else if (layout.pisoLajes[idx] > proxLajes + 2) {
+          layout.pisoLajes[idx] = proxLajes + 2;
+        }
+        layout.tetoLajes[idx] = layout.pisoLajes[idx] + 14;
+      }
+    }
+
+    // 2) Pré-calcula perfil da estrada externa (u = -ESTRADA_CAVERNA_COMPRIMENTO .. -1) acompanhando o terreno
+    const estradaLajes = new Int16Array(ESTRADA_CAVERNA_COMPRIMENTO);
+    const pisoU0 = layout.pisoLajes[centroV * GRADE_CAVERNA_U + 0];
+    for (let k = ESTRADA_CAVERNA_COMPRIMENTO - 1; k >= 0; k--) {
+      const uEst = k - ESTRADA_CAVERNA_COMPRIMENTO;
+      const [egx, egz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, uEst, centroV);
+      const amE = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, egx, egz);
+      const prox = k === ESTRADA_CAVERNA_COMPRIMENTO - 1 ? pisoU0 : estradaLajes[k + 1];
+      const nat = amE.ehTerra ? Math.max(PISO_MIN_LAJES - 4, amE.lajesEnv) : prox;
+      const distU0 = -uEst;
+      const pesoProx = 1 - smoothstep(1, 7, distU0);
+      const hBlend = Math.round(nat * (1 - pesoProx * 0.55) + prox * (pesoProx * 0.55));
+      estradaLajes[k] = Math.max(1, clamp(hBlend, prox - 2, prox + 2));
+    }
+
+    const cantos = [
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, -ESTRADA_CAVERNA_COMPRIMENTO - 2, 0),
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, 0),
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, -ESTRADA_CAVERNA_COMPRIMENTO - 2, GRADE_CAVERNA_V - 1),
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, GRADE_CAVERNA_V - 1),
+    ];
+    const minGx = Math.min(cantos[0][0], cantos[1][0], cantos[2][0], cantos[3][0]);
+    const maxGx = Math.max(cantos[0][0], cantos[1][0], cantos[2][0], cantos[3][0]);
+    const minGz = Math.min(cantos[0][1], cantos[1][1], cantos[2][1], cantos[3][1]);
+    const maxGz = Math.max(cantos[0][1], cantos[1][1], cantos[2][1], cantos[3][1]);
+
+    const cantosGrade = [
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 0, 0),
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, 0),
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 0, GRADE_CAVERNA_V - 1),
+      uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, GRADE_CAVERNA_V - 1),
+    ];
+    const minGxG = Math.min(cantosGrade[0][0], cantosGrade[1][0], cantosGrade[2][0], cantosGrade[3][0]);
+    const maxGxG = Math.max(cantosGrade[0][0], cantosGrade[1][0], cantosGrade[2][0], cantosGrade[3][0]);
+    const minGzG = Math.min(cantosGrade[0][1], cantosGrade[1][1], cantosGrade[2][1], cantosGrade[3][1]);
+    const maxGzG = Math.max(cantosGrade[0][1], cantosGrade[1][1], cantosGrade[2][1], cantosGrade[3][1]);
+
+    const [acessoGx, acessoGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 3, centroV);
+    const salas: SalaCavernaInfo[] = layout.salasLocal.map((s) => {
+      const [sgx, sgz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, s.u, s.v);
+      return {
+        nome: s.nome,
+        nivel: s.nivel,
+        centroGx: sgx,
+        centroGz: sgz,
+        pisoY: s.pisoLajes * ALTURA_LAJE,
+        tetoY: s.tetoLajes * ALTURA_LAJE,
+      };
+    });
+    const salaPrincipal = salas[1] ?? salas[0];
+    const salaFinal = salas[salas.length - 1] ?? salaPrincipal;
+    const cavSeed = (seedNum ^ m.seedMacico ^ Math.imul(indiceCav + 1, 0x9e3779b1)) >>> 0;
+    const tipoCaverna = sortearTipoCaverna(seedNum, cavSeed);
+    const temaInimigoCaverna = sortearTemaInimigoCaverna(seedNum, cavSeed);
+    const distSpawn = Math.hypot(entGx - spawnX, entGz - spawnZ);
+    const profundidade = profundidadeForcada ?? calcularProfundidadeCaverna(m.alturaBlocos, distSpawn, cavSeed);
+    const profundidadeBlocos = Math.max(1, (layout.pisoBase - layout.pisoNivel2) * ALTURA_LAJE);
+
+    const cavernaId = indiceCav === 0
+      ? `caverna_${tipoCaverna}_${m.id}`
+      : `caverna_${tipoCaverna}_${m.id}_${indiceCav}`;
+
+    // Baú de tesouro no fundo da última sala (Câmara Profunda), voltado para quem entra na sala
+    const [bauGx, bauGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 60, 28);
+    const bau: BauCavernaInfo = {
+      bauId: `${PREFIXO_BAU_CAVERNA}${cavernaId}`,
+      cavernaId,
+      gx: bauGx,
+      gz: bauGz,
+      x: bauGx + 0.5,
+      y: salaFinal.pisoY,
+      z: bauGz + 0.5,
+      yaw: Math.atan2(-dirX, -dirZ),
+      profundidade,
+      nomeProfundidade: NOMES_PROFUNDIDADE_CAVERNA[profundidade],
+    };
+
+    const minerios = gerarMineriosCaverna(
+      tipoCaverna,
+      layout,
+      origemGx,
+      origemGz,
+      dirX,
+      dirZ,
+      perpX,
+      perpZ,
+      cavSeed,
+    );
+    const inimigos = gerarSpawnsInimigosCaverna(
+      temaInimigoCaverna,
+      layout,
+      origemGx,
+      origemGz,
+      dirX,
+      dirZ,
+      perpX,
+      perpZ,
+      cavSeed,
+    );
+
+    return {
+      id: cavernaId,
+      tipoCaverna,
+      nomeTipoCaverna: NOME_TIPO_CAVERNA[tipoCaverna],
+      temaInimigoCaverna,
+      nomeTemaInimigoCaverna: NOME_TEMA_INIMIGO_CAVERNA[temaInimigoCaverna],
+      profundidade,
+      profundidadeBlocos,
+      seedNum,
+      macicoId: m.id,
+      perfilMacico: m.perfil,
+      macicoAlturaBlocos: m.alturaBlocos,
+      dirX,
+      dirZ,
+      perpX,
+      perpZ,
+      uMax: GRADE_CAVERNA_U,
+      vMax: GRADE_CAVERNA_V,
+      origemGx,
+      origemGz,
+      minGx: minGxG,
+      maxGx: maxGxG,
+      minGz: minGzG,
+      maxGz: maxGzG,
+      minGxTotal: minGx,
+      maxGxTotal: maxGx,
+      minGzTotal: minGz,
+      maxGzTotal: maxGz,
+      entradaGx: entGx,
+      entradaGz: entGz,
+      entradaY: layout.pisoBase * ALTURA_LAJE,
+      entradaTetoY: (layout.pisoBase + 14) * ALTURA_LAJE,
+      acessoGx,
+      acessoGz,
+      salaCentroGx: salaPrincipal.centroGx,
+      salaCentroGz: salaPrincipal.centroGz,
+      salaPisoY: salaPrincipal.pisoY,
+      salaTetoY: salaPrincipal.tetoY,
+      salas,
+      bau,
+      minerios,
+      inimigos,
+      grade: layout.grade,
+      pisoLajes: layout.pisoLajes,
+      tetoLajes: layout.tetoLajes,
+      superficieLajes,
+      acessoExterior: layout.acessoExterior,
+      bocaPortal: layout.bocaPortal,
+      estradaLajes,
+    };
+  };
+
+  const montarPlanoFinal = (lista: CavernaPlanejada[]): PlanoCavernasMundo => {
+    const porChunk = new Map<number, CavernaPlanejada[]>();
+    const porBalde = new Map<number, CavernaPlanejada[]>();
+    let minCx = Infinity;
+    let maxCx = -Infinity;
+    let minCz = Infinity;
+    let maxCz = -Infinity;
+
+    for (let i = 0; i < lista.length; i++) {
+      const c = lista[i];
+      const cMinCx = Math.floor((c.minGxTotal - 3) / TAMANHO_CHUNK);
+      const cMaxCx = Math.floor((c.maxGxTotal + 3) / TAMANHO_CHUNK);
+      const cMinCz = Math.floor((c.minGzTotal - 3) / TAMANHO_CHUNK);
+      const cMaxCz = Math.floor((c.maxGzTotal + 3) / TAMANHO_CHUNK);
+      if (cMinCx < minCx) minCx = cMinCx;
+      if (cMaxCx > maxCx) maxCx = cMaxCx;
+      if (cMinCz < minCz) minCz = cMinCz;
+      if (cMaxCz > maxCz) maxCz = cMaxCz;
+      for (let cz = cMinCz; cz <= cMaxCz; cz++) {
+        for (let cx = cMinCx; cx <= cMaxCx; cx++) {
+          const kc = chaveChunk(cx, cz);
+          let arr = porChunk.get(kc);
+          if (!arr) {
+            arr = [];
+            porChunk.set(kc, arr);
+          }
+          arr.push(c);
+        }
+      }
+      const bMinX = (c.minGxTotal - 3) >> BALDE_SHIFT;
+      const bMaxX = (c.maxGxTotal + 3) >> BALDE_SHIFT;
+      const bMinZ = (c.minGzTotal - 3) >> BALDE_SHIFT;
+      const bMaxZ = (c.maxGzTotal + 3) >> BALDE_SHIFT;
+      for (let bz = bMinZ; bz <= bMaxZ; bz++) {
+        for (let bx = bMinX; bx <= bMaxX; bx++) {
+          const kb = chaveBalde(bx, bz);
+          let arr = porBalde.get(kb);
+          if (!arr) {
+            arr = [];
+            porBalde.set(kb, arr);
+          }
+          arr.push(c);
+        }
+      }
+    }
+
+    if (lista.length === 0) {
+      return {
+        cavernaPrincipal: null,
+        cavernas: [],
+        porChunk,
+        porBalde,
+        minCx: 0,
+        maxCx: -1,
+        minCz: 0,
+        maxCz: -1,
+      };
+    }
+
+    return {
+      cavernaPrincipal: lista[0],
+      cavernas: lista,
+      porChunk,
+      porBalde,
+      minCx,
+      maxCx,
+      minCz,
+      maxCz,
+    };
+  };
+
+  const cavernasAceitas: CavernaPlanejada[] = [];
+  const baldesSobreposicao = new Map<number, CavernaPlanejada[]>();
+
+  const sobrepoeAlgumaCaverna = (
+    minGx: number,
+    maxGx: number,
+    minGz: number,
+    maxGz: number,
+    margem = 14,
+  ): boolean => {
+    const b0x = (minGx - margem) >> BALDE_SHIFT;
+    const b1x = (maxGx + margem) >> BALDE_SHIFT;
+    const b0z = (minGz - margem) >> BALDE_SHIFT;
+    const b1z = (maxGz + margem) >> BALDE_SHIFT;
+    for (let bz = b0z; bz <= b1z; bz++) {
+      for (let bx = b0x; bx <= b1x; bx++) {
+        const arr = baldesSobreposicao.get(chaveBalde(bx, bz));
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const c = arr[i];
+          if (
+            maxGx + margem >= c.minGxTotal &&
+            minGx - margem <= c.maxGxTotal &&
+            maxGz + margem >= c.minGzTotal &&
+            minGz - margem <= c.maxGzTotal
+          ) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  const registrarCavernaAceita = (cav: CavernaPlanejada) => {
+    cavernasAceitas.push(cav);
+    const margem = 16;
+    const b0x = (cav.minGxTotal - margem) >> BALDE_SHIFT;
+    const b1x = (cav.maxGxTotal + margem) >> BALDE_SHIFT;
+    const b0z = (cav.minGzTotal - margem) >> BALDE_SHIFT;
+    const b1z = (cav.maxGzTotal + margem) >> BALDE_SHIFT;
+    for (let bz = b0z; bz <= b1z; bz++) {
+      for (let bx = b0x; bx <= b1x; bx++) {
+        const kb = chaveBalde(bx, bz);
+        let arr = baldesSobreposicao.get(kb);
+        if (!arr) {
+          arr = [];
+          baldesSobreposicao.set(kb, arr);
+        }
+        arr.push(cav);
+      }
+    }
+  };
+
+  const tentarEncaixarCaverna = (
+    m: MacicoTectonico,
+    cxMac: number,
+    czMac: number,
+    dirX: -1 | 0 | 1,
+    dirZ: -1 | 0 | 1,
+    distIni: number,
+    passe: {
+      margemPortal: number;
+      margemOmbro: number;
+      margemMiolo: number;
+      maxDiffAprox: number;
+      maxRatioAltura: number;
+      maxEntradaLajesAbs: number;
+    },
+    seedExtra: number,
+    verificarSobreposicao: boolean,
+    profundidadeForcada?: ProfundidadeCaverna,
+    melhorAtual?: MelhorCandidatoCav | null,
+  ): MelhorCandidatoCav | null => {
+    const perpX = -dirZ;
+    const perpZ = dirX;
+    const origemGx = cxMac - dirX * distIni - perpX * centroV;
+    const origemGz = czMac - dirZ * distIni - perpZ * centroV;
+
+    const maxLajesPorRatio = passe.maxRatioAltura >= 1
+      ? passe.maxEntradaLajesAbs
+      : Math.max(
+          PISO_MIN_LAJES + 26,
+          Math.round((m.alturaBlocos * passe.maxRatioAltura) / ALTURA_LAJE),
+        );
+    const limiteEntradaLajes = Math.min(passe.maxEntradaLajesAbs, maxLajesPorRatio);
+
+    const [entGx, entGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, ENTRADA_CAVERNA_U, centroV);
+    if (Math.hypot(entGx - spawnX, entGz - spawnZ) < 42) return null;
+
+    if (verificarSobreposicao) {
+      const c0 = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, -ESTRADA_CAVERNA_COMPRIMENTO - 2, 0);
+      const c1 = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, 0);
+      const c2 = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, -ESTRADA_CAVERNA_COMPRIMENTO - 2, GRADE_CAVERNA_V - 1);
+      const c3 = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, GRADE_CAVERNA_V - 1);
+      const minGxC = Math.min(c0[0], c1[0], c2[0], c3[0]);
+      const maxGxC = Math.max(c0[0], c1[0], c2[0], c3[0]);
+      const minGzC = Math.min(c0[1], c1[1], c2[1], c3[1]);
+      const maxGzC = Math.max(c0[1], c1[1], c2[1], c3[1]);
+      if (minGxC < MUNDO_MIN_X + 20 || maxGxC > MUNDO_MAX_X - 20 || minGzC < MUNDO_MIN_Z + 20 || maxGzC > MUNDO_MAX_Z - 20) {
+        return null;
+      }
+      if (sobrepoeAlgumaCaverna(minGxC, maxGxC, minGzC, maxGzC, 3)) return null;
+    }
+
+    const minLajeSolo = verificarSobreposicao ? PISO_MIN_LAJES_INTERIOR + 5 : PISO_MIN_LAJES + 2;
+    const [peGx, peGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 0, centroV);
+    const amPe = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, peGx, peGz);
+    if (!amPe.ehTerra || amPe.lajesEnv < minLajeSolo || amPe.lajesEnv > limiteEntradaLajes) return null;
+
+    const [bocaExtGx, bocaExtGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, ENTRADA_CAVERNA_U - 2, centroV);
+    const amExt = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, bocaExtGx, bocaExtGz);
+    if (!amExt.ehTerra || amExt.lajesEnv < minLajeSolo || amExt.lajesEnv > limiteEntradaLajes + 10) return null;
+
+    if (Math.abs(amExt.lajesEnv - amPe.lajesEnv) > passe.maxDiffAprox) return null;
+    if (amPe.lajesEnv > amExt.lajesEnv + 6) return null;
+
+    if (!verificarSobreposicao) {
+      const [meioGx, meioGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 3, centroV);
+      const amMeio = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, meioGx, meioGz);
+      if (!amMeio.ehTerra || amMeio.lajesEnv < minLajeSolo || amMeio.lajesEnv > limiteEntradaLajes + 8) return null;
+      if (Math.abs(amMeio.lajesEnv - (amPe.lajesEnv + amExt.lajesEnv) * 0.5) > 8) return null;
+    }
+
+    const pisoEntrada = verificarSobreposicao
+      ? Math.max(PISO_MIN_LAJES_INTERIOR + 11, Math.min(amPe.lajesEnv, amExt.lajesEnv) - 9)
+      : Math.max(PISO_MIN_LAJES + 20, Math.round(amPe.lajesEnv * 0.55 + amExt.lajesEnv * 0.45) - 1);
+    if (pisoEntrada > limiteEntradaLajes) return null;
+
+    const ratioH = (pisoEntrada * ALTURA_LAJE) / Math.max(1, m.alturaBlocos);
+    const scoreBaixa = pisoEntrada + ratioH * 28;
+    if (melhorAtual && scoreBaixa >= melhorAtual.scoreBaixa) return null;
+
+    for (const [ku, kv] of pontosChaveSala) {
+      const [kgx, kgz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, ku, kv);
+      const amK = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, kgx, kgz);
+      const reqMin = ku === ENTRADA_CAVERNA_U
+        ? pisoEntrada + 14 + passe.margemPortal
+        : ku <= ENTRADA_CAVERNA_U + 3
+          ? pisoEntrada + 14 + passe.margemPortal + 4
+          : pisoEntrada + 14 + Math.min(passe.margemMiolo, 6);
+      if (!amK.ehTerra || amK.lajesEnv < reqMin) return null;
+    }
+
+    const dropExtra = profundidadeForcada ? (profundidadeForcada - 1) * 3 : 0;
+    const layout = construirGradeMultiNivel((seedNum ^ m.seedMacico ^ seedExtra) >>> 0, pisoEntrada, dropExtra);
+
+    const superficieLajes = new Int16Array(GRADE_CAVERNA_U * GRADE_CAVERNA_V);
+    for (let v = 0; v < GRADE_CAVERNA_V; v++) {
+      for (let u = 0; u < GRADE_CAVERNA_U; u++) {
+        const idx = v * GRADE_CAVERNA_U + u;
+        const cod = layout.grade[idx];
+        const ehOmbro = u >= ENTRADA_CAVERNA_U && u <= ENTRADA_CAVERNA_U + 3 && Math.abs(v - centroV) <= 4;
+        if (verificarSobreposicao && cod === CODIGO_CELULA_CAVERNA.ROCHA && !ehOmbro) {
+          superficieLajes[idx] = layout.tetoLajes[idx];
+          continue;
+        }
+        const [gx, gz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, u, v);
+        const am = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, gx, gz);
+        if (!am.ehTerra) return null;
+        superficieLajes[idx] = am.lajesEnv;
+
+        if (ehOmbro) {
+          const dv = v - centroV;
+          if (dv === -3 || dv === -2 || dv === 3 || dv === 4) {
+            if (am.lajesEnv < layout.pisoBase + passe.margemOmbro + 10) return null;
+          }
+        }
+
+        if (cod !== CODIGO_CELULA_CAVERNA.ROCHA && cod !== CODIGO_CELULA_CAVERNA.ABERTURA) {
+          const margemMin = u === ENTRADA_CAVERNA_U
+            ? passe.margemPortal
+            : u <= ENTRADA_CAVERNA_U + 3
+              ? passe.margemPortal + 4
+              : passe.margemMiolo;
+          if (am.lajesEnv - layout.tetoLajes[idx] < margemMin) return null;
+        }
+      }
+    }
+
+    return {
+      scoreBaixa,
+      m,
+      dirX,
+      dirZ,
+      perpX,
+      perpZ,
+      origemGx,
+      origemGz,
+      entGx,
+      entGz,
+      layout,
+      superficieLajes,
+    };
+  };
+
+  // FASE 1: Seleciona a cavernaPrincipal (index 0) exatamente como antes (perto do spawn, entrada baixa).
+  let cavPrincipalCand: MelhorCandidatoCav | null = null;
   for (const passe of passes) {
-    for (let ci = 0; ci < Math.min(candidatos.length, 64); ci++) {
+    let melhor: MelhorCandidatoCav | null = null;
+    const limiteMontanhas = Math.min(candidatos.length, passe.maxRatioAltura < 1 ? 48 : 64);
+
+    for (let ci = 0; ci < limiteMontanhas; ci++) {
       const m = candidatos[ci].macico;
       const cxMac = Math.round((m.x0 + m.x1) * 0.5);
       const czMac = Math.round((m.z0 + m.z1) * 0.5);
+      const distBase = Math.round(clamp(m.raioBase * 0.92, 34, m.raioBase * 1.18));
 
       for (let di = 0; di < 4; di++) {
         const [dirX, dirZ] = dirsCardeais[(rotStart + di) & 3];
-        const perpX = -dirZ;
-        const perpZ = dirX;
-
-        // Testa offsets radiais em passos finos para recuar o portal DENTRO da encosta da montanha
-        const distBase = Math.round(clamp(m.raioBase * 0.90, 34, m.raioBase * 1.15));
-        for (const deltaDist of [20, 16, 12, 8, 4, 0, -4, -8, -12, -16, -20, -24, -28]) {
-          const distIni = distBase + deltaDist;
-          const origemGx = cxMac - dirX * distIni - perpX * centroV;
-          const origemGz = czMac - dirZ * distIni - perpZ * centroV;
-
-          const [entGx, entGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, ENTRADA_CAVERNA_U, centroV);
-          if (Math.hypot(entGx - spawnX, entGz - spawnZ) < 42) continue;
-
-          // Amostra o solo natural ao longo do corredor de aproximação (u = 0, 3, 6) e na boca (u = 8)
-          const [peGx, peGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 0, centroV);
-          const amPe = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, peGx, peGz);
-          if (!amPe.ehTerra || amPe.lajesEnv < PISO_MIN_LAJES + 2 || amPe.lajesEnv > 210) continue;
-
-          const [meioGx, meioGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 3, centroV);
-          const amMeio = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, meioGx, meioGz);
-          if (!amMeio.ehTerra || amMeio.lajesEnv < PISO_MIN_LAJES + 2 || amMeio.lajesEnv > 215) continue;
-
-          const [bocaExtGx, bocaExtGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, ENTRADA_CAVERNA_U - 2, centroV);
-          const amExt = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, bocaExtGx, bocaExtGz);
-          if (!amExt.ehTerra || amExt.lajesEnv < PISO_MIN_LAJES + 2 || amExt.lajesEnv > 220) continue;
-
-          // A encosta externa deve ser suave e monótona (nunca um fosso fundo nem lombada tampando a entrada!)
-          if (Math.abs(amExt.lajesEnv - amPe.lajesEnv) > passe.maxDiffAprox) continue;
-          if (amPe.lajesEnv > amExt.lajesEnv + 6) continue;
-          if (Math.abs(amMeio.lajesEnv - (amPe.lajesEnv + amExt.lajesEnv) * 0.5) > 8) continue;
-
-          // Piso do portal acompanha a encosta natural entre u=0 e u=6 sem cavar fosso nem criar varanda saliente
-          const pisoEntrada = Math.max(
-            PISO_MIN_LAJES + 20,
-            Math.round(amPe.lajesEnv * 0.45 + amExt.lajesEnv * 0.55) - 1,
-          );
-          const layout = construirGradeMultiNivel(seedNum ^ m.seedMacico, pisoEntrada);
-
-          // Verifica cobertura rochosa natural sobre TODAS as células cobertas e ombros do portal
-          const superficieLajes = new Int16Array(GRADE_CAVERNA_U * GRADE_CAVERNA_V);
-          let coberturaOk = true;
-
-          for (let v = 0; v < GRADE_CAVERNA_V && coberturaOk; v++) {
-            for (let u = 0; u < GRADE_CAVERNA_U; u++) {
-              const idx = v * GRADE_CAVERNA_U + u;
-              const cod = layout.grade[idx];
-              const [gx, gz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, u, v);
-              const am = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, gx, gz);
-              if (!am.ehTerra) {
-                coberturaOk = false;
-                break;
-              }
-              superficieLajes[idx] = am.lajesEnv;
-
-              // Ombros laterais maciços na boca do portal (evita paredes finas ou buracos expostos fora da montanha)
-              if (u >= ENTRADA_CAVERNA_U && u <= ENTRADA_CAVERNA_U + 3) {
-                const dv = v - centroV;
-                if (dv === -3 || dv === -2 || dv === 3 || dv === 4) {
-                  if (am.lajesEnv < layout.pisoBase + passe.margemOmbro + 10) {
-                    coberturaOk = false;
-                    break;
-                  }
-                }
-              }
-
-              if (cod !== CODIGO_CELULA_CAVERNA.ROCHA && cod !== CODIGO_CELULA_CAVERNA.ABERTURA) {
-                const margemMin = u === ENTRADA_CAVERNA_U
-                  ? passe.margemPortal
-                  : u <= ENTRADA_CAVERNA_U + 3
-                    ? passe.margemPortal + 4
-                    : passe.margemMiolo;
-                const folga = am.lajesEnv - layout.tetoLajes[idx];
-                if (folga < margemMin) {
-                  coberturaOk = false;
-                  break;
-                }
-              }
-            }
-          }
-
-          if (!coberturaOk) continue;
-
-          // Esculpe o piso da ABERTURA (u = 0..7) em rampa contínua suave entre o chão real (u=0) e o portal (u=8)!
-          for (let v = 0; v < GRADE_CAVERNA_V; v++) {
-            for (let u = 0; u < ENTRADA_CAVERNA_U; u++) {
-              const idx = v * GRADE_CAVERNA_U + u;
-              if (layout.acessoExterior[idx] !== 1) continue;
-              const tRamp = smoothstep(0, ENTRADA_CAVERNA_U, u);
-              const hNat = superficieLajes[idx];
-              const hPiso = Math.round(hNat * (1 - tRamp) + layout.pisoBase * tRamp);
-              layout.pisoLajes[idx] = Math.max(PISO_MIN_LAJES + 2, hPiso);
-              layout.tetoLajes[idx] = layout.pisoLajes[idx] + 14;
-            }
-          }
-
-          // Reamostra suavemente ao longo do eixo u=0..7 para garantir inclinação contínua sem degrau > 2 lajes/tile
-          for (let v = 0; v < GRADE_CAVERNA_V; v++) {
-            for (let u = ENTRADA_CAVERNA_U - 1; u >= 0; u--) {
-              const idx = v * GRADE_CAVERNA_U + u;
-              if (layout.acessoExterior[idx] !== 1) continue;
-              const proxLajes = u === ENTRADA_CAVERNA_U - 1
-                ? layout.pisoBase
-                : layout.acessoExterior[v * GRADE_CAVERNA_U + (u + 1)] === 1
-                  ? layout.pisoLajes[v * GRADE_CAVERNA_U + (u + 1)]
-                  : layout.pisoBase;
-              if (layout.pisoLajes[idx] < proxLajes - 2) {
-                layout.pisoLajes[idx] = proxLajes - 2;
-              } else if (layout.pisoLajes[idx] > proxLajes + 2) {
-                layout.pisoLajes[idx] = proxLajes + 2;
-              }
-            }
-          }
-
-          const cantos = [
-            uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 0, 0),
-            uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, 0),
-            uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 0, GRADE_CAVERNA_V - 1),
-            uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, GRADE_CAVERNA_U - 1, GRADE_CAVERNA_V - 1),
-          ];
-          const minGx = Math.min(cantos[0][0], cantos[1][0], cantos[2][0], cantos[3][0]);
-          const maxGx = Math.max(cantos[0][0], cantos[1][0], cantos[2][0], cantos[3][0]);
-          const minGz = Math.min(cantos[0][1], cantos[1][1], cantos[2][1], cantos[3][1]);
-          const maxGz = Math.max(cantos[0][1], cantos[1][1], cantos[2][1], cantos[3][1]);
-
-          const [acessoGx, acessoGz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, 3, centroV);
-          const salas: SalaCavernaInfo[] = layout.salasLocal.map((s) => {
-            const [sgx, sgz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, s.u, s.v);
-            return {
-              nome: s.nome,
-              nivel: s.nivel,
-              centroGx: sgx,
-              centroGz: sgz,
-              pisoY: s.pisoLajes * ALTURA_LAJE,
-              tetoY: s.tetoLajes * ALTURA_LAJE,
-            };
-          });
-          const salaPrincipal = salas[1] ?? salas[0];
-          const tipoCaverna = sortearTipoCaverna(seedNum, m.seedMacico);
-          const temaInimigoCaverna = sortearTemaInimigoCaverna(seedNum, m.seedMacico);
-          const minerios = gerarMineriosCaverna(
-            tipoCaverna,
-            layout,
-            origemGx,
-            origemGz,
+        for (const deltaDist of [28, 24, 20, 16, 12, 8, 4, 0, -4, -8, -12, -16, -20]) {
+          const cand = tentarEncaixarCaverna(
+            m,
+            cxMac,
+            czMac,
             dirX,
             dirZ,
-            perpX,
-            perpZ,
-            seedNum ^ m.seedMacico,
+            distBase + deltaDist,
+            passe,
+            0,
+            false,
+            undefined,
+            melhor,
           );
-          const inimigos = gerarSpawnsInimigosCaverna(
-            temaInimigoCaverna,
-            layout,
-            origemGx,
-            origemGz,
-            dirX,
-            dirZ,
-            perpX,
-            perpZ,
-            seedNum ^ m.seedMacico,
-          );
+          if (!cand) continue;
+          melhor = cand;
+          const ratioH = (cand.layout.pisoBase * ALTURA_LAJE) / Math.max(1, m.alturaBlocos);
+          if (cand.layout.pisoBase <= pisoBaixoRapidoLajes && ratioH <= 0.34) {
+            cavPrincipalCand = melhor;
+            break;
+          }
+        }
+        if (cavPrincipalCand) break;
+      }
+      if (cavPrincipalCand || (melhor && ci >= 5)) {
+        cavPrincipalCand = cavPrincipalCand ?? melhor;
+        break;
+      }
+    }
+    if (!cavPrincipalCand && melhor) cavPrincipalCand = melhor;
+    if (cavPrincipalCand) break;
+  }
 
-          const caverna: CavernaPlanejada = {
-            id: `caverna_${tipoCaverna}_${m.id}`,
-            tipoCaverna,
-            nomeTipoCaverna: NOME_TIPO_CAVERNA[tipoCaverna],
-            temaInimigoCaverna,
-            nomeTemaInimigoCaverna: NOME_TEMA_INIMIGO_CAVERNA[temaInimigoCaverna],
-            seedNum,
-            macicoId: m.id,
-            perfilMacico: m.perfil,
-            macicoAlturaBlocos: m.alturaBlocos,
-            dirX,
-            dirZ,
-            perpX,
-            perpZ,
-            uMax: GRADE_CAVERNA_U,
-            vMax: GRADE_CAVERNA_V,
-            origemGx,
-            origemGz,
-            minGx,
-            maxGx,
-            minGz,
-            maxGz,
-            entradaGx: entGx,
-            entradaGz: entGz,
-            entradaY: layout.pisoBase * ALTURA_LAJE,
-            entradaTetoY: (layout.pisoBase + 14) * ALTURA_LAJE,
-            acessoGx,
-            acessoGz,
-            salaCentroGx: salaPrincipal.centroGx,
-            salaCentroGz: salaPrincipal.centroGz,
-            salaPisoY: salaPrincipal.pisoY,
-            salaTetoY: salaPrincipal.tetoY,
-            salas,
-            minerios,
-            inimigos,
-            grade: layout.grade,
-            pisoLajes: layout.pisoLajes,
-            tetoLajes: layout.tetoLajes,
-            superficieLajes,
-            acessoExterior: layout.acessoExterior,
-            bocaPortal: layout.bocaPortal,
-          };
+  if (cavPrincipalCand) {
+    registrarCavernaAceita(construirCavernaDeCandidato(cavPrincipalCand, 0));
+  }
 
-          return {
-            cavernaPrincipal: caverna,
-            minCx: Math.floor((minGx - 3) / TAMANHO_CHUNK),
-            maxCx: Math.floor((maxGx + 3) / TAMANHO_CHUNK),
-            minCz: Math.floor((minGz - 3) / TAMANHO_CHUNK),
-            maxCz: Math.floor((maxGz + 3) / TAMANHO_CHUNK),
-          };
+  // FASE 2: Espalha cavernas em rodadas (round-robin) por TODOS os maciços do mundo para evitar aglomeração.
+  const passeExtra = {
+    margemPortal: 2,
+    margemOmbro: 1,
+    margemMiolo: 2,
+    maxDiffAprox: 28,
+    maxRatioAltura: 1.0,
+    maxEntradaLajesAbs: 220,
+  };
+  const todosMacicos: MacicoTectonico[] = [];
+  for (let ii = 0; ii < todasMassas.length; ii++) {
+    const ilha = todasMassas[ii];
+    for (let mi = 0; mi < ilha.macicos.length; mi++) {
+      const m = ilha.macicos[mi];
+      if (m.perfil === 'pico_vulcanico') continue;
+      if (m.alturaBlocos < 14 || m.raioBase < 26) continue;
+      todosMacicos.push(m);
+    }
+  }
+  todosMacicos.sort((a, b) => b.raioBase - a.raioBase || a.id - b.id);
+
+  const colocadasPorMacico = new Int16Array(todosMacicos.length);
+  const shiftsPorRodada: ReadonlyArray<ReadonlyArray<number>> = [
+    [0],
+    [-46, 46],
+    [-92, 92, -138, 138],
+  ];
+  const deltasPorRodada: ReadonlyArray<ReadonlyArray<number>> = [
+    [28, 10, -8, -26],
+    [44, 24, 4, -16, -36, -56, -76],
+    [44, 24, 4, -16, -36, -56, -76],
+  ];
+  for (let rodada = 0; rodada < shiftsPorRodada.length && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; rodada++) {
+    const shifts = shiftsPorRodada[rodada];
+    const deltas = deltasPorRodada[rodada];
+    const tetoMacicoRodada = rodada === 0 ? 2 : rodada === 1 ? 6 : 16;
+
+    for (let mi = 0; mi < todosMacicos.length && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; mi++) {
+      const m = todosMacicos[mi];
+      const maxMac = m.raioBase >= 110 ? 16 : m.raioBase >= 80 ? 10 : m.raioBase >= 55 ? 6 : 3;
+      const limite = Math.min(tetoMacicoRodada, maxMac);
+      if (colocadasPorMacico[mi] >= limite) continue;
+
+      const cxMac = Math.round((m.x0 + m.x1) * 0.5);
+      const czMac = Math.round((m.z0 + m.z1) * 0.5);
+      const distBase = Math.round(clamp(m.raioBase * 0.90, 24, m.raioBase * 1.18));
+
+      for (let si = 0; si < shifts.length; si++) {
+        const shiftLat = shifts[si];
+        if (Math.abs(shiftLat) > m.raioBase * 1.2) continue;
+        if (colocadasPorMacico[mi] >= limite || cavernasAceitas.length >= TOTAL_CAVERNAS_MUNDO) break;
+
+        for (let di = 0; di < 4; di++) {
+          if (colocadasPorMacico[mi] >= limite || cavernasAceitas.length >= TOTAL_CAVERNAS_MUNDO) break;
+          const [dirX, dirZ] = dirsCardeais[(rotStart + di + mi) & 3];
+          const perpX = -dirZ;
+          const perpZ = dirX;
+          const cxS = cxMac + perpX * shiftLat;
+          const czS = czMac + perpZ * shiftLat;
+
+          for (let dd = 0; dd < deltas.length; dd++) {
+            const deltaDist = deltas[dd];
+            const seedExtra = (mi * 97 + di * 31 + shiftLat * 7 + deltaDist * 3) & 0x7fff;
+            const distSpawn = Math.hypot(cxS - spawnX, czS - spawnZ);
+            const prof = calcularProfundidadeCaverna(m.alturaBlocos, distSpawn, m.seedMacico ^ seedExtra);
+            const cand = tentarEncaixarCaverna(
+              m,
+              cxS,
+              czS,
+              dirX,
+              dirZ,
+              distBase + deltaDist,
+              passeExtra,
+              seedExtra,
+              true,
+              prof,
+            );
+            if (!cand) continue;
+            registrarCavernaAceita(construirCavernaDeCandidato(cand, cavernasAceitas.length, prof));
+            colocadasPorMacico[mi]++;
+            if (colocadasPorMacico[mi] >= limite || cavernasAceitas.length >= TOTAL_CAVERNAS_MUNDO) break;
+          }
         }
       }
     }
   }
 
-  return {
-    cavernaPrincipal: null,
-    minCx: 0,
-    maxCx: -1,
-    minCz: 0,
-    maxCz: -1,
-  };
+  // FASE 3: Completa até ~100 cavernas varrendo encostas e morros secundários em todas as massas continentais.
+  if (cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO && todosMacicos.length > 0) {
+    const passo = 48;
+    const macFallbackBase = todosMacicos[0];
+    const passeColina = {
+      margemPortal: 2,
+      margemOmbro: 1,
+      margemMiolo: 2,
+      maxDiffAprox: 28,
+      maxRatioAltura: 1.0,
+      maxEntradaLajesAbs: 230,
+    };
+    const massaCount = todasMassas.length;
+    for (let ii = 0; ii < massaCount && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; ii++) {
+      const ilha = todasMassas[ii];
+      if (!ilha.ehContinente && ilha.raio < 120) continue;
+      const rSpan = Math.min(ilha.raio * 0.95, 2500);
+      for (let dz = -rSpan; dz <= rSpan && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; dz += passo) {
+        for (let dx = -rSpan; dx <= rSpan && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; dx += passo) {
+          const tx = Math.round(ilha.cx + dx);
+          const tz = Math.round(ilha.cz + dz);
+          const amC = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, tx, tz);
+          if (!amC.ehTerra || amC.lajesEnv < 30) continue;
+
+          const altEstBlocos = Math.max(16, amC.lajesEnv * ALTURA_LAJE);
+          const fakeMac: MacicoTectonico = {
+            ...macFallbackBase,
+            id: 9000 + cavernasAceitas.length,
+            alturaBlocos: altEstBlocos,
+            seedMacico: (seedNum ^ Math.imul(tx, 73856093) ^ Math.imul(tz, 19349663)) >>> 0,
+            x0: tx - 60,
+            x1: tx + 60,
+            z0: tz - 60,
+            z1: tz + 60,
+            raioBase: 60,
+          };
+          const distSpawn = Math.hypot(tx - spawnX, tz - spawnZ);
+          const prof = calcularProfundidadeCaverna(altEstBlocos, distSpawn, fakeMac.seedMacico);
+          for (let di = 0; di < 4; di++) {
+            const [dirX, dirZ] = dirsCardeais[(rotStart + di + cavernasAceitas.length) & 3];
+            let colocou = false;
+            for (const distIni of [12, 26, 40, 54]) {
+              const cand = tentarEncaixarCaverna(
+                fakeMac,
+                tx,
+                tz,
+                dirX,
+                dirZ,
+                distIni,
+                passeColina,
+                cavernasAceitas.length * 13 + di,
+                true,
+                prof,
+              );
+              if (!cand) continue;
+              registrarCavernaAceita(construirCavernaDeCandidato(cand, cavernasAceitas.length, prof));
+              colocou = true;
+              break;
+            }
+            if (colocou) break;
+          }
+        }
+      }
+    }
+  }
+
+  return montarPlanoFinal(cavernasAceitas);
 }
 
-/** Verifica em O(1) se o chunk `(cx, cz)` cruza a zona da caverna (incluindo halo). */
+/** Retorna a lista de cavernas que interceptam o chunk `(cx, cz)` em O(1). */
+export function obterCavernasNoChunk(
+  plano: PlanoCavernasMundo | null | undefined,
+  cx: number,
+  cz: number,
+): readonly CavernaPlanejada[] {
+  if (!plano || plano.cavernas.length === 0) return [];
+  return plano.porChunk.get(chaveChunk(cx, cz)) ?? [];
+}
+
+/** Retorna cavernas próximas a `(wx, wz)` usando exclusivamente os baldes espaciais locais (zero varredura global). */
+export function obterCavernasProximas(
+  plano: PlanoCavernasMundo | null | undefined,
+  wx: number,
+  wz: number,
+  raioBlocos = 110,
+): CavernaPlanejada[] {
+  if (!plano || plano.cavernas.length === 0) return [];
+  const b0x = Math.floor(wx - raioBlocos) >> BALDE_SHIFT;
+  const b1x = Math.floor(wx + raioBlocos) >> BALDE_SHIFT;
+  const b0z = Math.floor(wz - raioBlocos) >> BALDE_SHIFT;
+  const b1z = Math.floor(wz + raioBlocos) >> BALDE_SHIFT;
+  const vistas = new Set<string>();
+  const out: CavernaPlanejada[] = [];
+  for (let bz = b0z; bz <= b1z; bz++) {
+    for (let bx = b0x; bx <= b1x; bx++) {
+      const arr = plano.porBalde.get(chaveBalde(bx, bz));
+      if (!arr) continue;
+      for (let i = 0; i < arr.length; i++) {
+        const c = arr[i];
+        if (vistas.has(c.id)) continue;
+        vistas.add(c.id);
+        out.push(c);
+      }
+    }
+  }
+  return out;
+}
+
+/** Verifica em O(1) se o chunk `(cx, cz)` cruza alguma caverna (incluindo estrada e halo). */
 export function chunkInterceptaCaverna(
   plano: PlanoCavernasMundo | null | undefined,
   cx: number,
   cz: number,
 ): boolean {
-  if (!plano || !plano.cavernaPrincipal) return false;
-  return cx >= plano.minCx && cx <= plano.maxCx && cz >= plano.minCz && cz <= plano.maxCz;
+  if (!plano || plano.cavernas.length === 0) return false;
+  return plano.porChunk.has(chaveChunk(cx, cz));
 }
 
-/** Consulta O(1) a célula inteira `(gx, gz)` na planta da caverna. Retorna `null` fora da AABB. */
+/** Retorna a caverna dona da célula `(gx, gz)` (AABB estrita da grade 68×42) em O(1). */
+export function obterCavernaNaCelula(
+  plano: PlanoCavernasMundo | null | undefined,
+  gx: number,
+  gz: number,
+): CavernaPlanejada | null {
+  if (!plano || plano.cavernas.length === 0) return null;
+  const arr = plano.porBalde.get(chaveBalde(gx >> BALDE_SHIFT, gz >> BALDE_SHIFT));
+  if (!arr) return null;
+  for (let i = 0; i < arr.length; i++) {
+    const c = arr[i];
+    if (gx >= c.minGx && gx <= c.maxGx && gz >= c.minGz && gz <= c.maxGz) {
+      return c;
+    }
+  }
+  return null;
+}
+
+/** Consulta O(1) a célula inteira `(gx, gz)` na planta das cavernas. Retorna `null` fora das AABBs. */
 export function obterCelulaCaverna(
   plano: PlanoCavernasMundo | null | undefined,
   gx: number,
   gz: number,
 ): CelulaCaverna | null {
-  const c = plano?.cavernaPrincipal;
+  const c = obterCavernaNaCelula(plano, gx, gz);
   if (!c) return null;
-  if (gx < c.minGx || gx > c.maxGx || gz < c.minGz || gz > c.maxGz) return null;
   const [u, v] = mundoParaUv(c, gx, gz);
   if (u < 0 || u >= c.uMax || v < 0 || v >= c.vMax) return null;
   const idx = v * c.uMax + u;
@@ -1260,15 +1864,41 @@ export function obterCelulaCaverna(
   };
 }
 
-/** Retorna true se `(gx, gz)` pertence à área esculpida da entrada externa (onde não deve nascer mato/árvore). */
+/**
+ * Consulta O(1) se `(gx, gz)` pertence à estrada livre que conduz à entrada de alguma caverna.
+ */
+export function obterInfoEstradaEntradaCaverna(
+  plano: PlanoCavernasMundo | null | undefined,
+  gx: number,
+  gz: number,
+): { u: number; v: number; lajeAlvo: number; ehLeito: boolean; ehMargem: boolean } | null {
+  if (!plano || plano.cavernas.length === 0) return null;
+  const arr = plano.porBalde.get(chaveBalde(gx >> BALDE_SHIFT, gz >> BALDE_SHIFT));
+  if (!arr) return null;
+  for (let i = 0; i < arr.length; i++) {
+    const c = arr[i];
+    if (gx < c.minGxTotal - 1 || gx > c.maxGxTotal + 1 || gz < c.minGzTotal - 1 || gz > c.maxGzTotal + 1) continue;
+    const [u, v] = mundoParaUv(c, gx, gz);
+    if (u < -ESTRADA_CAVERNA_COMPRIMENTO || u >= 0) continue;
+    if (v < CAVERNA_CENTRO_V - 2 || v > CAVERNA_CENTRO_V + 3) continue;
+    const idxE = u + ESTRADA_CAVERNA_COMPRIMENTO;
+    const lajeAlvo = c.estradaLajes[idxE] ?? Math.round(c.entradaY / ALTURA_LAJE);
+    const ehLeito = v >= CAVERNA_CENTRO_V - 1 && v <= CAVERNA_CENTRO_V + 2;
+    return { u, v, lajeAlvo, ehLeito, ehMargem: !ehLeito };
+  }
+  return null;
+}
+
+/** Retorna true se `(gx, gz)` pertence à estrada livre ou à área esculpida da entrada externa de alguma caverna. */
 export function pontoEmAcessoEntradaCaverna(
   plano: PlanoCavernasMundo | null | undefined,
   gx: number,
   gz: number,
 ): boolean {
-  const c = plano?.cavernaPrincipal;
+  if (!plano || plano.cavernas.length === 0) return false;
+  if (obterInfoEstradaEntradaCaverna(plano, gx, gz)) return true;
+  const c = obterCavernaNaCelula(plano, gx, gz);
   if (!c) return false;
-  if (gx < c.minGx || gx > c.maxGx || gz < c.minGz || gz > c.maxGz) return false;
   const [u, v] = mundoParaUv(c, gx, gz);
   if (u < 0 || u >= c.uMax || v < 0 || v >= c.vMax) return false;
   const idx = v * c.uMax + u;
@@ -1332,8 +1962,6 @@ export function amostrarAlturasCavernaInterpolada(
 
 /**
  * Consulta espacial 3D O(1) para física de jogador, câmera e criaturas.
- * Separa claramente quem está na superfície (em cima da montanha) de quem está dentro
- * da caverna ou cruzando a entrada.
  */
 export function consultarCavernaEmMundo(
   plano: PlanoCavernasMundo | null | undefined,
@@ -1341,14 +1969,11 @@ export function consultarCavernaEmMundo(
   footY: number,
   wz: number,
 ): ResultadoConsultaCaverna3D | null {
-  const c = plano?.cavernaPrincipal;
-  if (!c) return null;
-  if (wx < c.minGx || wx > c.maxGx + 1 || wz < c.minGz || wz > c.maxGz + 1) {
-    return null;
-  }
-
   const gx = Math.floor(wx);
   const gz = Math.floor(wz);
+  const c = obterCavernaNaCelula(plano, gx, gz);
+  if (!c) return null;
+
   const cel = obterCelulaCaverna(plano, gx, gz);
   if (!cel) return null;
 
@@ -1425,7 +2050,7 @@ export function consultarCavernaEmMundo(
 
 /**
  * Resolve colisão horizontal contra as paredes rochosas e altura mínima livre da caverna
- * quando o jogador/entidade está dentro do volume da caverna.
+ * quando o jogador/entidade está dentro do volume de qualquer caverna.
  */
 export function resolverMovimentoHorizontalCaverna(
   plano: PlanoCavernasMundo | null | undefined,
@@ -1437,12 +2062,13 @@ export function resolverMovimentoHorizontalCaverna(
   alturaEntidade: number,
   raioEntidade: number,
 ): [number, number] {
-  const c = plano?.cavernaPrincipal;
+  const c =
+    obterCavernaNaCelula(plano, Math.floor(oldX), Math.floor(oldZ)) ??
+    obterCavernaNaCelula(plano, Math.floor(candX), Math.floor(candZ));
   if (!c) return [candX, candZ];
 
   const podeOcupar = (px: number, pz: number): boolean => {
     const consOld = consultarCavernaEmMundo(plano, oldX, footY, oldZ);
-    // Na boca da entrada externa usa raio reduzido para não criar colisão invisível nas laterais do portal
     const naAproximacao = !consOld || consOld.ehAcessoExterior || consOld.ehBocaPortal;
     const r = naAproximacao ? Math.min(raioEntidade, 0.22) : raioEntidade;
     const d = r * 0.7071;
@@ -1454,13 +2080,16 @@ export function resolverMovimentoHorizontalCaverna(
       const cel = obterCelulaCaverna(plano, tx, tz);
       if (!cel) continue;
       if (cel.tipo === 'ROCHA') {
-        // Nunca bloqueia ROCHA na rampa externa aberta (u < ENTRADA_CAVERNA_U)!
         if (cel.localU < ENTRADA_CAVERNA_U) continue;
-        // Dentro da caverna coberta ou nos ombros do portal (abaixo do teto), bloqueia penetrar na rocha
         const dentroVolume = Boolean(consOld?.emCaverna && !consOld.ehAcessoExterior);
         const naFaixaVerticalTunel = footY < c.entradaTetoY - 0.1;
         if (dentroVolume) return false;
         if (consOld?.ehAcessoExterior && naFaixaVerticalTunel && cel.localU >= ENTRADA_CAVERNA_U) {
+          const [oldU] = mundoParaUv(c, Math.floor(oldX), Math.floor(oldZ));
+          if (oldU < ENTRADA_CAVERNA_U) {
+            const [, tv] = mundoParaUv(c, tx, tz);
+            if (tv >= CAVERNA_CENTRO_V - 1 && tv <= CAVERNA_CENTRO_V + 2) continue;
+          }
           return false;
         }
         continue;

@@ -648,12 +648,12 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     biomas: ['geleira', 'tundra', 'floresta_nevada', 'pico_alpino'],
     velocidade: 1.0,
     velocidadePerseguicao: 2.65,
-    dano: 12, // > 10: explode um coração imediatamente!
-    vida: 125,
+    dano: 24, // dobro da força (12 -> 24)
+    vida: 250, // dobro da vida (125 -> 250)
     raioDeteccao: 15,
-    raioAtaque: 2.4,
+    raioAtaque: 3.4,
     cooldownAtaque: 1.6,
-    escala: 1.18,
+    escala: 2.36, // dobro do tamanho (1.18 -> 2.36)
     criarModelo: criar_monstro_neves,
   },
 

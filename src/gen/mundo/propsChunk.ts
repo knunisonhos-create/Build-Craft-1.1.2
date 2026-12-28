@@ -28,7 +28,11 @@ import {
 import { avaliarAlturaNaSuperficie, criarGeometriaTopTileVazia } from '../relevoSuperficie';
 import { AGUA_FOZ, AGUA_LAGOA, AGUA_LAVA, AGUA_MAR, AGUA_OASIS, AGUA_RIO } from '../rios';
 import { clamp, hash2D, hexParaRgb } from '../ruido';
-import { pontoEmAcessoEntradaCaverna, type PlanoCavernasMundo } from './cavernas';
+import {
+  obterCavernasNoChunk,
+  pontoEmAcessoEntradaCaverna,
+  type PlanoCavernasMundo,
+} from './cavernas';
 
 const TIPOS_ARVORE_EXATA = new Set<TipoProp>([
   'arvore_temperada',
@@ -826,17 +830,21 @@ export function gerarPropsChunk(
     }
   }
 
-  // Pedras e veios mineráveis dentro da caverna (piso e metade embutidos nas paredes internas)
-  if (planoCavernas?.cavernaPrincipal && planoCavernas.cavernaPrincipal.minerios.length > 0) {
-    const minerios = planoCavernas.cavernaPrincipal.minerios;
+  // Pedras e veios mineráveis dentro de todas as cavernas que interceptam este chunk
+  const cavernasNoChunk = obterCavernasNoChunk(planoCavernas, cx, cz);
+  if (cavernasNoChunk.length > 0) {
     const xMinC = origemX;
     const xMaxC = origemX + TAMANHO_CHUNK;
     const zMinC = origemZ;
     const zMaxC = origemZ + TAMANHO_CHUNK;
-    for (let mi = 0; mi < minerios.length; mi++) {
-      const m = minerios[mi];
-      if (m.gx < xMinC || m.gx >= xMaxC || m.gz < zMinC || m.gz >= zMaxC) continue;
-      addProp(m.tipo, m.x, m.y, m.z, m.escala, m.rotY, m.r, m.g, m.b, 0);
+    for (let ci = 0; ci < cavernasNoChunk.length; ci++) {
+      const minerios = cavernasNoChunk[ci].minerios;
+      if (minerios.length === 0) continue;
+      for (let mi = 0; mi < minerios.length; mi++) {
+        const m = minerios[mi];
+        if (m.gx < xMinC || m.gx >= xMaxC || m.gz < zMinC || m.gz >= zMaxC) continue;
+        addProp(m.tipo, m.x, m.y, m.z, m.escala, m.rotY, m.r, m.g, m.b, 0);
+      }
     }
   }
 

@@ -3455,7 +3455,8 @@ export class CidadeMurada {
   private matJanela: THREE.MeshBasicMaterial | null = null;
   private matChama: THREE.MeshBasicMaterial | null = null;
   private ehDesabitada = false;
-  private luzes: THREE.PointLight[] = [];
+  private pontosLuz: Array<{ x: number; y: number; z: number }> = [];
+  private intensidadeLuzAtual = 0;
   private cilindrosColisao: CilindroColisao3D[] = [];
   private zonasConstrucao: ZonaExclusaoConstrucao[] = [];
   private assetsNavio: PacoteAssetsNavioMedio | null = null;
@@ -4307,10 +4308,11 @@ export class CidadeMurada {
         }
       }
       for (const p of pontosLuz) {
-        const l = new THREE.PointLight(0xffb55a, 0, 38, 1.3);
-        l.position.set(p.x + offsetCenaX, p.y, p.z + offsetCenaZ);
-        this.grupo.add(l);
-        this.luzes.push(l);
+        this.pontosLuz.push({
+          x: p.x + offsetCenaX,
+          y: p.y,
+          z: p.z + offsetCenaZ,
+        });
       }
     }
   }
@@ -4332,10 +4334,7 @@ export class CidadeMurada {
     if (this.ehDesabitada) return;
     const perto = Math.hypot(camX - this.centroX, camZ - this.centroZ) < 160;
     const oscila = 0.92 + Math.sin(tempo * 4.7) * 0.08;
-    const intensidade = perto && fatorNoite > 0.05 ? fatorNoite * 26 * oscila : 0;
-    for (let i = 0; i < this.luzes.length; i++) {
-      this.luzes[i].intensity = intensidade;
-    }
+    this.intensidadeLuzAtual = perto && fatorNoite > 0.05 ? fatorNoite * 26 * oscila : 0;
     if (this.matJanela) {
       if (fatorNoite > 0.28) {
         this.matJanela.color.setHex(0xffd27a);
@@ -4345,6 +4344,22 @@ export class CidadeMurada {
     }
     if (this.matChama) {
       this.matChama.color.setHex(fatorNoite > 0.1 ? 0xffcc66 : 0xffb347);
+    }
+  }
+
+  coletarFontesLuzNoite(out: Array<{ x: number; y: number; z: number; cor: number; intensidade: number; distancia: number; decay: number }>, maxOut: number): void {
+    if (!this.ativa || this.ehDesabitada || this.intensidadeLuzAtual <= 0.01) return;
+    for (let i = 0; i < this.pontosLuz.length && out.length < maxOut; i++) {
+      const p = this.pontosLuz[i];
+      out.push({
+        x: p.x,
+        y: p.y,
+        z: p.z,
+        cor: 0xffb55a,
+        intensidade: this.intensidadeLuzAtual,
+        distancia: 38,
+        decay: 1.3,
+      });
     }
   }
 
@@ -4371,7 +4386,8 @@ export class CidadeMurada {
     this.geometrias = [];
     this.materiais = [];
     this.texturas = [];
-    this.luzes = [];
+    this.pontosLuz = [];
+    this.intensidadeLuzAtual = 0;
     this.matJanela = null;
     this.matChama = null;
     this.ehDesabitada = false;

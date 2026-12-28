@@ -35,11 +35,12 @@ export const ANIMAIS_MEDIOS_CAPTURAVEIS: readonly TipoCriatura[] = [
   'crocodilo',
 ];
 
-/** Animais hostis de médio porte que podem ser domados com carne por 3 dias na gaiola. */
+/** Animais de médio porte que podem ser domados com carne por 3 dias na gaiola (hostis + raposa arisca). */
 export const ANIMAIS_HOSTIS_DOMAVEIS: readonly TipoCriatura[] = [
   'lobo',
   'javali',
   'crocodilo',
+  'raposa',
 ];
 
 /** Todos os itens que ocupam o slot de equipamento de Pet. */
@@ -48,12 +49,14 @@ export const ITENS_PET: readonly TipoItemId[] = [
   'pet_lobo',
   'pet_javali',
   'pet_crocodilo',
+  'pet_raposa',
 ];
 
 export const MAPA_CRIATURA_PARA_PET: Partial<Record<TipoCriatura, TipoItemId>> = {
   lobo: 'pet_lobo',
   javali: 'pet_javali',
   crocodilo: 'pet_crocodilo',
+  raposa: 'pet_raposa',
 };
 
 export const MAPA_PET_PARA_CRIATURA: Partial<Record<TipoItemId, TipoCriatura>> = {
@@ -61,6 +64,7 @@ export const MAPA_PET_PARA_CRIATURA: Partial<Record<TipoItemId, TipoCriatura>> =
   pet_lobo: 'lobo',
   pet_javali: 'javali',
   pet_crocodilo: 'crocodilo',
+  pet_raposa: 'raposa',
 };
 
 /** Carnes aceitas para alimentar e domar um animal hostil capturado na gaiola. */
@@ -294,7 +298,7 @@ export function alimentarAnimalNaGaiola(
       ok: false,
       gaiola,
       inv,
-      mensagem: 'Este animal não precisa de doma — apenas animais hostis de médio porte viram pet.',
+      mensagem: 'Este animal não pode ser domado na gaiola — apenas lobo, javali, crocodilo e raposa viram pet.',
     };
   }
   if (gaiola.domado || gaiola.diasAlimentado >= metaDias) {

@@ -259,7 +259,8 @@ export class TochaPrimeiraPessoa {
       e.scale.setScalar(Math.max(0.01, 1 - q));
       e.visible = q < 0.95;
     });
-    const tremor = 1.05 + Math.sin(t * 13) * 0.18 + Math.sin(t * 31) * 0.1;
+    // Tremulação suave e natural (evita efeito de lâmpada piscando nas paredes da caverna)
+    const tremor = 1.05 + Math.sin(t * 5.2) * 0.045 + Math.sin(t * 11.7) * 0.02;
     this.luzTocha.intensity = tremor * 0.7;
     return tremor;
   }

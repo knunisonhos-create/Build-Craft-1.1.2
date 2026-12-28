@@ -235,7 +235,7 @@ const DEFINICOES_BASE: DefinicaoTileBase[] = [
   { id: 'pinheiro_anao', nome: 'Pinheiro-anão', cor: '#5d6e5e', corLateral: '#4a4152', altura: 0.08, andavel: true, detalhe: 'agulhas', categoria: 'Vegetação', prop: 'pinheiro', densidadeProp: 0.48, corProp: '#3d5e4d', escalaProp: 0.68 },
   { id: 'cristal_roxo', nome: 'Rocha púrpura', cor: '#7d6296', corLateral: '#554169', altura: 0.26, andavel: true, detalhe: 'rocha_veios', categoria: 'Especiais' },
   { id: 'veio_de_minerio', nome: 'Veio de minério', cor: '#615370', corLateral: '#443952', altura: 0.24, andavel: true, detalhe: 'minerio', categoria: 'Especiais', prop: 'veio_minerio', densidadeProp: 0.88, corProp: '#887294', escalaProp: 1.05 },
-  { id: 'caverna_entrada', nome: 'Entrada de caverna', cor: '#3c3147', corLateral: '#292030', altura: 0.24, andavel: false, detalhe: 'caverna', categoria: 'Especiais', prop: 'pedra_grande', densidadeProp: 0.72, corProp: '#4a3b5c', escalaProp: 1.05 },
+  { id: 'caverna_entrada', nome: 'Entrada de caverna', cor: '#7f848c', corLateral: '#5e636b', altura: 0.24, andavel: false, detalhe: 'caverna', categoria: 'Especiais', prop: 'pedra_grande', densidadeProp: 0.72, corProp: '#858a92', escalaProp: 1.05 },
   { id: 'mirante_plano', nome: 'Mirante plano', cor: '#837091', corLateral: '#5e4e6b', altura: 0.14, andavel: true, detalhe: 'liso', categoria: 'Especiais' },
   { id: 'neve_no_pico', nome: 'Neve no pico', cor: '#e5e6f0', corLateral: '#867896', altura: 0.42, andavel: true, detalhe: 'neve', categoria: 'Especiais' },
   { id: 'gelo_de_altitude', nome: 'Gelo de altitude', cor: '#c3d0e6', corLateral: '#736f8c', altura: 0.36, andavel: true, detalhe: 'gelo', categoria: 'Especiais' },
@@ -276,6 +276,7 @@ const DEFINICOES_BASE: DefinicaoTileBase[] = [
   { id: 'floresta_sombria_cipos', nome: 'Mata sombria com cipós', cor: '#182118', corLateral: '#110f10', altura: 0.08, andavel: false, detalhe: 'trepadeiras', categoria: 'Árvores', prop: 'arvore_sombria_cipo', densidadeProp: 0.86, corProp: '#192c1b', escalaProp: 1.26 },
   { id: 'clareira_arvore_seca', nome: 'Árvore seca em terra negra', cor: '#23201e', corLateral: '#171413', altura: 0.02, andavel: false, detalhe: 'grao', categoria: 'Árvores', prop: 'arvore_seca', densidadeProp: 0.85, corProp: '#2e2622', escalaProp: 1.12 },
   { id: 'arvore_seca_isolada', nome: 'Árvore seca', cor: '#7d7058', corLateral: '#5e523e', altura: 0.02, andavel: false, detalhe: 'grao', categoria: 'Árvores', prop: 'arvore_seca', densidadeProp: 0.56, corProp: '#72695e', escalaProp: 1.05 },
+  { id: 'estrada_pedra_cinza', nome: 'Estrada de pedra cinza', cor: '#8e939a', corLateral: '#696e75', altura: 0.0, andavel: true, detalhe: 'trilha', categoria: 'Especiais' },
 ];
 
 /** Lista ordenada de todos os tiles, indexada por tile.indice. */

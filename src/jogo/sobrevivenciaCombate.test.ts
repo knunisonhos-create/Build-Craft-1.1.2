@@ -25,7 +25,9 @@ import {
   registrarToqueEsquiva,
   sanitizarPosicaoEAlturaCriatura,
   soltarPuxadaArco,
+  sortearPontoFugaAleatorio,
 } from '../render/combateLogica';
+import { CATALOGO_CRIATURAS } from '../render/criaturas/catalogo';
 import {
   aplicarComidaSobrevivencia,
   aplicarSonoSobrevivencia,
@@ -338,6 +340,57 @@ describe('combateLogica — estamina, exaustão, arco, bandos e colisão de arma
     assert.equal(recuperado.correndo, true);
     assert.equal(recuperado.vel, VEL_MOV_CORRER);
     assert.equal(recuperado.esgotouCorrida, false);
+  });
+
+  it('montado a cavalo corre na velocidade de corrida sem gastar energia mesmo com energia baixa', () => {
+    const montariaCorrendo = avaliarMovimentoEnergiaTerreno({
+      naAgua: false,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: true,
+      energia: 0.2,
+      dt: 1,
+      exaustoCorrida: true,
+      modoMontaria: true,
+    });
+    assert.equal(montariaCorrendo.correndo, true);
+    assert.equal(montariaCorrendo.vel, VEL_MOV_CORRER);
+    assert.equal(montariaCorrendo.gastandoEnergia, false);
+    assert.equal(montariaCorrendo.energia, 0.2);
+    assert.equal(montariaCorrendo.esgotouCorrida, false);
+
+    const montariaNaAgua = avaliarMovimentoEnergiaTerreno({
+      naAgua: true,
+      emInclinacao3: false,
+      emInclinacao4: false,
+      tentandoMover: true,
+      querCorrer: true,
+      energia: 50,
+      dt: 1,
+      modoMontaria: true,
+    });
+    assert.equal(montariaNaAgua.correndo, false);
+    assert.equal(montariaNaAgua.vel, VEL_MOV_MUITO_LENTO);
+    assert.equal(montariaNaAgua.gastandoEnergia, true);
+  });
+
+  it('monstro_neves possui dobro de tamanho, vida e força e aldeão atacado sorteia fuga em qualquer direção', () => {
+    const snow = CATALOGO_CRIATURAS.monstro_neves;
+    assert.equal(snow.escala, 2.36);
+    assert.equal(snow.vida, 250);
+    assert.equal(snow.dano, 24);
+
+    const pNorte = sortearPontoFugaAleatorio(10, 20, 14, () => 0);
+    assert.ok(Math.abs((10 - pNorte.origemX) - 14) < 1e-6);
+    assert.ok(Math.abs(20 - pNorte.origemZ) < 1e-6);
+
+    const pOposto = sortearPontoFugaAleatorio(10, 20, 14, () => 0.5);
+    assert.ok(Math.abs((10 - pOposto.origemX) + 14) < 1e-6);
+    assert.ok(Math.abs(20 - pOposto.origemZ) < 1e-6);
+
+    const pDiag = sortearPontoFugaAleatorio(10, 20, 14, () => 0.25);
+    assert.ok(Math.abs((20 - pDiag.origemZ) - 14) < 1e-6);
   });
 });
 

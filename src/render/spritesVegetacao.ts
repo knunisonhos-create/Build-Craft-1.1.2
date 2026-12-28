@@ -103,13 +103,10 @@ export function criarMaterialSpriteVegetacao(
   uniforms: UniformsVentoSprite,
   cacheKey: string,
   usarAtlasPorInstancia = false,
-): THREE.MeshStandardMaterial {
-  const mat = new THREE.MeshStandardMaterial({
+): THREE.MeshLambertMaterial {
+  const mat = new THREE.MeshLambertMaterial({
     map,
     color: '#ffffff',
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
     alphaTest: 0.45,
     side: THREE.DoubleSide,
   });

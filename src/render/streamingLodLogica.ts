@@ -47,14 +47,13 @@ export function calcularLimitesLod(
   modoVooAtivo: boolean,
 ): LimitesLod {
   if (modoVooAtivo) {
-    const limLod1 = Math.min(8, Math.max(4, raioRender * 0.62));
-    const limLod2 = Math.min(14, Math.max(limLod1 + 3, raioRender));
+    const limLod1 = Math.min(4, Math.max(2.5, raioRender * 0.45));
+    const limLod2 = Math.min(9, Math.max(limLod1 + 2.5, raioRender * 0.85));
     return { limLod1, limLod2 };
   }
-  return {
-    limLod1: raioEfetivo * 0.62,
-    limLod2: raioEfetivo * 0.88,
-  };
+  const limLod1 = Math.min(4, Math.max(2.5, raioEfetivo * 0.48));
+  const limLod2 = Math.max(limLod1 + 1.5, raioEfetivo * 0.78);
+  return { limLod1, limLod2 };
 }
 
 /** Retorna o LOD geométrico puro pela distância, sem histerese. */

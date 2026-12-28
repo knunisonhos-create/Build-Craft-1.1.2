@@ -33,6 +33,8 @@ export interface OpcoesPathfinder {
   raioChegada?: number;
   /** Raio máximo (em tiles) para procurar tile livre quando o destino cai sobre obstáculo. */
   raioBuscaDestino?: number;
+  /** Orçamento global por frame para evitar múltiplos A* pesados no mesmo quadro. */
+  orcamento?: { restante: number; prazoMs?: number };
 }
 
 export interface ResultadoCaminho {
@@ -410,17 +412,23 @@ export function proximoWaypointAgente(
       (podeRecalcular || Math.hypot(destinoX - estado.destinoX, destinoZ - estado.destinoZ) > 0.6));
 
   if (precisa) {
-    const res = encontrarCaminhoTiles(x, z, destinoX, destinoZ, consulta, opcoes);
-    estado.pontos = res.pontos;
-    estado.indice = 0;
-    estado.destinoX = destinoX;
-    estado.destinoZ = destinoZ;
-    estado.calculadoEm = tempo;
-    estado.alcancou = res.alcancou;
-    while (estado.indice < estado.pontos.length) {
-      const p = estado.pontos[estado.indice];
-      if (Math.hypot(p.x - x, p.z - z) < raioChegada) estado.indice++;
-      else break;
+    const orc = opcoes?.orcamento;
+    const dentroOrcamento =
+      !orc || (orc.restante > 0 && (orc.prazoMs === undefined || performance.now() < orc.prazoMs));
+    if (dentroOrcamento) {
+      if (orc) orc.restante--;
+      const res = encontrarCaminhoTiles(x, z, destinoX, destinoZ, consulta, opcoes);
+      estado.pontos = res.pontos;
+      estado.indice = 0;
+      estado.destinoX = destinoX;
+      estado.destinoZ = destinoZ;
+      estado.calculadoEm = tempo;
+      estado.alcancou = res.alcancou;
+      while (estado.indice < estado.pontos.length) {
+        const p = estado.pontos[estado.indice];
+        if (Math.hypot(p.x - x, p.z - z) < raioChegada) estado.indice++;
+        else break;
+      }
     }
   }
 

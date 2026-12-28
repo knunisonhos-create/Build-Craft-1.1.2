@@ -1859,6 +1859,10 @@ export function construirMalhaChunk(
 
         if (temCavernaChunk && planoCavernas) {
           const celCav = obterCelulaCaverna(planoCavernas, gx, gz);
+          const vSul = obterCelulaCaverna(planoCavernas, gx, gz + 1);
+          const vLeste = obterCelulaCaverna(planoCavernas, gx + 1, gz);
+          const vNorte = obterCelulaCaverna(planoCavernas, gx, gz - 1);
+          const vOeste = obterCelulaCaverna(planoCavernas, gx - 1, gz);
           if (celCav?.temTeto) {
             const cSW = calcularCantoCaverna(planoCavernas, gx, gz + 1, celCav)[1];
             const cSE = calcularCantoCaverna(planoCavernas, gx + 1, gz + 1, celCav)[1];
@@ -1866,10 +1870,6 @@ export function construirMalhaChunk(
             const cNW = calcularCantoCaverna(planoCavernas, gx, gz, celCav)[1];
             // Só corta a saia acima do teto em faces que dão para o túnel coberto ou para a rampa aberta de entrada.
             // Contra células sólidas (ROCHA/exterior), preserva a saia completa até o solo para impedir fendas para o vazio!
-            const vSul = obterCelulaCaverna(planoCavernas, gx, gz + 1);
-            const vLeste = obterCelulaCaverna(planoCavernas, gx + 1, gz);
-            const vNorte = obterCelulaCaverna(planoCavernas, gx, gz - 1);
-            const vOeste = obterCelulaCaverna(planoCavernas, gx - 1, gz);
             if (vSul?.temTeto || vSul?.ehAcessoExterior) {
               baseSulA = Math.max(baseSulA, cSW);
               baseSulB = Math.max(baseSulB, cSE);
@@ -1885,6 +1885,25 @@ export function construirMalhaChunk(
             if (vOeste?.temTeto || vOeste?.ehAcessoExterior) {
               baseOesteA = Math.max(baseOesteA, cNW);
               baseOesteB = Math.max(baseOesteB, cSW);
+            }
+          } else {
+            // Para células sólidas (ROCHA/encosta) ao lado do túnel coberto, encerra a parede da montanha
+            // na altura do teto da caverna para nunca sobrepor/causar Z-fighting com as paredes cinzas internas.
+            if (vSul?.temTeto) {
+              baseSulA = Math.max(baseSulA, calcularCantoCaverna(planoCavernas, gx, gz + 1, vSul)[1]);
+              baseSulB = Math.max(baseSulB, calcularCantoCaverna(planoCavernas, gx + 1, gz + 1, vSul)[1]);
+            }
+            if (vLeste?.temTeto) {
+              baseLesteA = Math.max(baseLesteA, calcularCantoCaverna(planoCavernas, gx + 1, gz + 1, vLeste)[1]);
+              baseLesteB = Math.max(baseLesteB, calcularCantoCaverna(planoCavernas, gx + 1, gz, vLeste)[1]);
+            }
+            if (vNorte?.temTeto) {
+              baseNorteA = Math.max(baseNorteA, calcularCantoCaverna(planoCavernas, gx + 1, gz, vNorte)[1]);
+              baseNorteB = Math.max(baseNorteB, calcularCantoCaverna(planoCavernas, gx, gz, vNorte)[1]);
+            }
+            if (vOeste?.temTeto) {
+              baseOesteA = Math.max(baseOesteA, calcularCantoCaverna(planoCavernas, gx, gz, vOeste)[1]);
+              baseOesteB = Math.max(baseOesteB, calcularCantoCaverna(planoCavernas, gx, gz + 1, vOeste)[1]);
             }
           }
         }

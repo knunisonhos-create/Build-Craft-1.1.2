@@ -6,6 +6,7 @@ import { gerarChunk, obterCentroIlhaInicial, obterOuCriarContextoMundo, obterPla
 import {
   ENTRADA_CAVERNA_U,
   NOME_TEMA_INIMIGO_CAVERNA,
+  PREFIXO_BAU_CAVERNA,
   SPAWN_DIST_ENTRADA_CAVERNA,
   calcularFatorEscuridaoCaverna,
   calcularFatorEscuridaoCavernaPosicao,
@@ -16,6 +17,7 @@ import {
   type TemaInimigoCaverna,
   type TipoInimigoCaverna,
 } from './cavernas';
+import { gerarLootBauCaverna, POOL_LOOT_POR_TIER } from '../../jogo/vilarejoRuinasLogica';
 import { validarPesoObjeto3D } from '../../render/guardaPesoObjetos';
 
 function paramsComSeed(seed: string): ParametrosGeracao {
@@ -141,10 +143,14 @@ test('malha 3D dos chunks da caverna abre portal, emite veios em lotes e respeit
   const celEnt = obterCelulaCaverna(plano, c.entradaGx, c.entradaGz);
   assert.ok(celEnt && celEnt.temTeto);
 
-  // Verifica presença de minérios da caverna nos lotes de props dos chunks interceptados
+  // Verifica presença de minérios da caverna principal nos lotes de props dos chunks interceptados
+  const minCxC = Math.floor(c.minGxTotal / TAMANHO_CHUNK);
+  const maxCxC = Math.floor(c.maxGxTotal / TAMANHO_CHUNK);
+  const minCzC = Math.floor(c.minGzTotal / TAMANHO_CHUNK);
+  const maxCzC = Math.floor(c.maxGzTotal / TAMANHO_CHUNK);
   let totalVeiosNosChunks = 0;
-  for (let cz = plano.minCz; cz <= plano.maxCz; cz++) {
-    for (let cx = plano.minCx; cx <= plano.maxCx; cx++) {
+  for (let cz = minCzC; cz <= maxCzC; cz++) {
+    for (let cx = minCxC; cx <= maxCxC; cx++) {
       const r = gerarChunk(cx, cz, p.seed, 1, p);
       for (const lp of r.lotesProps) {
         if (
@@ -400,6 +406,48 @@ test('escuridão contínua na entrada evita piscada e cada caverna tem um único
       qtdFraco > qtdForte,
       `Temas fracos (${qtdFraco}) deveriam ter mais inimigos que temas fortes (${qtdForte})`,
     );
+  }
+});
+
+test('espalha cerca de 100 cavernas sem sobreposição com baú no fim da câmara profunda e raridade por profundidade', () => {
+  const p = { ...PARAMETROS_PADRAO };
+  const ctx = obterOuCriarContextoMundo(p.seed, p);
+  const plano = obterPlanoCavernasMundo(ctx, p);
+  const cavs = plano.cavernas;
+
+  assert.ok(cavs.length >= 85 && cavs.length <= 105, `Esperava ~100 cavernas espalhadas, obteve ${cavs.length}`);
+
+  const profs = new Set<number>();
+  for (let i = 0; i < cavs.length; i++) {
+    const c = cavs[i];
+    profs.add(c.profundidade);
+    assert.ok(c.bau.bauId.startsWith(PREFIXO_BAU_CAVERNA));
+    const celBau = obterCelulaCaverna(plano, c.bau.gx, c.bau.gz);
+    assert.ok(celBau && celBau.ehAndavel && celBau.temTeto, `Baú da caverna ${c.id} precisa estar dentro da câmara coberta`);
+
+    for (let j = i + 1; j < cavs.length; j++) {
+      const d = cavs[j];
+      const sep =
+        c.maxGxTotal < d.minGxTotal ||
+        d.maxGxTotal < c.minGxTotal ||
+        c.maxGzTotal < d.minGzTotal ||
+        d.maxGzTotal < c.minGzTotal;
+      assert.equal(sep, true, `Cavernas ${c.id} e ${d.id} não podem se sobrepor`);
+    }
+  }
+
+  assert.equal(profs.size, 4, `Esperava presença das 4 profundidades (1..4), obteve ${[...profs].join(',')}`);
+
+  // Verifica que o baú escala quantidade e inclui item garantido da profundidade exata
+  const pool4Ids = new Set(POOL_LOOT_POR_TIER[4].map((x) => x.id));
+  const pool1Ids = new Set(POOL_LOOT_POR_TIER[1].map((x) => x.id));
+  for (let s = 1; s <= 12; s++) {
+    const loot1 = gerarLootBauCaverna(1, s * 131).filter(Boolean);
+    const loot4 = gerarLootBauCaverna(4, s * 131).filter(Boolean);
+    assert.ok(loot1.length >= 2 && loot1.length <= 3, `Profundidade 1 esperava 2..3 itens, obteve ${loot1.length}`);
+    assert.ok(loot4.length >= 5 && loot4.length <= 7, `Profundidade 4 esperava 5..7 itens, obteve ${loot4.length}`);
+    assert.ok(loot1.some((slot) => pool1Ids.has(slot!.itemId)), 'Profundidade 1 deve conter item do tier 1');
+    assert.ok(loot4.some((slot) => pool4Ids.has(slot!.itemId)), 'Profundidade 4 (Abissal) deve conter item raro do tier 4');
   }
 });
 

@@ -64,10 +64,14 @@ import {
   type PlanoCristaisSombriosMundo,
 } from './cristaisSombriosMundo';
 import {
+  CAVERNA_CENTRO_V,
   ENTRADA_CAVERNA_U,
   chunkInterceptaCaverna,
   gerarPlanoCavernasMundo,
+  obterCavernaNaCelula,
+  obterCavernasNoChunk,
   obterCelulaCaverna,
+  obterInfoEstradaEntradaCaverna,
   type PlanoCavernasMundo,
 } from './cavernas';
 
@@ -116,8 +120,7 @@ interface CacheIndicesTiles {
   idxRioCongelado: number;
   idxOasisAgua: number;
   idxLava: number;
-  idxRochaRoxaLisa: number;
-  idxCascalhoRoxo: number;
+  idxEstradaPedraCinza: number;
 }
 
 let cacheIdxTiles: CacheIndicesTiles | null = null;
@@ -151,8 +154,7 @@ function obterCacheIndicesTiles(): CacheIndicesTiles {
     idxRioCongelado: indiceTile('rio_congelado'),
     idxOasisAgua: indiceTile('oasis_agua_rasa'),
     idxLava: indiceTile('lava_vulcanica'),
-    idxRochaRoxaLisa: indiceTile('rocha_roxa_lisa'),
-    idxCascalhoRoxo: indiceTile('cascalho_roxo'),
+    idxEstradaPedraCinza: indiceTile('estrada_pedra_cinza'),
   };
   return cacheIdxTiles;
 }
@@ -720,10 +722,9 @@ export function gerarDadosChunkPuro(
   // - Acesso externo esculpido em rampa suave contínua sem degraus bruscos nem varanda saliente.
   // - Portal recuado dentro da rocha natural (zero caixa artificial brotando na encosta).
   const planoCavernas = obterPlanoCavernasMundo(ctx, parametros);
-  const chunkTemCaverna = chunkInterceptaCaverna(planoCavernas, cx, cz);
-  const cavPrincipal = planoCavernas.cavernaPrincipal;
-  if (chunkTemCaverna && cavPrincipal) {
-    const pisoPortalLajes = Math.round(cavPrincipal.entradaY / ALTURA_LAJE);
+  const cavernasNoChunk = obterCavernasNoChunk(planoCavernas, cx, cz);
+  const chunkTemCaverna = cavernasNoChunk.length > 0 || chunkInterceptaCaverna(planoCavernas, cx, cz);
+  if (chunkTemCaverna) {
     for (let lz = 0; lz < dim; lz++) {
       const gz = origemZ + lz;
       const row = lz * dim;
@@ -733,14 +734,12 @@ export function gerarDadosChunkPuro(
         if (!ehTerra[idx]) continue;
         const cel = obterCelulaCaverna(planoCavernas, gx, gz);
         if (cel?.ehAcessoExterior) {
-          // Mistura suave longitudinal (u=0 -> chão natural, u=ENTRADA_CAVERNA_U -> piso do portal)
-          // e lateral mais ampla para manter boca aberta sem formar poço estreito
-          const tLong = smoothstep(0, ENTRADA_CAVERNA_U - 1, cel.localU);
-          const distBordaV = Math.abs(cel.localV - 21);
-          const tLat = distBordaV <= 2.2 ? 1.0 : 1.0 - smoothstep(2.2, 4.4, distBordaV);
-          const tBlend = clamp(tLong * tLat, 0, 1);
-          const alvo = Math.max(1, Math.round(lerp(lajes[idx], cel.pisoLajes, tBlend)));
-          lajes[idx] = alvo;
+          // Corredor central (v = 20..23) nivelado exatamente em cel.pisoLajes para impedir lombadas/bloqueios;
+          // ombros externos suavizam para o terreno natural.
+          const distCentroV = Math.abs(cel.localV - (CAVERNA_CENTRO_V + 0.5));
+          const tLat = distCentroV <= 1.8 ? 1.0 : 1.0 - smoothstep(1.8, 4.0, distCentroV);
+          const tBlend = clamp(tLat, 0, 1);
+          lajes[idx] = Math.max(1, Math.round(lerp(lajes[idx], cel.pisoLajes, tBlend)));
           mascaraEscarpa[idx] = 0;
           continue;
         }
@@ -752,22 +751,37 @@ export function gerarDadosChunkPuro(
           }
           continue;
         }
-        // Abre levemente o corredor externo imediatamente antes da rampa (u = -4..-1) se houver morro bloqueando a visão
-        const du = (gx - cavPrincipal.origemGx) * cavPrincipal.dirX + (gz - cavPrincipal.origemGz) * cavPrincipal.dirZ;
-        const dv = (gx - cavPrincipal.origemGx) * cavPrincipal.perpX + (gz - cavPrincipal.origemGz) * cavPrincipal.perpZ;
-        if (du >= -4 && du < 0 && Math.abs(dv - 21) <= 3.5) {
-          const tFrente = smoothstep(-4, 0, du);
-          const tLatF = 1 - smoothstep(1.8, 3.6, Math.abs(dv - 21));
-          const maxPermitido = pisoPortalLajes + 4;
-          if (lajes[idx] > maxPermitido) {
-            lajes[idx] = Math.round(lerp(lajes[idx], maxPermitido, tFrente * tLatF));
-          }
+        const est = obterInfoEstradaEntradaCaverna(planoCavernas, gx, gz);
+        if (est) {
+          const tEst = est.ehLeito ? 1.0 : 0.55;
+          lajes[idx] = Math.max(1, Math.round(lerp(lajes[idx], est.lajeAlvo, tEst)));
+          mascaraEscarpa[idx] = 0;
           continue;
         }
         // VEDAÇÃO PERIMETRAL OBRIGATÓRIA: toda célula sólida (ROCHA/borda) vizinha a uma célula coberta da caverna
         // (exceto no cone aberto de acesso externo u < ENTRADA_CAVERNA_U) fica acima do teto vizinho.
         // Isso elimina 100% dos portais flutuantes e buracos abertos na parede dando para o vazio do mapa!
-        if (du < ENTRADA_CAVERNA_U && Math.abs(dv - 21) <= 3.2) continue;
+        let noConeAcesso = false;
+        for (let ci = 0; ci < cavernasNoChunk.length; ci++) {
+          const cavC = cavernasNoChunk[ci];
+          const du = (gx - cavC.origemGx) * cavC.dirX + (gz - cavC.origemGz) * cavC.dirZ;
+          const dv = (gx - cavC.origemGx) * cavC.perpX + (gz - cavC.origemGz) * cavC.perpZ;
+          if (du >= -2 && du < ENTRADA_CAVERNA_U && Math.abs(dv - (CAVERNA_CENTRO_V + 0.5)) <= 3.2) {
+            noConeAcesso = true;
+            break;
+          }
+        }
+        if (!noConeAcesso) {
+          const cavCel = obterCavernaNaCelula(planoCavernas, gx, gz);
+          if (cavCel) {
+            const du = (gx - cavCel.origemGx) * cavCel.dirX + (gz - cavCel.origemGz) * cavCel.dirZ;
+            const dv = (gx - cavCel.origemGx) * cavCel.perpX + (gz - cavCel.origemGz) * cavCel.perpZ;
+            if (du < ENTRADA_CAVERNA_U && Math.abs(dv - (CAVERNA_CENTRO_V + 0.5)) <= 3.2) {
+              noConeAcesso = true;
+            }
+          }
+        }
+        if (noConeAcesso) continue;
         let minCasca = 0;
         for (let dz = -2; dz <= 2; dz++) {
           for (let dx = -2; dx <= 2; dx++) {
@@ -1442,6 +1456,48 @@ export function gerarDadosChunkPuro(
     }
   }
 
+  // Garante estrada e rampa de entrada da caverna secas e desobstruídas após a hidrologia
+  if (chunkTemCaverna) {
+    for (let lz = 0; lz < dim; lz++) {
+      const gz = origemZ + lz;
+      const row = lz * dim;
+      for (let lx = 0; lx < dim; lx++) {
+        const gx = origemX + lx;
+        const idx = row + lx;
+        if (!ehTerra[idx]) continue;
+        const cel = obterCelulaCaverna(planoCavernas, gx, gz);
+        if (cel?.ehAcessoExterior) {
+          const tinhaAgua = hidro.tipoAgua[idx] !== AGUA_NENHUMA;
+          if (tinhaAgua) {
+            hidro.tipoAgua[idx] = AGUA_NENHUMA;
+            hidro.aguaLajes[idx] = 0;
+            hidro.ehNascente[idx] = 0;
+            hidro.ehAnelNascente[idx] = 0;
+            hidro.ehPatamarAgua[idx] = 0;
+          }
+          const distCentroV = Math.abs(cel.localV - (CAVERNA_CENTRO_V + 0.5));
+          if (tinhaAgua || distCentroV <= 1.8) {
+            lajes[idx] = Math.max(1, cel.pisoLajes);
+            mascaraEscarpa[idx] = 0;
+          }
+          continue;
+        }
+        const est = obterInfoEstradaEntradaCaverna(planoCavernas, gx, gz);
+        if (est?.ehLeito) {
+          if (hidro.tipoAgua[idx] !== AGUA_NENHUMA) {
+            hidro.tipoAgua[idx] = AGUA_NENHUMA;
+            hidro.aguaLajes[idx] = 0;
+            hidro.ehNascente[idx] = 0;
+            hidro.ehAnelNascente[idx] = 0;
+            hidro.ehPatamarAgua[idx] = 0;
+          }
+          lajes[idx] = Math.max(1, est.lajeAlvo);
+          mascaraEscarpa[idx] = 0;
+        }
+      }
+    }
+  }
+
   // Atualiza altitude normalizada após escavação de leitos de rios/lagoas e elevação do anel de nascentes
   for (let i = 0; i < n; i++) {
     if (!ehTerra[i]) continue;
@@ -1500,8 +1556,7 @@ export function gerarDadosChunkPuro(
     idxRioCongelado,
     idxOasisAgua,
     idxLava,
-    idxRochaRoxaLisa,
-    idxCascalhoRoxo,
+    idxEstradaPedraCinza,
   } = obterCacheIndicesTiles();
 
   const candidatas: Array<{ tileIdx: number; peso: number }> = [];
@@ -1713,14 +1768,17 @@ export function gerarDadosChunkPuro(
         const gx = origemX + lx;
         const i = row + lx;
         if (!ehTerra[i] || hidro.tipoAgua[i] !== AGUA_NENHUMA) continue;
+        const est = obterInfoEstradaEntradaCaverna(planoCavernas, gx, gz);
+        if (est?.ehLeito) {
+          tile[i] = idxEstradaPedraCinza;
+          continue;
+        }
         const cel = obterCelulaCaverna(planoCavernas, gx, gz);
         if (cel?.ehAcessoExterior) {
-          // Mantém a transição mineral suave do chão da montanha até a boca do portal
-          const distCentroV = Math.abs(cel.localV - 21);
-          if (cel.localU >= ENTRADA_CAVERNA_U - 2 && distCentroV <= 2) {
-            tile[i] = idxRochaRoxaLisa;
-          } else if (cel.localU >= ENTRADA_CAVERNA_U - 5 && distCentroV <= 2) {
-            tile[i] = idxCascalhoRoxo;
+          // Mantém a estrada de pedra cinza contínua até a boca do portal
+          const distCentroV = Math.abs(cel.localV - (CAVERNA_CENTRO_V + 0.5));
+          if (distCentroV <= 2.0) {
+            tile[i] = idxEstradaPedraCinza;
           }
         }
       }

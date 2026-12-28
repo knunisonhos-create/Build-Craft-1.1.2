@@ -18,7 +18,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const rib=(r,g,b)=>M((x,y)=>{let v=n(9);if(x%8<2)v-=30;if(x%8==4)v+=16;if(x%8==4&&y%8==3)return[232,222,170];return[r+v,g+v,b+v*.6]},3);
 const green=rib(72,132,62),deep=rib(54,106,54);
 const thorn=M((x,y)=>{const v=n(10);return[236+v,224+v,170+v]});
@@ -132,7 +132,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b)=>M((x,y)=>{let v=n(10)+((x%4==0||y%4==0)?-16:0);if(rnd()<.05)v+=26;return[r+v,g+v,b+v*.6]});
 const skin=tone(82,114,58),dark=tone(44,68,42),belly=tone(204,194,124);
 const tooth=M((x,y)=>{const v=n(8);return[240+v,234+v,212+v]});
@@ -245,7 +245,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const fur=M((x,y)=>{let v=n(12)+((x*7+(y>>2))%5==0?-18:0);if(rnd()<.03)v+=26;return[104+v,72+v*.8,50+v*.6]});
 const darkFur=M((x,y)=>{const v=n(12)+(x%3==0?-10:0);return[56+v,40+v*.7,32+v*.6]});
 const pink=M((x,y)=>{const v=n(9);return[176+v,112+v*.8,104+v*.7]});
@@ -361,7 +361,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const skin=M((x,y)=>{let v=n(16);if(rnd()<.05)v-=34;if(rnd()<.03)v+=22;return[88+v,142+v*1.1,58+v*.6]});
 const dark=M((x,y)=>{const v=n(10);return[52+v,92+v,38+v*.5]});
 const leather=M((x,y)=>{let v=n(13)+(y%3)*3;let c=[116+v,74+v*.7,42+v*.5];if(y==3&&x%4<2)c=[170+v,130+v,84];return c},6,{side:T.DoubleSide});
@@ -505,7 +505,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const skin=M((x,y)=>{let v=n(14);const bl=Math.sin(x*.393+Math.sin(y*.3)*1.6)*Math.sin(y*.42+x*.196);if(rnd()<.05)v-=28;if(rnd()<.04)v+=30;if(bl>.62)return[54+v*.6,104+v*.7,176+v*.9];if(bl>.28)return[70+v*.6,122+v*.7,190+v*.9];if(bl>.08)return[124+v*.8,192+v*.9,112+v*.7];return[88+v,142+v*1.1,58+v*.6]});
 const dark=M((x,y)=>{const v=n(10);return[48+v,88+v,50+v]});
 const leather=M((x,y)=>{let v=n(13)+(y%3)*3;let c=[116+v,74+v*.7,42+v*.5];if(y==3&&x%4<2)c=[170+v,130+v,84];return c},6,{side:T.DoubleSide});
@@ -659,7 +659,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 // penas: ruído com fiapos escuros e falhas claras
 const fur=(r,g,b)=>M((x,y)=>{let v=n(9)+(((x*3+y*5)%9==0)?-18:0);if(rnd()<.07)v+=20;return[r+v,g+v*.9,b+v*.8]});
 const feather=fur(76,66,72),pale=fur(166,156,148);
@@ -821,7 +821,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const blot=(a,b,o)=>M((x,y)=>{const q=Math.sin(x*.393+Math.sin(y*.39)*2)*Math.sin(y*.393+x*.196),v=n(14),c=q>.25?b:a;return[c[0]+v,c[1]+v,c[2]+v*.6]},3,o);
 const mud=blot([82,68,44],[72,100,46]),deep=blot([58,48,34],[50,72,36]),moss=blot([86,124,42],[122,150,54]);
 const vine=blot([54,92,40],[78,116,46]);
@@ -930,7 +930,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(R,G,B_,o)=>M((x,y)=>{let v=n(9)+((x*5+(y>>2))%7==0?-18:0);if(rnd()<.04)v+=14;return[R+v,G+v,B_+v*.6]},3,o);
 const mud=tone(222,230,240),deep=tone(104,132,166),moss=tone(240,244,250),vine=tone(200,214,232);
 const claw=tone(70,82,104),cap=tone(150,214,244,{transparent:true,opacity:.85});
@@ -1045,7 +1045,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial({map:tex(fn,rep),flatShading:true,shininess:0,specular:0});cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial({map:tex(fn,rep),flatShading:true});cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const tone=(r,g,b,a,rep)=>M(()=>{let v=n(a);if(rnd()<.05)v-=26;if(rnd()<.025)v+=20;return[r+v,g+v,b+v*.6]},rep);
 const skin=tone(84,134,52,11),dark=tone(54,94,38,10),belly=tone(130,160,78,9);
 const leather=tone(104,68,40,13),bone=tone(226,216,180,8),iron=tone(124,128,134,16),black=tone(18,16,10,4);
@@ -1121,8 +1121,18 @@ for(let k=0;k<6;k++){const a=k*Math.PI/3,y=k%2?.62:.69,c=Math.cos(a),s=Math.sin(
   bar(club,V(c*.11,y,s*.11),V(c*.22,y,s*.22),.03,0,iron)}
 bar(club,V(0,-.17,0),V(0,-.13,0),.065,.065,leather);
 
+// pedra usada apenas quando o Troll se abaixa para arrancar do chão e arremessar
+const rockMat = M((x, y) => { const v = n(14) + ((x + y) % 3 === 0 ? -12 : 0); return [124 + v, 122 + v, 114 + v]; });
+const rockGeo = new T.DodecahedronGeometry(0.18, 0);
+const rockMesh = new T.Mesh(rockGeo, rockMat);
+rockMesh.position.set(0, -0.14, 0.08);
+rockMesh.visible = false;
+rockMesh.userData.naoMesclar = true;
+B.handL.add(rockMesh);
+
 // ---------- animação ----------
 let mode='idle';
+let throwStart: number | null = null;
 const rx=(name,v)=>B[name].rotation.x=v;
 function tick(t){
   for(const k in B)if(k!='root')B[k].rotation.set(0,0,0);
@@ -1133,6 +1143,10 @@ function tick(t){
   B.shoulderL.rotation.set(-.3,0,.18);B.shoulderR.rotation.set(-.3,0,-.18);
   rx('elbowL',-.35);rx('elbowR',-.6);rx('club',1.9);
   B.earL.rotation.z=Math.max(0,Math.sin(t*2.7))*.12;B.earR.rotation.z=-B.earL.rotation.z;
+  if(mode!='arremesso'){
+    throwStart=null;
+    rockMesh.visible=false;
+  }
   if(mode=='walk'){
     const a=t*3.6,s=Math.sin(a);
     hips.position.y=.6+Math.abs(Math.cos(a))*.04;hips.rotation.z=s*.09;B.chest.rotation.y=-s*.14;
@@ -1153,6 +1167,28 @@ function tick(t){
     hips.position.y=k(.62,.63,.54);
     const c=Math.acos(Math.min(1,(hips.position.y-.12)/.5));
     for(const s of['L','R']){rx('thigh'+s,-c);rx('shin'+s,2*c);rx('foot'+s,-c)}
+  }else if(mode=='arremesso'){
+    // Troll se abaixa (0..0.35), arranca pedra do chão (0.35..0.52), ergue e arremessa (0.52..0.74)
+    if(throwStart===null) throwStart=t;
+    const p=Math.min(1,Math.max(0,(t-throwStart)/1.8));
+    hips.position.y=key(p,[[0,.62],[.28,.24],[.42,.28],[.58,.63],[.76,.56],[1,.62]]);
+    const c=Math.acos(Math.max(-1,Math.min(1,(hips.position.y-.12)/.5)));
+    for(const s of['L','R']){rx('thigh'+s,-c);rx('shin'+s,2*c);rx('foot'+s,-c)}
+    rx('spine',key(p,[[0,.2],[.28,.78],[.42,.68],[.58,.08],[.74,.48],[1,.2]]));
+    rx('chest',key(p,[[0,.26],[.28,.55],[.42,.45],[.58,.05],[.74,.32],[1,.26]]));
+    B.spine.rotation.y=key(p,[[0,0],[.35,.15],[.58,.45],[.74,-.45],[1,0]]);
+    B.chest.rotation.y=key(p,[[0,0],[.35,.15],[.58,.48],[.74,-.5],[1,0]]);
+    rx('shoulderL',key(p,[[0,-.3],[.28,-1.18],[.42,-1.05],[.58,-2.5],[.74,-.55],[1,-.3]]));
+    rx('elbowL',key(p,[[0,-.35],[.28,-.05],[.42,-.25],[.58,-.55],[.74,-.08],[1,-.35]]));
+    B.shoulderL.rotation.z=key(p,[[0,.18],[.35,.06],[.58,.55],[.74,-.1],[1,.18]]);
+    rx('shoulderR',key(p,[[0,-.3],[.35,.1],[.58,.25],[.74,-.45],[1,-.3]]));
+    rx('jaw',key(p,[[0,.08],[.35,.32],[.58,.6],[.74,.42],[1,.08]]));
+    const segurandoPedra = p >= 0.32 && p < 0.72;
+    rockMesh.visible = segurandoPedra;
+    if (segurandoPedra) {
+      const sPedra = p < 0.45 ? 0.35 + ((p - 0.32) / 0.13) * 0.65 : 1.0;
+      rockMesh.scale.setScalar(sPedra);
+    }
   }
 }
   aplicarSombrasCriatura(root, usarSombras);
@@ -1172,7 +1208,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="escorp_m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="escorp_m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const shell=(r,g,b)=>M((x,y)=>{let v=n(9)+((x%5==0||y%5==0)?-18:0);if(rnd()<.05)v+=22;return[r+v,g+v*.85,b+v*.6]});
 const sand=shell(206,158,88),rust=shell(158,100,50),dark=shell(70,46,30);
 const eyeMat=(()=>{const k="escorp_eye";let bm=cache.cache.get(k);if(!bm){bm=new T.MeshBasicMaterial({color:0x120c08});cache.cache.set(k,bm);cache.materiais.push(bm);}return bm;})();
@@ -1290,7 +1326,7 @@ const n=a=>(rnd()-.5)*2*a;
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="verme_m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k="verme_m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const hide=(r,g,b)=>M((x,y)=>{let v=n(9)+(((x*3+y*2)%7==0)?-16:0);if(rnd()<.06)v+=20;return[r+v,g+v*.85,b+v*.65]});
 const skinA=hide(184,150,104),skinB=hide(140,108,74),flesh=hide(156,96,72);
 const bone=M((x,y)=>{const v=n(8)+(y%6==0?-14:0);return[70+v,54+v,46+v]});

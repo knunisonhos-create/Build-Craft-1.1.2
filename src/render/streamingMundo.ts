@@ -238,9 +238,9 @@ export class StreamingMundo {
   readonly grupoAgua = new THREE.Group();
   private meshHorizonte: THREE.Mesh | null = null;
   private meshPlanoFundo: THREE.Mesh | null = null;
-  private matHorizonte: THREE.MeshStandardMaterial;
+  private matHorizonte: THREE.MeshLambertMaterial;
 
-  private readonly matTerreno: THREE.MeshStandardMaterial;
+  private readonly matTerreno: THREE.MeshLambertMaterial;
   private readonly matAgua: THREE.ShaderMaterial;
   private readonly workers: Worker[] = [];
   private readonly workerOcupado: boolean[] = [];
@@ -458,7 +458,7 @@ export class StreamingMundo {
   private readonly edicoesCache = new Map<string, EdicaoTileSalva[]>();
 
   constructor(
-    matTerreno: THREE.MeshStandardMaterial,
+    matTerreno: THREE.MeshLambertMaterial,
     matAgua: THREE.ShaderMaterial,
     private readonly criarGrupoProps?: (
       lotes: LotePropInstancias[],
@@ -496,11 +496,8 @@ export class StreamingMundo {
   ) {
     this.matTerreno = matTerreno;
     this.matAgua = matAgua;
-    this.matHorizonte = new THREE.MeshStandardMaterial({
+    this.matHorizonte = new THREE.MeshLambertMaterial({
       vertexColors: true,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
     });
     this.grupo.add(this.grupoTerreno);
     this.grupo.add(this.grupoAgua);
@@ -589,7 +586,7 @@ export class StreamingMundo {
 
     this.parametros = { ...parametros };
     this.seedAtual = parametros.seed;
-    this.raioRender = limitarRaioChunks(parametros.raioRenderChunks ?? 15);
+    this.raioRender = limitarRaioChunks(parametros.raioRenderChunks ?? 8);
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(parametros.uploadsPorFrame ?? 2)));
     this.usarSombras = usarSombras;
     this.offsetMundoX = offsetCenaX;
@@ -1881,6 +1878,8 @@ export class StreamingMundo {
         this.geometriasVivas++;
       }
       if (novaMalhaAgua) {
+        novaMalhaAgua.matrixAutoUpdate = false;
+        novaMalhaAgua.updateMatrix();
         this.grupoAgua.add(novaMalhaAgua);
         this.geometriasVivas++;
       }
@@ -1902,6 +1901,10 @@ export class StreamingMundo {
         entrada.settleOffsetInicial = OFFSET_SETTLE_ENTRADA_BLOCOS;
         this.chunksEmSettle.add(entrada);
       } else {
+        if (novaMalhaTerreno) {
+          novaMalhaTerreno.matrixAutoUpdate = false;
+          novaMalhaTerreno.updateMatrix();
+        }
         entrada.settleInicioMs = 0;
         entrada.settleOffsetInicial = 0;
         this.chunksEmSettle.delete(entrada);
@@ -2137,6 +2140,8 @@ export class StreamingMundo {
         );
         entrada.malhaTerreno.position.y = offsetY;
         if (offsetY === 0) {
+          entrada.malhaTerreno.matrixAutoUpdate = false;
+          entrada.malhaTerreno.updateMatrix();
           entrada.settleInicioMs = 0;
           this.chunksEmSettle.delete(entrada);
           this.horizonteSujo = true;
