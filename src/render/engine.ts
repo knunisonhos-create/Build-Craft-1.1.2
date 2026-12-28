@@ -824,10 +824,11 @@ function criarMaterialTerreno(
       )
       .replace(
         '#include <lights_fragment_maps>',
+        `float iblTerreno = clamp(mix(0.14, 0.68, ehNeveGelo) + maskChuvaTerreno * 0.34 * (1.0 - ehNeveGelo) + ehRochaOuLado * 0.04, 0.0, 0.85) * (1.0 - uUsarDebug);\n` +
         THREE.ShaderChunk.lights_fragment_maps
           .replace(
             'irradiance += getIBLIrradiance( geometryNormal );',
-            'float iblTerreno = clamp(mix(0.14, 0.68, ehNeveGelo) + maskChuvaTerreno * 0.34 * (1.0 - ehNeveGelo) + ehRochaOuLado * 0.04, 0.0, 0.85) * (1.0 - uUsarDebug);\n          irradiance += getIBLIrradiance( geometryNormal ) * iblTerreno;',
+            'irradiance += getIBLIrradiance( geometryNormal ) * iblTerreno;',
           )
           .replace(
             'radiance += iblRadiance;',
