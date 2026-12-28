@@ -23,6 +23,7 @@ import {
   criarGeometriaTopTileVazia,
   obterGeometriaTopTileMapa,
 } from '../gen/relevoSuperficie';
+import { calcularFatorEscuridaoCavernaPosicao } from '../gen/mundo/cavernas';
 import {
   AGUA_FOZ,
   AGUA_LAGOA,
@@ -31,7 +32,7 @@ import {
   AGUA_OASIS,
   AGUA_RIO,
 } from '../gen/rios';
-import { clamp } from '../gen/ruido';
+import { clamp, lerp } from '../gen/ruido';
 import {
   ALTURA_AGUA_MAR,
   ALTURA_LAJE,
@@ -609,6 +610,8 @@ function criarMaterialTerreno(
     roughness: 1.0,
     metalness: 0.0,
     envMapIntensity: 0.65,
+    // Garante que tetos e paredes internas de caverna bloqueiem luz solar mesmo com faces simples
+    shadowSide: THREE.DoubleSide,
   });
   void bumpMap;
 
@@ -1045,6 +1048,15 @@ export class EngineIlha {
   private fogNearAntesSubmerso = 96;
   private fogFarAntesSubmerso = 420;
   private readonly corNeblinaSubmerso = new THREE.Color('#0b4f82');
+  private escuridaoCavernaAtual = 0;
+  private fogCavernaAtivo = false;
+  private fogNearAntesCaverna = 96;
+  private fogFarAntesCaverna = 420;
+  private readonly corNeblinaCaverna = new THREE.Color('#05050a');
+  private readonly corFundoCaverna = new THREE.Color('#040408');
+  private readonly corHemiCeuCaverna = new THREE.Color('#23293b');
+  private readonly corHemiSoloCaverna = new THREE.Color('#0b0c12');
+  private readonly corAmbCaverna = new THREE.Color('#141724');
   private inputBloqueadoUI = false;
   private ultimoSpawnTile: [number, number] | null = null;
   private readonly particulas: SistemaParticulas;
@@ -1357,6 +1369,20 @@ export class EngineIlha {
           this.streaming.obterAmostraBordaGlobal(gx + this.origemJanelaX, gz + this.origemJanelaZ),
         onResolverColisao3D: (x, z, footY, alturaJogador, raioJogador) =>
           this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alturaJogador, raioJogador),
+        onConsultarCaverna: (sx, footY, sz) =>
+          this.streaming.consultarCavernaGlobal(sx - this.offsetCenaX, footY, sz - this.offsetCenaZ),
+        onResolverMovimentoCaverna: (candX, candZ, oldX, oldZ, footY, alturaJogador, raioJogador) => {
+          const [wx, wz] = this.streaming.resolverMovimentoCavernaGlobal(
+            candX - this.offsetCenaX,
+            candZ - this.offsetCenaZ,
+            oldX - this.offsetCenaX,
+            oldZ - this.offsetCenaZ,
+            footY,
+            alturaJogador,
+            raioJogador,
+          );
+          return [wx + this.offsetCenaX, wz + this.offsetCenaZ];
+        },
         onObterTopoObjeto3D: (x, z, footY, raioJogador) =>
           this.colisaoProps.obterTopoSobPonto(x, z, footY, raioJogador),
         onConsultarEscadaParede: (x, footY, z, dirFrenteX, dirFrenteZ) =>
@@ -1701,6 +1727,26 @@ export class EngineIlha {
     this.coberturaGrama.resetarAreasSemGrama();
     this.recursosChao.resetarAreasSemRecursos();
     this.nodosColeta.resetarAreasBloqueadas();
+    const planoCavInicial = this.streaming.obterPlanoCavernas();
+    const cavIni = planoCavInicial?.cavernaPrincipal;
+    if (cavIni) {
+      const aproxGx = cavIni.entradaGx - cavIni.dirX * 12;
+      const aproxGz = cavIni.entradaGz - cavIni.dirZ * 12;
+      const entMinX = Math.min(aproxGx, cavIni.acessoGx, cavIni.entradaGx) - 4.0 + offsetCenaX;
+      const entMaxX = Math.max(aproxGx, cavIni.acessoGx, cavIni.entradaGx) + 4.0 + offsetCenaX;
+      const entMinZ = Math.min(aproxGz, cavIni.acessoGz, cavIni.entradaGz) - 4.0 + offsetCenaZ;
+      const entMaxZ = Math.max(aproxGz, cavIni.acessoGz, cavIni.entradaGz) + 4.0 + offsetCenaZ;
+      this.coberturaGrama.registrarAreaSemGrama(entMinX, entMaxX, entMinZ, entMaxZ, 'caverna_entrada');
+      this.recursosChao.registrarZonasSemRecursos([
+        { id: 'caverna_entrada', tipo: 'caixa', minX: entMinX, maxX: entMaxX, minZ: entMinZ, maxZ: entMaxZ },
+      ]);
+    }
+    this.escuridaoCavernaAtual = 0;
+    if (this.fogCavernaAtivo && this.scene.fog instanceof THREE.Fog) {
+      this.scene.fog.near = this.fogNearAntesCaverna;
+      this.scene.fog.far = this.fogFarAntesCaverna;
+    }
+    this.fogCavernaAtivo = false;
     this.nodosColeta.limpar();
     this.golpesPendentes = [];
     this.ataquesCorpoACorpoPendentes = [];
@@ -5200,7 +5246,7 @@ export class EngineIlha {
     return Math.max(ALTURA_AGUA_MAR + 0.02, elevacao + ALTURA_LAJE * 0.5);
   }
 
-  private amostrarMundoCriatura(sx: number, sz: number): InfoAmostraMundoCriatura | null {
+  private amostrarMundoCriatura(sx: number, sz: number, yRef?: number): InfoAmostraMundoCriatura | null {
     if (!Number.isFinite(sx) || !Number.isFinite(sz)) return null;
     const wx = sx - this.offsetCenaX;
     const wz = sz - this.offsetCenaZ;
@@ -5211,6 +5257,17 @@ export class EngineIlha {
       wz > MUNDO_MAX_Z - 6
     ) {
       return null;
+    }
+    if (yRef !== undefined) {
+      const cav = this.streaming.consultarCavernaGlobal(wx, yRef, wz);
+      if (cav?.emCaverna) {
+        return {
+          altura: cav.pisoY,
+          ehAgua: false,
+          biomaId: 'montanha',
+          tileId: 'rocha_roxa_lisa',
+        };
+      }
     }
     const m = this.mapaAtual;
     if (m) {
@@ -5627,6 +5684,11 @@ export class EngineIlha {
       mundoX: this.vila.centroX - this.offsetCenaX,
       mundoZ: this.vila.centroZ - this.offsetCenaZ,
     };
+  }
+
+  /** Retorna o plano global determinístico de cavernas do mundo atual. */
+  obterPlanoCavernas() {
+    return this.streaming.obterPlanoCavernas();
   }
 
   private obterVilaPorId(vilaId: string): VilaHexagonal | null {
@@ -6817,16 +6879,33 @@ export class EngineIlha {
             m.parametros,
           ).melhor
         : null;
-      const zonasEvitar = costaAncora
-        ? [
-            {
-              gx: costaAncora.x - this.origemJanelaX - 0.5,
-              gz: costaAncora.z - this.origemJanelaZ - 0.5,
-              raioMin: 108,
-            },
-          ]
-        : undefined;
-      const localVila = escolherLocalVila(m, campGx, campGz, zonasEvitar);
+      const zonasEvitar: Array<{ gx: number; gz: number; raioMin: number }> = [];
+      if (costaAncora) {
+        zonasEvitar.push({
+          gx: costaAncora.x - this.origemJanelaX - 0.5,
+          gz: costaAncora.z - this.origemJanelaZ - 0.5,
+          raioMin: 108,
+        });
+      }
+      const cavEvitar = this.streaming.obterPlanoCavernas()?.cavernaPrincipal;
+      if (cavEvitar) {
+        zonasEvitar.push({
+          gx: (cavEvitar.minGx + cavEvitar.maxGx) * 0.5 - this.origemJanelaX,
+          gz: (cavEvitar.minGz + cavEvitar.maxGz) * 0.5 - this.origemJanelaZ,
+          raioMin: 46,
+        });
+        zonasEvitar.push({
+          gx: cavEvitar.entradaGx - this.origemJanelaX,
+          gz: cavEvitar.entradaGz - this.origemJanelaZ,
+          raioMin: 36,
+        });
+      }
+      const localVila = escolherLocalVila(
+        m,
+        campGx,
+        campGz,
+        zonasEvitar.length > 0 ? zonasEvitar : undefined,
+      );
       melhorX = localVila.cenaX;
       melhorZ = localVila.cenaZ;
       altVila = localVila.alturaBase;
@@ -6996,6 +7075,10 @@ export class EngineIlha {
     const resolverColisao = (x: number, z: number, footY: number, alt: number, raio: number) =>
       this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio);
     this.criaturas.popularAldeia(this.vila, amostrar, usarSombras);
+    const cavPop = this.streaming.obterPlanoCavernas()?.cavernaPrincipal;
+    if (cavPop) {
+      this.criaturas.popularCaverna(cavPop, this.offsetCenaX, this.offsetCenaZ, usarSombras);
+    }
     this.criaturas.prePopularArredores({
       dt: 0.016,
       tempo: this.tempoAcumulado,
@@ -7243,8 +7326,29 @@ export class EngineIlha {
     if (!m) return [spawnGx, spawnGz];
     const yaw = this.cameraFP.yaw;
 
+    const cavIni = this.streaming.obterPlanoCavernas()?.cavernaPrincipal;
+    let baseGx = spawnGx;
+    let baseGz = spawnGz;
+    let yawCamp = yaw;
+    if (cavIni) {
+      const entLx = cavIni.entradaGx - this.origemJanelaX;
+      const entLz = cavIni.entradaGz - this.origemJanelaZ;
+      if (Math.hypot(baseGx - entLx, baseGz - entLz) < 18) {
+        // Desloca o ponto de busca do acampamento para fora/lateral da entrada da caverna
+        baseGx = Math.max(
+          14,
+          Math.min(m.tamanho - 15, Math.round(entLx - cavIni.dirX * 22 + cavIni.perpX * 16)),
+        );
+        baseGz = Math.max(
+          14,
+          Math.min(m.tamanho - 15, Math.round(entLz - cavIni.dirZ * 22 + cavIni.perpZ * 16)),
+        );
+        yawCamp = yaw + Math.PI;
+      }
+    }
+
     // Escolhe local 100% seco e suave em todo o raio do acampamento (13 tiles) antes de aplanar
-    const localCamp = escolherLocalAcampamento(m, spawnGx, spawnGz, yaw);
+    const localCamp = escolherLocalAcampamento(m, baseGx, baseGz, yawCamp);
     const campX = localCamp.cenaX;
     const campZ = localCamp.cenaZ;
     const altCamp = Math.max(0.5, localCamp.alturaBase);
@@ -7283,6 +7387,7 @@ export class EngineIlha {
     this.ultimoSpawnTile = [gx, gz];
     this.jogadorMorto = false;
     let yawAlvo = yawOpcional;
+    let pitchAlvo: number | undefined;
     if (
       yawAlvo === undefined &&
       this.modoJogo &&
@@ -7299,8 +7404,23 @@ export class EngineIlha {
         const spawnMundoZ = gz + this.origemJanelaZ + 0.5;
         yawAlvo = Math.atan2(-(costa.x - spawnMundoX), -(costa.z - spawnMundoZ));
       }
+    } else if (
+      this.modoJogo &&
+      this.mapaAtual?.parametros.iniciarNaEntradaCaverna
+    ) {
+      const cavSpawn = this.streaming.obterPlanoCavernas()?.cavernaPrincipal;
+      if (cavSpawn) {
+        if (yawAlvo === undefined) {
+          yawAlvo = Math.atan2(-cavSpawn.dirX, -cavSpawn.dirZ);
+        }
+        const entLx = cavSpawn.entradaGx - this.origemJanelaX;
+        const entLz = cavSpawn.entradaGz - this.origemJanelaZ;
+        if (Math.hypot(gx - entLx, gz - entLz) <= 14) {
+          pitchAlvo = 0.04;
+        }
+      }
     }
-    this.cameraFP.posicionarNoTile(gx, gz, yawAlvo);
+    this.cameraFP.posicionarNoTile(gx, gz, yawAlvo, pitchAlvo);
     let campGx = this.fallbackSpawnAcampamento?.gx ?? gx;
     let campGz = this.fallbackSpawnAcampamento?.gz ?? gz;
     let aplanou = false;
@@ -7589,9 +7709,24 @@ export class EngineIlha {
     this.renderer.toneMappingExposure = this.ceu.estado.exposicao;
 
     // Sistema de mergulho: filtro azul subaquático + 10s de ar + afogamento
-    if (emFP && !this.jogadorMorto) {
+    // Nunca aciona mergulho/afogamento dentro da caverna coberta (mesmo sob rios/lagos da montanha)
+    let dentroCavernaCoberta = false;
+    let footYCavFrame = 0;
+    if (emFP) {
+      footYCavFrame = this.cameraFP.posicao.y - 1.65;
+      const camPosCavCheck = this.cameraFP.camera.position;
+      const resCavCheck = this.streaming.consultarCavernaGlobal(
+        camPosCavCheck.x - this.offsetCenaX,
+        footYCavFrame,
+        camPosCavCheck.z - this.offsetCenaZ,
+      );
+      dentroCavernaCoberta = Boolean(
+        resCavCheck?.emCaverna && resCavCheck.temTeto && !resCavCheck.ehAcessoExterior,
+      );
+    }
+    if (emFP && !this.jogadorMorto && !dentroCavernaCoberta) {
       const camPos = this.cameraFP.camera.position;
-      const amCam = this.amostrarMundoCriatura(camPos.x, camPos.z);
+      const amCam = this.amostrarMundoCriatura(camPos.x, camPos.z, footYCavFrame);
       const ehGeloCam = amCam?.tileId === 'rio_congelado';
       const ehLavaCam = Boolean(amCam?.tileId?.includes('lava'));
       const voandoAgora = this.cameraFP.estaVoando();
@@ -7630,6 +7765,11 @@ export class EngineIlha {
 
     if (this.scene.fog instanceof THREE.Fog) {
       if (emFP && this.estadoMergulho.submerso) {
+        if (this.fogCavernaAtivo) {
+          this.scene.fog.near = this.fogNearAntesCaverna;
+          this.scene.fog.far = this.fogFarAntesCaverna;
+          this.fogCavernaAtivo = false;
+        }
         if (!this.fogSubmersoAtivo) {
           this.fogNearAntesSubmerso = this.scene.fog.near;
           this.fogFarAntesSubmerso = this.scene.fog.far;
@@ -7645,6 +7785,55 @@ export class EngineIlha {
       }
     }
 
+    // Escuridão noturna total dentro da caverna (contínua pela posição estável do corpo — zero piscada na boca)
+    let alvoEscuridaoCav = 0;
+    if (emFP) {
+      const planoCavLuz = this.streaming.obterPlanoCavernas();
+      const footYCav = this.cameraFP.posicao.y - 1.65;
+      alvoEscuridaoCav = calcularFatorEscuridaoCavernaPosicao(
+        planoCavLuz,
+        this.cameraFP.posicao.x - this.offsetCenaX,
+        footYCav,
+        this.cameraFP.posicao.z - this.offsetCenaZ,
+      );
+    }
+    const taxaCav = 1 - Math.exp(-Math.max(0.01, dt) * 4.2);
+    this.escuridaoCavernaAtual += (alvoEscuridaoCav - this.escuridaoCavernaAtual) * taxaCav;
+    if (this.escuridaoCavernaAtual < 0.002 && alvoEscuridaoCav === 0) {
+      this.escuridaoCavernaAtual = 0;
+    }
+    const eCav = this.escuridaoCavernaAtual;
+    if (eCav > 0) {
+      // Corta sol, luar e rim direcionais completamente dentro da montanha
+      this.ceu.sol.intensity *= 1 - eCav;
+      this.ceu.rim.intensity *= 1 - eCav;
+      // Iluminação residual alinhada com a noite real do jogo (ceuLogica.ts): escura, mas legível
+      this.ceu.hemisferio.intensity = lerp(this.ceu.hemisferio.intensity, 0.24, eCav);
+      this.ceu.hemisferio.color.lerp(this.corHemiCeuCaverna, eCav);
+      this.ceu.hemisferio.groundColor.lerp(this.corHemiSoloCaverna, eCav);
+      this.ceu.ambiente.intensity = lerp(this.ceu.ambiente.intensity, 0.18, eCav);
+      this.ceu.ambiente.color.lerp(this.corAmbCaverna, eCav);
+      this.scene.environmentIntensity = lerp(this.scene.environmentIntensity, 0.06, eCav);
+      this.renderer.toneMappingExposure = lerp(this.renderer.toneMappingExposure, 0.88, eCav);
+      if (this.scene.background instanceof THREE.Color) {
+        this.scene.background.lerp(this.corFundoCaverna, eCav);
+      }
+      if (this.scene.fog instanceof THREE.Fog && !this.fogSubmersoAtivo) {
+        if (!this.fogCavernaAtivo) {
+          this.fogNearAntesCaverna = this.scene.fog.near;
+          this.fogFarAntesCaverna = this.scene.fog.far;
+          this.fogCavernaAtivo = true;
+        }
+        this.scene.fog.color.lerp(this.corNeblinaCaverna, eCav);
+        this.scene.fog.near = lerp(this.fogNearAntesCaverna, 4.5, eCav);
+        this.scene.fog.far = lerp(this.fogFarAntesCaverna, 34, eCav);
+      }
+    } else if (this.fogCavernaAtivo && this.scene.fog instanceof THREE.Fog && !this.fogSubmersoAtivo) {
+      this.scene.fog.near = this.fogNearAntesCaverna;
+      this.scene.fog.far = this.fogFarAntesCaverna;
+      this.fogCavernaAtivo = false;
+    }
+
     // Sincroniza uniforms de água e terreno
     this.uniformsAgua.uTempo.value = this.tempoAcumulado;
     this.uniformsAgua.uAnimar.value = animar ? 1 : 0;
@@ -7653,7 +7842,11 @@ export class EngineIlha {
     this.uniformsAgua.uCorSol.value.copy(this.ceu.estado.corSol);
     this.uniformsAgua.uCorCeu.value.copy(this.ceu.estado.corCeu);
     this.uniformsAgua.uCorNeblina.value.copy(
-      this.fogSubmersoAtivo ? this.corNeblinaSubmerso : this.ceu.estado.corNeblina,
+      this.fogSubmersoAtivo
+        ? this.corNeblinaSubmerso
+        : this.scene.fog instanceof THREE.Fog
+          ? this.scene.fog.color
+          : this.ceu.estado.corNeblina,
     );
     this.uniformsAgua.uBrilhoSol.value = this.ceu.estado.brilhoAgua;
 
@@ -7930,7 +8123,17 @@ export class EngineIlha {
           centroX: this.acampamento.centroX,
           centroZ: this.acampamento.centroZ,
         },
-        amostrarMundo: (x, z) => this.amostrarMundoCriatura(x, z),
+        amostrarMundo: (x, z, yRef) => this.amostrarMundoCriatura(x, z, yRef),
+        estaBloqueadoCaverna: (sx, sz, yRef) => {
+          const cav = this.streaming.consultarCavernaGlobal(
+            sx - this.offsetCenaX,
+            yRef,
+            sz - this.offsetCenaZ,
+          );
+          if (!cav) return false;
+          // Dentro do volume vertical da caverna, células ROCHA são intransponíveis
+          return !cav.andavel && yRef < cav.tetoY - 0.15;
+        },
         resolverColisao: (x, z, footY, alt, raio) =>
           this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio),
         onDanoJogador: (d, f) => this.aplicarDanoJogadorSeNaoImune(d, f),
@@ -8096,6 +8299,10 @@ export class EngineIlha {
         const borda = Math.min(1, (z.z + 8 - d) / (z.z * 0.28 + 8));
         intensidadeChuvaFrame = Math.max(intensidadeChuvaFrame, borda * z.w);
       }
+    }
+    // Não chove dentro da caverna coberta
+    if (dentroCavernaCoberta || this.escuridaoCavernaAtual > 0.35) {
+      intensidadeChuvaFrame *= Math.max(0, 1 - this.escuridaoCavernaAtual * 2.2);
     }
     const alvoYChuva = emFP ? this.cameraFP.posicao.y : 4.0;
     this.chuva.atualizar(
@@ -8346,6 +8553,12 @@ export class EngineIlha {
           this.luzTochaMundo.visible = true;
           this.luzTochaMundo.intensity =
             INTENSIDADE_LUZ_TOCHA_MUNDO * (this.luzGuiaAtiva ? 0.95 : 0.72);
+        } else if (this.cameraFP.obterEstadoCaverna() !== 'superficie' && !this.jogadorMorto) {
+          this.cameraFP.camera.getWorldPosition(this.luzTochaMundo.position);
+          this.luzTochaMundo.position.y += 0.25;
+          this.luzTochaMundo.color.setHex(0xbcd4f0);
+          this.luzTochaMundo.visible = true;
+          this.luzTochaMundo.intensity = 1.95;
         } else if (arcoAtivoFP || !this.tochaMaoEsquerdaAtiva) {
           this.luzTochaMundo.intensity = 0;
           this.luzTochaMundo.visible = false;

@@ -13,6 +13,7 @@ import { LISTA_BIOMAS } from '../dados/biomas';
 import type { AcampamentoBandidosPlanejado } from '../jogo/acampamentoBandidosLogica';
 import type { CasaNecromantePlanejada } from '../jogo/casaNecromanteLogica';
 import type { InfoCidadeMapa } from '../jogo/distribuicaoCidadesMundo';
+import type { CavernaPlanejada } from '../gen/mundo/cavernas';
 import {
   ehCriaturaNoturna,
   ehMonstroForte,
@@ -136,7 +137,8 @@ export interface ContextoAtualizacaoCriaturas {
   outraVila?: VilaHexagonal;
   vilasExtras?: Array<{ id: string; vila: VilaHexagonal }>;
   acampamento?: { ativo: boolean; centroX: number; centroZ: number };
-  amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null;
+  amostrarMundo: (sx: number, sz: number, yRef?: number) => InfoAmostraMundoCriatura | null;
+  estaBloqueadoCaverna?: (sx: number, sz: number, yRef: number) => boolean;
   resolverColisao?: (
     x: number,
     z: number,
@@ -311,6 +313,8 @@ interface EntidadeAtiva {
   ehGuardaEstaticoCidade?: boolean;
   ehVendedorCidade?: boolean;
   ehEsqueletoCidade?: boolean;
+  ehCriaturaCaverna?: boolean;
+  cavernaId?: string;
   cidadeId?: string;
   cidadeNome?: string;
   cidadeCentroX?: number;
@@ -472,6 +476,7 @@ export class GerenciadorCriaturas {
   private outraVilaPopulada = false;
   private vilasPopuladasSet = new Set<string>();
   private readonly cidadesPopuladasSet = new Set<string>();
+  private readonly cavernasPopuladasSet = new Set<string>();
   private readonly cidadesSeguras: Array<{ cidadeId: string; x: number; z: number; raio: number }> = [];
   private mortosNpcChavesPorVila = new Map<string, Set<string>>();
   private furiaVilaId: string | null = null;
@@ -760,6 +765,7 @@ export class GerenciadorCriaturas {
     this.outraVilaPopulada = false;
     this.vilasPopuladasSet.clear();
     this.cidadesPopuladasSet.clear();
+    this.cavernasPopuladasSet.clear();
     this.casasNecromantePopuladas.clear();
     this.casasNecromanteHostis.clear();
     this.acampamentosBandidosPopulados.clear();
@@ -2314,8 +2320,8 @@ export class GerenciadorCriaturas {
       if (!e.ehAldeia) {
         const dxJ = e.x - ctx.jogadorX;
         const dzJ = e.z - ctx.jogadorZ;
-        if (e.ehEsqueletoCidade) {
-          // Esqueletos da 4ª cidade especial nunca desaparecem por horário de dia
+        if (e.ehEsqueletoCidade || e.ehCriaturaCaverna) {
+          // Esqueletos da 4ª cidade especial e inimigos residentes das cavernas nunca desaparecem por horário de dia
           if (dxJ * dxJ + dzJ * dzJ > 260 * 260) {
             this.removerEntidade(i);
             continue;
@@ -2501,7 +2507,7 @@ export class GerenciadorCriaturas {
         e.ultSoloX = e.x;
         e.ultSoloZ = e.z;
       } else {
-        const amostra = ctx.amostrarMundo(e.x, e.z);
+        const amostra = ctx.amostrarMundo(e.x, e.z, e.ySoloCache);
         const centroVisual = e.centroCorpoY * this.obterEscalaEfetiva(e);
 
         if (amostra && Number.isFinite(amostra.altura) && amostra.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
@@ -2543,7 +2549,7 @@ export class GerenciadorCriaturas {
           e.knockX = san.knockX;
           e.knockZ = san.knockZ;
           e.ySoloCache = san.ySoloCache;
-          const amRec = ctx.amostrarMundo(e.x, e.z);
+          const amRec = ctx.amostrarMundo(e.x, e.z, e.ySoloCache);
           if (amRec && Number.isFinite(amRec.altura) && amRec.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
             e.y = amRec.altura;
             e.ySoloCache = amRec.altura;
@@ -2692,7 +2698,10 @@ export class GerenciadorCriaturas {
           if (ctx.resolverColisao) {
             [ax, az] = ctx.resolverColisao(ax, az, a.ySoloCache, a.alturaCorpo * a.def.escala, a.raioCorpo);
           }
-          const amA = ctx.amostrarMundo(ax, az);
+          if (ctx.estaBloqueadoCaverna?.(ax, az, a.ySoloCache)) {
+            continue;
+          }
+          const amA = ctx.amostrarMundo(ax, az, a.ySoloCache);
           if (amA && Number.isFinite(amA.altura) && amA.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
             a.x = ax;
             a.z = az;
@@ -2763,7 +2772,10 @@ export class GerenciadorCriaturas {
       if (ctx.resolverColisao) {
         [cx, cz] = ctx.resolverColisao(cx, cz, e.ySoloCache, alturaFisica, e.raioCorpo);
       }
-      const am = ctx.amostrarMundo(cx, cz);
+      if (ctx.estaBloqueadoCaverna?.(cx, cz, e.ySoloCache)) {
+        return { x: cx, z: cz, moveu: 0, bloqueouBarranco: true };
+      }
+      const am = ctx.amostrarMundo(cx, cz, e.ySoloCache);
       if (!am || !Number.isFinite(am.altura) || am.altura < LIMITE_QUEDA_ABISMO_CRIATURA) {
         return null;
       }
@@ -2873,7 +2885,10 @@ export class GerenciadorCriaturas {
         if (this.impedirMonstroNaMuretaVila(e, cx, cz, cAtual).bloqueado) {
           return true;
         }
-        const am = cAtual.amostrarMundo(cx, cz);
+        if (cAtual.estaBloqueadoCaverna?.(cx, cz, e.ySoloCache)) {
+          return true;
+        }
+        const am = cAtual.amostrarMundo(cx, cz, e.ySoloCache);
         if (!am) return true;
         if (cAtual.resolverColisao) {
           const [rx, rz] = cAtual.resolverColisao(cx, cz, am.altura, alturaConsulta, raioConsulta);
@@ -2882,7 +2897,7 @@ export class GerenciadorCriaturas {
         return false;
       },
       altura: (tx, tz) => {
-        const am = nova.ctx.amostrarMundo(tx + 0.5, tz + 0.5);
+        const am = nova.ctx.amostrarMundo(tx + 0.5, tz + 0.5, e.ySoloCache);
         if (!am) return null;
         return am.ehAgua && am.alturaAgua !== undefined
           ? Math.max(am.altura, am.alturaAgua)
@@ -2934,8 +2949,11 @@ export class GerenciadorCriaturas {
 
       const tx = prevX + dirX * distTeste;
       const tz = prevZ + dirZ * distTeste;
-      const amTeste = ctx.amostrarMundo(tx, tz);
+      const amTeste = ctx.amostrarMundo(tx, tz, e.ySoloCache);
       if (!amTeste || !Number.isFinite(amTeste.altura) || amTeste.altura < LIMITE_QUEDA_ABISMO_CRIATURA) {
+        continue;
+      }
+      if (ctx.estaBloqueadoCaverna?.(tx, tz, e.ySoloCache)) {
         continue;
       }
       // Bloqueia apenas escalar paredão vertical; permite atravessar água e cair de penhascos
@@ -2951,7 +2969,7 @@ export class GerenciadorCriaturas {
       if (ctx.resolverColisao) {
         [nx, nz] = ctx.resolverColisao(nx, nz, e.ySoloCache, e.alturaCorpo * e.def.escala, e.raioCorpo);
       }
-      const amFinal = ctx.amostrarMundo(nx, nz);
+      const amFinal = ctx.amostrarMundo(nx, nz, e.ySoloCache);
       if (!amFinal) {
         continue;
       }
@@ -4223,6 +4241,45 @@ export class GerenciadorCriaturas {
       ent.origemZ = c.portaZ;
       ent.yaw = c.yaw;
     }
+  }
+
+  /**
+   * Popula os inimigos residentes de uma caverna (lobos, esqueletos, lobisomens,
+   * slimes e slimes sombrios) nos pontos determinísticos das 4 salas internas.
+   */
+  popularCaverna(
+    caverna: CavernaPlanejada,
+    offsetCenaX: number,
+    offsetCenaZ: number,
+    usarSombras: boolean,
+  ): number {
+    if (!caverna || !caverna.inimigos || caverna.inimigos.length === 0) return 0;
+    if (this.cavernasPopuladasSet.has(caverna.id)) return 0;
+    this.cavernasPopuladasSet.add(caverna.id);
+
+    let criados = 0;
+    for (let i = 0; i < caverna.inimigos.length; i++) {
+      const sp = caverna.inimigos[i];
+      const sx = sp.gx + offsetCenaX;
+      const sz = sp.gz + offsetCenaZ;
+      const ent = this.criarEntidade(sp.tipo, sx, sz, sp.pisoY, false, usarSombras);
+      ent.ehCriaturaCaverna = true;
+      ent.cavernaId = caverna.id;
+      ent.y = sp.pisoY;
+      ent.ySoloCache = sp.pisoY;
+      ent.origemX = sx;
+      ent.origemZ = sz;
+      ent.alvoX = sx;
+      ent.alvoZ = sz;
+      ent.ultSecoX = sx;
+      ent.ultSecoZ = sz;
+      ent.ultSoloX = sx;
+      ent.ultSoloZ = sz;
+      ent.yaw = Math.random() * Math.PI * 2;
+      ent.inst.root.position.set(sx, sp.pisoY, sz);
+      criados++;
+    }
+    return criados;
   }
 
   /**

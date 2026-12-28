@@ -33,7 +33,12 @@ import {
   type TipoProp,
 } from '../tipos';
 import { construirMalhaChunk } from '../render/malhaChunks';
-import { criarContextoGeracaoMundo, gerarDadosChunkPuro, type ContextoGeracaoMundo } from './mundo/alturaChunk';
+import {
+  criarContextoGeracaoMundo,
+  gerarDadosChunkPuro,
+  obterPlanoCavernasMundo,
+  type ContextoGeracaoMundo,
+} from './mundo/alturaChunk';
 import { avaliarBiomaAncoras, refinarClimaEBiomaComRelevo } from './mundo/biomasIlha';
 import { obterCandidatosCidadeCosteiraMundo } from './mundo/cidadeCosteiraSpawn';
 import { avaliarEnvelopeMacroRapido } from './mundo/envelope';
@@ -42,7 +47,7 @@ import { AGUA_MAR } from './rios';
 import { clamp, hashSeed } from './ruido';
 
 export type { ContextoGeracaoMundo } from './mundo/alturaChunk';
-export { criarContextoGeracaoMundo } from './mundo/alturaChunk';
+export { criarContextoGeracaoMundo, obterPlanoCavernasMundo } from './mundo/alturaChunk';
 
 function agoraMs(): number {
   return typeof performance !== 'undefined' ? performance.now() : Date.now();
@@ -93,12 +98,15 @@ export function gerarChunk(
   const dados = gerarDadosChunkPuro(cx, cz, lod, parametros, ctx);
 
   const tMalha0 = agoraMs();
+  const planoCavernas = obterPlanoCavernasMundo(ctx, parametros);
   const { malhaTerreno, malhaAgua, lotesProps } = construirMalhaChunk(
     dados,
     ctx.seedNum,
     ctx.ruidoCor,
     parametros,
     lod === 1 ? true : 'distante',
+    undefined,
+    planoCavernas,
   );
   const malhaMs = agoraMs() - tMalha0;
 
@@ -217,6 +225,12 @@ export function obterCentroIlhaInicial(parametros: ParametrosGeracao): [number, 
     const costa = obterCandidatosCidadeCosteiraMundo(ctx, parametros);
     if (costa.spawnPerto) {
       return [...costa.spawnPerto];
+    }
+  }
+  if (parametros.iniciarNaEntradaCaverna) {
+    const planoCav = obterPlanoCavernasMundo(ctx, parametros);
+    if (planoCav.cavernaPrincipal) {
+      return [planoCav.cavernaPrincipal.acessoGx, planoCav.cavernaPrincipal.acessoGz];
     }
   }
   return [...ctx.cacheMacro.spawnSugerido];

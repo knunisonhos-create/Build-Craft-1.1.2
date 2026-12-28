@@ -247,6 +247,7 @@ export interface ParametrosGeracao {
   umidadeGlobal: number;       // Deslocamento -0.30 a +0.30
   biomaInicial?: number;       // Índice do bioma inicial escolhido (0..8)
   iniciarPertoCidadeCosteira?: boolean; // Inicia a janela e o spawn próximos à 5ª cidade costeira
+  iniciarNaEntradaCaverna?: boolean;    // Inicia a janela e o spawn diretamente de frente à entrada da caverna
   raioRenderChunks?: number;   // Padrão 15 chunks
   uploadsPorFrame?: number;    // Padrão 2 uploads de malha por frame
   zonasAplanadas?: ZonaAplanamento[]; // Zonas planas (acampamento inicial, vilas)

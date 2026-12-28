@@ -49,6 +49,7 @@ export const POSTURA_POR_CRIATURA: Record<TipoCriatura, PosturaCriatura> = {
   lagarto: 'quadrupede',
   formiga: 'quadrupede',
   slime: 'quadrupede',
+  slime_sombrio: 'quadrupede',
   crocodilo: 'quadrupede',
   escorpiao: 'quadrupede',
   verme_areia: 'quadrupede',

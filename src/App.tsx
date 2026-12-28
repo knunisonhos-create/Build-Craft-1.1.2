@@ -10,6 +10,7 @@ import { sistemaTrilha } from './audio/sistemaTrilha';
 import { sistemaSomMonstros } from './audio/sistemaSomMonstros';
 import { BIOMAS, LISTA_BIOMAS } from './dados/biomas';
 import { gerarIlhaCompleta } from './gen/geracao';
+import { SPAWN_DIST_ENTRADA_CAVERNA } from './gen/mundo/cavernas';
 import GeradorMundoWorker from './gen/worker.ts?worker';
 import { calcularZonasChuva, escolherSpawnJogador } from './jogo/mundoAtivo';
 import { obterDiaNoMundo } from './jogo/encontroInimigosLogica';
@@ -3203,8 +3204,34 @@ export default function App() {
           res,
           pendente.params.iniciarPertoCidadeCosteira ? undefined : bioma?.indice,
         );
-        const sxClamped = Math.max(0, Math.min(res.tamanho - 1, mundo.spawn.x));
-        const szClamped = Math.max(0, Math.min(res.tamanho - 1, mundo.spawn.y));
+        const cavSpawn = pendente.params.iniciarNaEntradaCaverna
+          ? engine.obterPlanoCavernas()?.cavernaPrincipal ?? null
+          : null;
+        let spawnTileX = mundo.spawn.x;
+        let spawnTileZ = mundo.spawn.y;
+        let yawSpawnInicial: number | undefined;
+        let campBaseGx = mundo.spawn.x;
+        let campBaseGz = mundo.spawn.y;
+        if (cavSpawn) {
+          const sxCav = cavSpawn.entradaGx - cavSpawn.dirX * SPAWN_DIST_ENTRADA_CAVERNA - origX;
+          const szCav = cavSpawn.entradaGz - cavSpawn.dirZ * SPAWN_DIST_ENTRADA_CAVERNA - origZ;
+          if (sxCav >= 8 && sxCav < res.tamanho - 8 && szCav >= 8 && szCav < res.tamanho - 8) {
+            spawnTileX = sxCav;
+            spawnTileZ = szCav;
+            yawSpawnInicial = Math.atan2(-cavSpawn.dirX, -cavSpawn.dirZ);
+            // Mantém o acampamento inicial bem afastado/lateral à entrada e ao jogador
+            campBaseGx = Math.max(
+              14,
+              Math.min(res.tamanho - 15, Math.round(sxCav - cavSpawn.dirX * 12 + cavSpawn.perpX * 16)),
+            );
+            campBaseGz = Math.max(
+              14,
+              Math.min(res.tamanho - 15, Math.round(szCav - cavSpawn.dirZ * 12 + cavSpawn.perpZ * 16)),
+            );
+          }
+        }
+        const sxClamped = Math.max(0, Math.min(res.tamanho - 1, spawnTileX));
+        const szClamped = Math.max(0, Math.min(res.tamanho - 1, spawnTileZ));
         const biomaSpawn = LISTA_BIOMAS[res.bioma[szClamped * res.tamanho + sxClamped]];
         const infoBioma = pendente.params.iniciarPertoCidadeCosteira
           ? { id: biomaSpawn?.id ?? 'planicie', nome: biomaSpawn?.nome ?? 'Costa' }
@@ -3291,24 +3318,28 @@ export default function App() {
         engine.definirModoConstrucao(false);
         engine.definirEstadoSonoAnim(0);
 
-        const spawnMundoX = mundo.spawn.x + origX + 0.5;
-        const spawnMundoZ = mundo.spawn.y + origZ + 0.5;
+        const spawnMundoX = spawnTileX + origX + 0.5;
+        const spawnMundoZ = spawnTileZ + origZ + 0.5;
         const celulasNovas = new Set<string>();
         revelarAreaExplorada(celulasNovas, spawnMundoX, spawnMundoZ);
         celulasExploradasRef.current = celulasNovas;
         setCelulasExploradas(new Set(celulasNovas));
-        setPosJogadorMapa({ x: spawnMundoX, z: spawnMundoZ, yaw: engine.cameraFP.yaw });
+        setPosJogadorMapa({
+          x: spawnMundoX,
+          z: spawnMundoZ,
+          yaw: yawSpawnInicial ?? engine.cameraFP.yaw,
+        });
         marcadoresMapaRef.current = [];
         setMarcadoresMapa([]);
         setMapaExpandidoAberto(false);
         savePartesRef.current = { indice: 0, jogador: '', mundo: '', exploracao: '' };
         engine.prepararAcampamentoDoSave(null, {
-          gx: mundo.spawn.x,
-          gz: mundo.spawn.y,
+          gx: campBaseGx,
+          gz: campBaseGz,
         });
         engine.prepararVilaPrincipalDoSave(null);
         engine.definirModoJogo(true);
-        engine.sincronizarPosicaoPrimeiraPessoa(mundo.spawn.x, mundo.spawn.y);
+        engine.sincronizarPosicaoPrimeiraPessoa(spawnTileX, spawnTileZ, yawSpawnInicial);
         {
           const vPos = engine.obterPosicaoVilaMundo() ?? {
             mundoX: spawnMundoX,
@@ -4753,6 +4784,7 @@ export default function App() {
       temperaturaGlobal: 0,
       umidadeGlobal: 0,
       iniciarPertoCidadeCosteira: false,
+      iniciarNaEntradaCaverna: true,
       raioRenderChunks,
     };
     carregarAposGeracaoRef.current = { tipo: 'novo', params, bioma, modoVoo };

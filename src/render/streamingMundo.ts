@@ -29,7 +29,17 @@ import {
   type VerticeHorizonte,
 } from './horizonteLogica';
 import GeradorMundoWorker from '../gen/worker.ts?worker';
-import { gerarDadosChunkPuro, type ContextoGeracaoMundo } from '../gen/mundo/alturaChunk';
+import {
+  gerarDadosChunkPuro,
+  obterPlanoCavernasMundo,
+  type ContextoGeracaoMundo,
+} from '../gen/mundo/alturaChunk';
+import {
+  consultarCavernaEmMundo,
+  resolverMovimentoHorizontalCaverna,
+  type PlanoCavernasMundo,
+  type ResultadoConsultaCaverna3D,
+} from '../gen/mundo/cavernas';
 import { estaDentroLimiteOceanoCosta as verificarLimiteOceanoCosta } from '../gen/mundo/ilhas';
 import { carregarEdicoesChunk } from '../mundo/edicoesIndexedDB';
 import { avancarOverviewMundoRgba, type EstadoOverviewMundo } from '../ui/mapaTerrenoLogica';
@@ -2032,7 +2042,8 @@ export class StreamingMundo {
         }
         const dist = Math.hypot(entrada.cx - camCx, entrada.cz - camCz);
         const paramsChunk = this.obterParametrosParaChunk(this.parametros, entrada.cx, entrada.cz);
-        const lotesProps = gerarLotesPropsChunk(dadosRef, seedNumUpload, paramsChunk);
+        const planoCav = this.obterPlanoCavernas() ?? undefined;
+        const lotesProps = gerarLotesPropsChunk(dadosRef, seedNumUpload, paramsChunk, planoCav);
         if (entrada.grupoProps) {
           this.removerGrupoPropsDeSettle(entrada.grupoProps);
           this.grupo.remove(entrada.grupoProps);
@@ -2835,6 +2846,47 @@ export class StreamingMundo {
           ? cidadesFiltradas
           : undefined,
     };
+  }
+
+  /** Retorna o plano determinístico de cavernas da seed atual (gerado uma única vez e em cache). */
+  obterPlanoCavernas(): PlanoCavernasMundo | null {
+    if (!this.ctxHorizonte || !this.parametros) return null;
+    return obterPlanoCavernasMundo(this.ctxHorizonte, this.parametros);
+  }
+
+  /** Consulta espacial 3D O(1) da caverna em coordenadas globais de mundo `(wx, footY, wz)`. */
+  consultarCavernaGlobal(
+    wx: number,
+    footY: number,
+    wz: number,
+  ): ResultadoConsultaCaverna3D | null {
+    const plano = this.obterPlanoCavernas();
+    if (!plano) return null;
+    return consultarCavernaEmMundo(plano, wx, footY, wz);
+  }
+
+  /** Resolve colisão horizontal contra paredes rochosas e teto baixo da caverna em coordenadas de mundo. */
+  resolverMovimentoCavernaGlobal(
+    candX: number,
+    candZ: number,
+    oldX: number,
+    oldZ: number,
+    footY: number,
+    alturaEntidade: number,
+    raioEntidade: number,
+  ): [number, number] {
+    const plano = this.obterPlanoCavernas();
+    if (!plano) return [candX, candZ];
+    return resolverMovimentoHorizontalCaverna(
+      plano,
+      candX,
+      candZ,
+      oldX,
+      oldZ,
+      footY,
+      alturaEntidade,
+      raioEntidade,
+    );
   }
 
   /**

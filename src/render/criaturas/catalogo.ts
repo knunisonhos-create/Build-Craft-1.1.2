@@ -15,6 +15,7 @@ import {
   criar_pombo,
   criar_raposa,
   criar_slime,
+  criar_slime_sombrio,
   criar_vaca,
 } from './modelos/passivosModelos';
 import {
@@ -55,6 +56,7 @@ export type TipoCriatura =
   | 'lagarto'
   | 'formiga'
   | 'slime'
+  | 'slime_sombrio'
   | 'cacto'
   | 'crocodilo'
   | 'escorpiao'
@@ -402,6 +404,25 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     cooldownAtaque: 1.15,
     escala: 0.82,
     criarModelo: criar_slime,
+  },
+  slime_sombrio: {
+    id: 'slime_sombrio',
+    nome: 'Slime Sombrio',
+    comportamento: 'hostil',
+    horario: 'noite',
+    raridade: 'incomum',
+    pesoSpawn: 0.25,
+    maxAtivos: 2,
+    biomas: ['montanha_roxa', 'bosque_sombrio', 'pantano'],
+    velocidade: 1.15,
+    velocidadePerseguicao: 2.35,
+    dano: 6,
+    vida: 44,
+    raioDeteccao: 11,
+    raioAtaque: 1.75,
+    cooldownAtaque: 1.05,
+    escala: 0.9,
+    criarModelo: criar_slime_sombrio,
   },
 
   // === MONSTROS (DIA / AMBOS) ===

@@ -14,7 +14,7 @@ import type {
   ResultadoChunkWorker,
 } from '../tipos';
 import { construirMalhaChunk } from '../render/malhaChunks';
-import { gerarChunk, gerarIlhaCompleta, obterOuCriarContextoMundo } from './geracao';
+import { gerarChunk, gerarIlhaCompleta, obterOuCriarContextoMundo, obterPlanoCavernasMundo } from './geracao';
 
 const ctx = self as DedicatedWorkerGlobalScope;
 
@@ -193,6 +193,7 @@ function executarRemeshComDados(
   const ctxMundo = obterOuCriarContextoMundo(seed, parametros);
   const dadosEnvio = clonarDadosChunkPuro(dadosBase);
   const tMalha0 = agoraMs();
+  const planoCavernas = obterPlanoCavernasMundo(ctxMundo, parametros);
   const { malhaTerreno, malhaAgua, lotesProps } = construirMalhaChunk(
     dadosEnvio,
     ctxMundo.seedNum,
@@ -200,6 +201,7 @@ function executarRemeshComDados(
     parametros,
     lod === 1 ? true : 'distante',
     lod,
+    planoCavernas,
   );
   const malhaMs = agoraMs() - tMalha0;
   dadosEnvio.estatisticas.tempos.macroMs = 0;

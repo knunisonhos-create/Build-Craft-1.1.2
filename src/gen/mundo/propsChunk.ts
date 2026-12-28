@@ -28,6 +28,7 @@ import {
 import { avaliarAlturaNaSuperficie, criarGeometriaTopTileVazia } from '../relevoSuperficie';
 import { AGUA_FOZ, AGUA_LAGOA, AGUA_LAVA, AGUA_MAR, AGUA_OASIS, AGUA_RIO } from '../rios';
 import { clamp, hash2D, hexParaRgb } from '../ruido';
+import { pontoEmAcessoEntradaCaverna, type PlanoCavernasMundo } from './cavernas';
 
 const TIPOS_ARVORE_EXATA = new Set<TipoProp>([
   'arvore_temperada',
@@ -256,6 +257,7 @@ export function gerarPropsChunk(
   espacamentoFloresta: number,
   getCanto: (lx: number, lz: number, cIdx: number) => number,
   zonasAplanadas?: ZonaAplanamento[],
+  planoCavernas?: PlanoCavernasMundo,
 ): LotePropInstancias[] {
   const { cx, cz, dimHalo1, tile, bioma, tipoAgua, temperatura, lajes, elevacao, haloLajes } = dados;
   const origemX = cx * TAMANHO_CHUNK;
@@ -315,6 +317,7 @@ export function gerarPropsChunk(
         }
         if (dentroZona) continue;
       }
+      if (planoCavernas && pontoEmAcessoEntradaCaverna(planoCavernas, gx, gz)) continue;
 
       // 0) Anel de pedras 3D obrigatório ao redor de toda nascente
       if (!temAgua && dados.ehAnelNascente[i] === 1) {
@@ -820,6 +823,20 @@ export function gerarPropsChunk(
       const pyC = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (0.04 + span * 0.35);
       addProp('cristal_sombrio', gx + 0.5, pyC, gz + 0.5, escC, rotC, 1, 1, 1, 0);
       ocupadosCristal.add((lx + 2) * 4096 + (lz + 2));
+    }
+  }
+
+  // Pedras e veios mineráveis dentro da caverna (piso e metade embutidos nas paredes internas)
+  if (planoCavernas?.cavernaPrincipal && planoCavernas.cavernaPrincipal.minerios.length > 0) {
+    const minerios = planoCavernas.cavernaPrincipal.minerios;
+    const xMinC = origemX;
+    const xMaxC = origemX + TAMANHO_CHUNK;
+    const zMinC = origemZ;
+    const zMaxC = origemZ + TAMANHO_CHUNK;
+    for (let mi = 0; mi < minerios.length; mi++) {
+      const m = minerios[mi];
+      if (m.gx < xMinC || m.gx >= xMaxC || m.gz < zMinC || m.gz >= zMaxC) continue;
+      addProp(m.tipo, m.x, m.y, m.z, m.escala, m.rotY, m.r, m.g, m.b, 0);
     }
   }
 

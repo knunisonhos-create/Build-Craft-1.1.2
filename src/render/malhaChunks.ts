@@ -30,6 +30,12 @@ import {
   type DadosRelevoSuperficie,
 } from '../gen/relevoSuperficie';
 import { gerarPropsChunk } from '../gen/mundo/propsChunk';
+import {
+  chunkInterceptaCaverna,
+  obterCelulaCaverna,
+  type PlanoCavernasMundo,
+} from '../gen/mundo/cavernas';
+import { calcularCantoCaverna, emitirGeometriaCavernaChunk } from './cavernaMalha';
 import { ehPropElegivelDistante } from './visibilidadeObjetosLogica';
 import { AGUA_FOZ, AGUA_LAGOA, AGUA_LAVA, AGUA_MAR, AGUA_NENHUMA, AGUA_OASIS, AGUA_RIO } from '../gen/rios';
 import { clamp, hash2D, hexParaRgb, lerp, type RuidoSimplex2D } from '../gen/ruido';
@@ -962,12 +968,14 @@ export function construirMalhaChunk(
   parametros: ParametrosGeracao,
   gerarProps: boolean | 'distante' = true,
   lodOverride?: number,
+  planoCavernas?: PlanoCavernasMundo,
 ): {
   malhaTerreno: BufferChunkTerreno | null;
   malhaAgua: BufferChunkAgua | null;
   lotesProps: LotePropInstancias[];
 } {
   const { cx, cz, lod: lodRaw, dimHalo1, haloLajes, haloElevacao, haloAltitude, haloTipoAgua, haloAguaLajes, haloTile } = dados;
+  const temCavernaChunk = chunkInterceptaCaverna(planoCavernas, cx, cz);
   const lodFonte = lodOverride ?? lodRaw;
   const lod = lodFonte === 4 ? 4 : lodFonte === 2 ? 2 : 1;
   const origemX = cx * TAMANHO_CHUNK;
@@ -1822,31 +1830,64 @@ export function construirMalhaChunk(
 
         // Nas bordas externas do chunk (lx=0|15, lz=0|15), aplica saia de segurança conservadora (-2.2 blocos)
         // para vedar qualquer diferença de altura entre LOD 1↔2↔4 sem adicionar triângulos extras.
+        // Em células sobre a caverna, protege saias e recorta o paredão acima do arco de entrada.
         const saiaBorda = 2.2;
-        const baseSulA = lz === TAMANHO_CHUNK - 1
+        let baseSulA = lz === TAMANHO_CHUNK - 1
           ? Math.min(getCantoH(hx, hz + 1, 0), ySW - saiaBorda)
           : getCantoH(hx, hz + 1, 0);
-        const baseSulB = lz === TAMANHO_CHUNK - 1
+        let baseSulB = lz === TAMANHO_CHUNK - 1
           ? Math.min(getCantoH(hx, hz + 1, 3), ySE - saiaBorda)
           : getCantoH(hx, hz + 1, 3);
-        const baseLesteA = lx === TAMANHO_CHUNK - 1
+        let baseLesteA = lx === TAMANHO_CHUNK - 1
           ? Math.min(getCantoH(hx + 1, hz, 1), ySE - saiaBorda)
           : getCantoH(hx + 1, hz, 1);
-        const baseLesteB = lx === TAMANHO_CHUNK - 1
+        let baseLesteB = lx === TAMANHO_CHUNK - 1
           ? Math.min(getCantoH(hx + 1, hz, 0), yNE - saiaBorda)
           : getCantoH(hx + 1, hz, 0);
-        const baseNorteA = lz === 0
+        let baseNorteA = lz === 0
           ? Math.min(getCantoH(hx, hz - 1, 2), yNE - saiaBorda)
           : getCantoH(hx, hz - 1, 2);
-        const baseNorteB = lz === 0
+        let baseNorteB = lz === 0
           ? Math.min(getCantoH(hx, hz - 1, 1), yNW - saiaBorda)
           : getCantoH(hx, hz - 1, 1);
-        const baseOesteA = lx === 0
+        let baseOesteA = lx === 0
           ? Math.min(getCantoH(hx - 1, hz, 3), yNW - saiaBorda)
           : getCantoH(hx - 1, hz, 3);
-        const baseOesteB = lx === 0
+        let baseOesteB = lx === 0
           ? Math.min(getCantoH(hx - 1, hz, 2), ySW - saiaBorda)
           : getCantoH(hx - 1, hz, 2);
+
+        if (temCavernaChunk && planoCavernas) {
+          const celCav = obterCelulaCaverna(planoCavernas, gx, gz);
+          if (celCav?.temTeto) {
+            const cSW = calcularCantoCaverna(planoCavernas, gx, gz + 1, celCav)[1];
+            const cSE = calcularCantoCaverna(planoCavernas, gx + 1, gz + 1, celCav)[1];
+            const cNE = calcularCantoCaverna(planoCavernas, gx + 1, gz, celCav)[1];
+            const cNW = calcularCantoCaverna(planoCavernas, gx, gz, celCav)[1];
+            // Só corta a saia acima do teto em faces que dão para o túnel coberto ou para a rampa aberta de entrada.
+            // Contra células sólidas (ROCHA/exterior), preserva a saia completa até o solo para impedir fendas para o vazio!
+            const vSul = obterCelulaCaverna(planoCavernas, gx, gz + 1);
+            const vLeste = obterCelulaCaverna(planoCavernas, gx + 1, gz);
+            const vNorte = obterCelulaCaverna(planoCavernas, gx, gz - 1);
+            const vOeste = obterCelulaCaverna(planoCavernas, gx - 1, gz);
+            if (vSul?.temTeto || vSul?.ehAcessoExterior) {
+              baseSulA = Math.max(baseSulA, cSW);
+              baseSulB = Math.max(baseSulB, cSE);
+            }
+            if (vLeste?.temTeto || vLeste?.ehAcessoExterior) {
+              baseLesteA = Math.max(baseLesteA, cSE);
+              baseLesteB = Math.max(baseLesteB, cNE);
+            }
+            if (vNorte?.temTeto || vNorte?.ehAcessoExterior) {
+              baseNorteA = Math.max(baseNorteA, cNE);
+              baseNorteB = Math.max(baseNorteB, cNW);
+            }
+            if (vOeste?.temTeto || vOeste?.ehAcessoExterior) {
+              baseOesteA = Math.max(baseOesteA, cNW);
+              baseOesteB = Math.max(baseOesteB, cSW);
+            }
+          }
+        }
 
         emitirParedeBorda(x0, ySW, z1, x1, ySE, z1, 0, 0, 1, baseSulA, baseSulB, lr, lg, lb, 0.98, uvLado, variacao);
         emitirParedeBorda(x1, ySE, z1, x1, yNE, z0, 1, 0, 0, baseLesteA, baseLesteB, lr, lg, lb, 0.84, uvLado, variacao);
@@ -1932,6 +1973,24 @@ export function construirMalhaChunk(
       }
     }
 
+    // Geometria interna 3D da caverna mesclada diretamente na malha do terreno do chunk
+    if (temCavernaChunk && planoCavernas) {
+      const resCav = emitirGeometriaCavernaChunk(planoCavernas, cx, cz, seedNum, {
+        pos,
+        norm,
+        uv,
+        col,
+        idxArr,
+        attrTrans,
+        vCount,
+        minY,
+        maxY,
+      });
+      vCount = resCav.vCount;
+      minY = resCav.minY;
+      maxY = resCav.maxY;
+    }
+
     const lotesPropsBrutos = gerarProps
       ? gerarPropsChunk(
           dados,
@@ -1939,6 +1998,7 @@ export function construirMalhaChunk(
           parametros.espacamentoFloresta,
           (lx, lz, cIdx) => getCantoH(lx + 1, lz + 1, cIdx),
           parametros.zonasAplanadas,
+          planoCavernas,
         )
       : [];
     const lotesProps =
@@ -2113,18 +2173,37 @@ export function construirMalhaChunk(
       if (y > maxY) maxY = y;
 
       // Paredes verticais contínuas nas 4 direções (célula vizinha suavizada internamente e halo na borda)
-      const yNorte = gz === 0
+      let yNorte = gz === 0
         ? Math.min(minElevBorda(lx, 0, 0, -1), y - skirtDrop)
         : elevCelula[(gz - 1) * nLod + gx];
-      const ySul = gz === nLod - 1
+      let ySul = gz === nLod - 1
         ? Math.min(minElevBorda(lx, TAMANHO_CHUNK - 1, 0, 1), y - skirtDrop)
         : elevCelula[(gz + 1) * nLod + gx];
-      const yOeste = gx === 0
+      let yOeste = gx === 0
         ? Math.min(minElevBorda(0, lz, -1, 0), y - skirtDrop)
         : elevCelula[gz * nLod + (gx - 1)];
-      const yLeste = gx === nLod - 1
+      let yLeste = gx === nLod - 1
         ? Math.min(minElevBorda(TAMANHO_CHUNK - 1, lz, 1, 0), y - skirtDrop)
         : elevCelula[gz * nLod + (gx + 1)];
+
+      if (temCavernaChunk && planoCavernas) {
+        let tetoClamp = -Infinity;
+        for (let dz = 0; dz < passo; dz++) {
+          for (let dx = 0; dx < passo; dx++) {
+            const celLod = obterCelulaCaverna(planoCavernas, x0 + dx, z0 + dz);
+            if (celLod?.temTeto) {
+              const tY = celLod.tetoLajes * alturaDegrau;
+              if (tY > tetoClamp) tetoClamp = tY;
+            }
+          }
+        }
+        if (tetoClamp > -Infinity) {
+          yNorte = Math.max(yNorte, tetoClamp);
+          ySul = Math.max(ySul, tetoClamp);
+          yOeste = Math.max(yOeste, tetoClamp);
+          yLeste = Math.max(yLeste, tetoClamp);
+        }
+      }
 
       emitirParedeLod(x0, z1, x1, z1, 0, 1, y, ySul, lr, lg, lb, 0.98, uvLado, variacao);
       emitirParedeLod(x1, z1, x1, z0, 1, 0, y, yLeste, lr, lg, lb, 0.84, uvLado, variacao);
@@ -2285,6 +2364,7 @@ export function construirMalhaChunk(
               return cantos[(clz * TAMANHO_CHUNK + clx) * 4 + cIdx];
             },
             parametros.zonasAplanadas,
+            planoCavernas,
           );
           return gerarProps === 'distante'
             ? brutos.filter((l) => ehPropElegivelDistante(l.tipo))
@@ -2302,6 +2382,7 @@ export function gerarLotesPropsChunk(
   dados: DadosChunkPuro,
   seedNum: number,
   parametros: ParametrosGeracao,
+  planoCavernas?: PlanoCavernasMundo,
 ): LotePropInstancias[] {
   const { dimHalo1, haloLajes, haloAguaLajes, haloElevacao, haloAltitude, haloTipoAgua, haloTile } = dados;
   const dadosRelevo: DadosRelevoChunkHalo = {
@@ -2337,5 +2418,6 @@ export function gerarLotesPropsChunk(
       return cantos[(clz * TAMANHO_CHUNK + clx) * 4 + cIdx];
     },
     parametros.zonasAplanadas,
+    planoCavernas,
   );
 }

@@ -971,6 +971,176 @@ function tick(t){
   };
 };
 
+export const criar_slime_sombrio: FabricaCriaturaHex = (cache, usarSombras) => {
+  let seed = 19;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const n = (a: number) => (rnd() - 0.5) * 2 * a;
+
+  let _mSeq = 0;
+  const tex = (fn: (x: number, y: number) => number[], rep: number) => criarTex32(fn, rep, cache);
+  const M = (fn: (x: number, y: number) => number[], rep: number, o?: Record<string, unknown>) => {
+    const k = 'slime_sombrio_m' + _mSeq++;
+    let mat = cache.cache.get(k);
+    if (!mat) {
+      mat = new T.MeshPhongMaterial(
+        Object.assign({ map: tex(fn, rep), flatShading: true, shininess: 0, specular: 0 }, o),
+      );
+      cache.cache.set(k, mat);
+      cache.materiais.push(mat);
+    }
+    return mat;
+  };
+
+  // Gel sombrio translúcido (obsidiana-violeta) com núcleo/olhos levemente emissivos para leitura no escuro sem iluminar o ambiente
+  const gel = M(
+    (_x, y) => {
+      const v = n(8) + (y < 5 ? 14 : 0);
+      if (rnd() < 0.04) return [126, 68, 178];
+      return [38 + v, 20 + v * 0.6, 64 + v];
+    },
+    6,
+    { transparent: true, opacity: 0.84, depthWrite: false, emissive: 0x160726, emissiveIntensity: 0.35 },
+  );
+  const coreM = M(
+    () => {
+      const v = n(12);
+      return [148 + v, 42 + v * 0.5, 198 + v];
+    },
+    1,
+    { emissive: 0x8a2be2, emissiveIntensity: 0.72 },
+  );
+  const black = M(() => [12 + n(4), 6 + n(3), 22 + n(5)], 1);
+  const eyeGlow = M(() => [232 + n(8), 118 + n(8), 255], 1, {
+    emissive: 0xd255ff,
+    emissiveIntensity: 0.95,
+  });
+
+  const scene = new T.Group();
+  const B: Record<string, THREE.Group> = {};
+  function hex(
+    p: THREE.Object3D,
+    rt: number,
+    rb: number,
+    h: number,
+    m: THREE.Material,
+    y?: number,
+    sx?: number,
+    sz?: number,
+  ) {
+    const g = new T.CylinderGeometry(rt, rb, h, 6);
+    g.rotateY(Math.PI / 6);
+    const s = new T.Mesh(g, m);
+    s.position.y = y || 0;
+    s.scale.set(sx || 1, 1, sz || 1);
+    p.add(s);
+    return s;
+  }
+  function J(name: string, parent: THREE.Object3D, x?: number, y?: number, z?: number) {
+    const g = new T.Group();
+    g.name = name;
+    g.position.set(x || 0, y || 0, z || 0);
+    parent.add(g);
+    B[name] = g;
+    return g;
+  }
+
+  const root = J('root', scene);
+  const body = J('body', root, 0, 0, 0);
+  const profile = [
+    [0.001, 0.005],
+    [0.37, 0.005],
+    [0.47, 0.09],
+    [0.46, 0.25],
+    [0.37, 0.42],
+    [0.23, 0.53],
+    [0.001, 0.57],
+  ].map((p) => new T.Vector2(p[0], p[1]));
+  const shell = new T.Mesh(new T.LatheGeometry(profile, 6, Math.PI / 6), gel);
+  body.add(shell);
+  const core = J('core', body, 0, 0.23, -0.04);
+  hex(core, 0.1, 0.15, 0.1, coreM, 0.05);
+  hex(core, 0.15, 0.1, 0.1, coreM, -0.05);
+  const bubbles = [
+    [-0.2, 0.16, 0.08, 0.032],
+    [0.21, 0.3, -0.1, 0.026],
+    [0.08, 0.41, 0.04, 0.022],
+    [-0.12, 0.34, -0.14, 0.024],
+  ].map(([x, y, z, r]) => {
+    const b = new T.Group();
+    b.position.set(x, y, z);
+    body.add(b);
+    hex(b, r, r, r * 1.6, coreM);
+    return b;
+  });
+  const tip = J('tip', body, 0, 0.55, 0);
+  hex(tip, 0.04, 0.12, 0.1, gel, 0.04);
+  const tip2 = J('tip2', tip, 0, 0.08, 0);
+  hex(tip2, 0, 0.04, 0.08, gel, 0.035);
+  function disc(
+    p: THREE.Object3D,
+    r: number,
+    h: number,
+    m: THREE.Material,
+    x: number,
+    y: number,
+    z: number,
+  ) {
+    const g = new T.CylinderGeometry(r, r, h, 6);
+    g.rotateX(Math.PI / 2);
+    const q = new T.Mesh(g, m);
+    q.position.set(x, y, z);
+    p.add(q);
+    return q;
+  }
+  for (const s of [-1, 1]) {
+    const e = J('eye' + (s < 0 ? 'R' : 'L'), body, s * 0.13, 0.28, 0.39);
+    disc(e, 0.064, 0.04, black, 0, 0, 0).scale.y = 1.18;
+    disc(e, 0.032, 0.014, eyeGlow, 0.01, 0.014, 0.023);
+  }
+  const mouth = J('mouth', body, 0, 0.14, 0.41);
+  disc(mouth, 0.056, 0.03, black, 0, 0, 0).scale.set(1.35, 0.5, 1);
+
+  let mode: ModoAnimacaoCriatura = 'idle';
+  const squash = (s: number) => body.scale.set(1 / Math.sqrt(s), s, 1 / Math.sqrt(s));
+  function tick(t: number) {
+    body.position.set(0, 0, 0);
+    body.rotation.set(0, 0, 0);
+    squash(1 + Math.sin(t * 2.8) * 0.06);
+    tip.rotation.set(Math.sin(t * 2.3) * 0.14, 0, Math.sin(t * 2.8) * 0.2);
+    tip2.rotation.z = Math.sin(t * 2.8 - 0.9) * 0.32;
+    core.position.y = 0.23 + Math.sin(t * 2.2) * 0.03;
+    core.rotation.y = t * 0.85;
+    bubbles.forEach((b, i) => {
+      b.position.y = 0.1 + ((t * 0.065 + i * 0.23) % 0.32);
+    });
+    const blink = t % 3.6 < 0.11 ? 0.15 : 1;
+    B.eyeL.scale.y = B.eyeR.scale.y = blink;
+    mouth.scale.set(1, 1, 1);
+    if (mode === 'walk' || mode === 'run') {
+      const p = (t % 0.92) / 0.92;
+      squash(key(p, [[0, 1], [0.18, 0.62], [0.32, 1.34], [0.55, 1.05], [0.75, 1.16], [0.85, 0.68], [1, 1]]));
+      body.position.y = key(p, [[0, 0], [0.22, 0], [0.5, 0.36], [0.8, 0], [1, 0]]);
+      tip.rotation.x = key(p, [[0, 0], [0.32, -0.55], [0.8, 0.44], [1, 0]]);
+    } else if (mode === 'atk') {
+      const p = (t % 1.45) / 1.45;
+      squash(key(p, [[0, 1], [0.35, 0.58], [0.5, 1.45], [0.66, 0.68], [0.82, 1.18], [1, 1]]));
+      body.position.z = key(p, [[0, 0], [0.35, -0.14], [0.52, 0.36], [0.7, 0.36], [1, 0]]);
+      body.position.y = key(p, [[0, 0], [0.38, 0], [0.5, 0.26], [0.64, 0], [1, 0]]);
+      body.rotation.x = key(p, [[0, 0], [0.35, -0.22], [0.52, 0.38], [0.68, 0.1], [1, 0]]);
+      const o = key(p, [[0, 1], [0.35, 1], [0.5, 3.1], [0.7, 2.5], [1, 1]]);
+      mouth.scale.set(1 + (o - 1) * 0.25, o, 1);
+    }
+  }
+  aplicarSombrasCriatura(root, usarSombras);
+  return {
+    root,
+    atualizar(t: number, modo: ModoAnimacaoCriatura) {
+      mode = modo;
+      tick(t);
+    },
+  };
+};
+
 export const criar_ovelha: FabricaCriaturaHex = (cache, usarSombras) => {
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const n=a=>(rnd()-.5)*2*a;

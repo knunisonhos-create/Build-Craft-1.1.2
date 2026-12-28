@@ -320,6 +320,13 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
       if (rng() < 0.3) drops.push({ itemId: 'quitina', quantidade: 1 });
       return drops;
     }
+    case 'slime_sombrio': {
+      const drops: ItemDropCriatura[] = [{ itemId: 'essencia_sombria', quantidade: randInt(2, 3) }];
+      if (rng() < 0.55) drops.push({ itemId: 'nucleo_viscoso', quantidade: 1 });
+      if (rng() < 0.35) drops.push({ itemId: 'quitina', quantidade: 1 });
+      if (rng() < 0.22) drops.push({ itemId: 'nucleo_azul', quantidade: 1 });
+      return drops;
+    }
     case 'cacto': {
       const drops: ItemDropCriatura[] = [
         { itemId: 'fibra_grama', quantidade: randInt(2, 3) },

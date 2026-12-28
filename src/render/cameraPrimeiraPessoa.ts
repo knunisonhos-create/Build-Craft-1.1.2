@@ -20,6 +20,11 @@ import {
   avaliarAlturaSuperficieMapa,
   type AmostraBordaRelevo,
 } from '../gen/relevoSuperficie';
+import {
+  ENTRADA_CAVERNA_U,
+  type EstadoVerticalCaverna,
+  type ResultadoConsultaCaverna3D,
+} from '../gen/mundo/cavernas';
 import { clamp } from '../gen/ruido';
 import {
   CUSTO_ENERGIA_CORRER_SEG,
@@ -128,6 +133,22 @@ export interface CallbacksPrimeiraPessoa {
     alturaJogador: number,
     raioJogador: number,
   ) => [number, number];
+  /** Consulta espacial 3D da caverna (coordenadas de cena). */
+  onConsultarCaverna?: (
+    sx: number,
+    footY: number,
+    sz: number,
+  ) => ResultadoConsultaCaverna3D | null;
+  /** Resolve colisão horizontal contra paredes e teto baixo da caverna (coordenadas de cena). */
+  onResolverMovimentoCaverna?: (
+    candX: number,
+    candZ: number,
+    oldX: number,
+    oldZ: number,
+    footY: number,
+    alturaJogador: number,
+    raioJogador: number,
+  ) => [number, number];
   onObterTopoObjeto3D?: (
     x: number,
     z: number,
@@ -193,6 +214,7 @@ export class ControladorPrimeiraPessoa {
   private noChao = true;
   private naAguaAtual = false;
   private noGeloAtual = false;
+  private estadoCaverna: EstadoVerticalCaverna = 'superficie';
   private velGeloX = 0;
   private velGeloZ = 0;
   /** Maior altura dos pés desde que saiu do chão (para dano de queda). */
@@ -644,7 +666,18 @@ export class ControladorPrimeiraPessoa {
     this.camera.updateProjectionMatrix();
   }
 
-  private avaliarAlturaSolo(wx: number, wz: number): number {
+  obterEstadoCaverna(): EstadoVerticalCaverna {
+    return this.estadoCaverna;
+  }
+
+  private avaliarAlturaSolo(wx: number, wz: number, yRef?: number): number {
+    if (this.callbacks.onConsultarCaverna && (yRef !== undefined || this.estadoCaverna !== 'superficie')) {
+      const refY = yRef ?? this.footY;
+      const cav = this.callbacks.onConsultarCaverna(wx, refY, wz);
+      if (cav?.emCaverna) {
+        return cav.pisoY;
+      }
+    }
     let hBase: number;
     if (!this.mapa || !this.elevacao) {
       hBase = ALTURA_AGUA_MAR;
@@ -699,10 +732,18 @@ export class ControladorPrimeiraPessoa {
     // Empurra a posição visual da câmera para fora de paredes próximas (suspenso durante escalada/voo para evitar custo e trancos)
     let cx = this.posicao.x;
     let cz = this.posicao.z;
-    const hCentro = this.voando
-      ? this.avaliarElevacaoRapidaEm(cx, cz)
-      : this.avaliarAlturaSolo(cx, cz);
-    const cy = Math.max(this.posicao.y, hCentro + 0.36);
+    const cavAtual = this.callbacks.onConsultarCaverna?.(cx, this.footY, cz) ?? null;
+    const dentroCav = Boolean(cavAtual?.emCaverna && !cavAtual.ehAcessoExterior);
+    const hCentro = cavAtual?.emCaverna
+      ? cavAtual.pisoY
+      : this.voando
+        ? this.avaliarElevacaoRapidaEm(cx, cz)
+        : this.avaliarAlturaSolo(cx, cz);
+    let cy = Math.max(this.posicao.y, hCentro + 0.36);
+    if (dentroCav && cavAtual) {
+      const tetoOlho = cavAtual.tetoY - 0.18;
+      if (cy > tetoOlho) cy = Math.max(hCentro + 0.36, tetoOlho);
+    }
 
     if (!this.voando && !this.escalando && !this.subindoEscada && !this.escadaAlinhandoTopo && !this.ganchoAtivo) {
       const rClip = 0.22;
@@ -711,6 +752,15 @@ export class ControladorPrimeiraPessoa {
       let pushX = 0;
       let pushZ = 0;
       const checarParede = (ox: number, oz: number) => {
+        if (dentroCav && this.callbacks.onConsultarCaverna) {
+          const cv = this.callbacks.onConsultarCaverna(cx + ox, this.footY, cz + oz);
+          if (cv && !cv.andavel) {
+            const len = Math.hypot(ox, oz) || 1;
+            pushX -= (ox / len) * 0.09;
+            pushZ -= (oz / len) * 0.09;
+          }
+          return;
+        }
         const h = this.avaliarAlturaSolo(cx + ox, cz + oz);
         if (h > limY) {
           const len = Math.hypot(ox, oz) || 1;
@@ -733,7 +783,13 @@ export class ControladorPrimeiraPessoa {
         const esc = pLen > maxPush ? maxPush / pLen : 1;
         const nx = cx + pushX * esc;
         const nz = cz + pushZ * esc;
-        if (this.avaliarAlturaSolo(nx, nz) <= cy - 0.08) {
+        if (dentroCav && this.callbacks.onConsultarCaverna) {
+          const cvN = this.callbacks.onConsultarCaverna(nx, this.footY, nz);
+          if (!cvN || cvN.andavel) {
+            cx = nx;
+            cz = nz;
+          }
+        } else if (this.avaliarAlturaSolo(nx, nz) <= cy - 0.08) {
           cx = nx;
           cz = nz;
         }
@@ -892,15 +948,28 @@ export class ControladorPrimeiraPessoa {
     for (let i = 0; i < pontos.length; i++) {
       const ox = pontos[i][0];
       const oz = pontos[i][1];
-      const hNew = this.avaliarAlturaSolo(nx + ox, nz + oz);
+      if (this.estadoCaverna !== 'superficie' && this.callbacks.onConsultarCaverna) {
+        const cvNew = this.callbacks.onConsultarCaverna(nx + ox, baseFootY, nz + oz);
+        if (cvNew && !cvNew.andavel && !cvNew.ehAcessoExterior && cvNew.localU >= ENTRADA_CAVERNA_U) {
+          const cvOld = this.callbacks.onConsultarCaverna(oldX + ox, baseFootY, oldZ + oz);
+          if (cvOld?.andavel && !cvOld.ehAcessoExterior) return false;
+          if (dx * ox + dz * oz > 1e-5 && baseFootY < cvNew.tetoY - 0.1) return false;
+          continue;
+        }
+        if (cvNew?.emCaverna) {
+          if (cvNew.pisoY > limite) return false;
+          continue;
+        }
+      }
+      const hNew = this.avaliarAlturaSolo(nx + ox, nz + oz, baseFootY);
       if (hNew <= limite) continue;
       if (ox === 0 && oz === 0) {
         // Permite recuar para um ponto mais baixo mesmo se já estiver dentro de uma encosta íngreme
-        const hOldCentro = this.avaliarAlturaSolo(oldX, oldZ);
+        const hOldCentro = this.avaliarAlturaSolo(oldX, oldZ, baseFootY);
         if (hNew >= hOldCentro - 0.005) return false;
         continue;
       }
-      const hOld = this.avaliarAlturaSolo(oldX + ox, oldZ + oz);
+      const hOld = this.avaliarAlturaSolo(oldX + ox, oldZ + oz, baseFootY);
       if (hOld <= limite) {
         // Novo contato com parede: bloqueia penetração
         return false;
@@ -1311,26 +1380,38 @@ export class ControladorPrimeiraPessoa {
       this.escadaPitchOffset = 0;
     }
 
-    // 1. Amostra relevo e água atuais (em voo de cruzeiro dispensa gradiente/água para máxima eficiência)
+    // 1. Amostra relevo, caverna e água atuais (em voo de cruzeiro dispensa gradiente/água para máxima eficiência)
     const emVooCruzeiro = this.voando && this.vooAlvo === 'voando';
-    const hSoloAtual = emVooCruzeiro
-      ? this.avaliarElevacaoRapidaEm(this.posicao.x, this.posicao.z)
-      : this.avaliarAlturaSolo(this.posicao.x, this.posicao.z);
+    const cavAtualFrame = !emVooCruzeiro
+      ? (this.callbacks.onConsultarCaverna?.(this.posicao.x, this.footY, this.posicao.z) ?? null)
+      : null;
+    this.estadoCaverna = cavAtualFrame?.emCaverna ? cavAtualFrame.estado : 'superficie';
+    const emCavernaAtual = this.estadoCaverna !== 'superficie';
+
+    const hSoloAtual = cavAtualFrame?.emCaverna
+      ? cavAtualFrame.pisoY
+      : emVooCruzeiro
+        ? this.avaliarElevacaoRapidaEm(this.posicao.x, this.posicao.z)
+        : this.avaliarAlturaSolo(this.posicao.x, this.posicao.z, this.footY);
     const [dhdx, dhdz, inclLajes] = emVooCruzeiro
       ? [0, 0, 0]
       : this.avaliarGradiente(this.posicao.x, this.posicao.z);
     const [gxAtual, gzAtual] = this.obterTileAtual();
     const dentro = gxAtual >= 0 && gzAtual >= 0 && gxAtual < this.tamanhoMapa && gzAtual < this.tamanhoMapa;
-    const info = !emVooCruzeiro && dentro ? (this.callbacks.onObterInfoTerreno(gxAtual, gzAtual) ?? this.infoPadrao) : this.infoPadrao;
+    const info = !emVooCruzeiro && !emCavernaAtual && dentro
+      ? (this.callbacks.onObterInfoTerreno(gxAtual, gzAtual) ?? this.infoPadrao)
+      : this.infoPadrao;
 
-    const alturaGeloAtual = this.voando ? null : (this.callbacks.onAvaliarGeloTerreno?.(this.posicao.x, this.posicao.z) ?? null);
+    const alturaGeloAtual = this.voando || emCavernaAtual
+      ? null
+      : (this.callbacks.onAvaliarGeloTerreno?.(this.posicao.x, this.posicao.z) ?? null);
     const emGelo = alturaGeloAtual !== null && !this.voando;
-    const naAguaTerreno = this.voando
+    const naAguaTerreno = this.voando || emCavernaAtual
       ? false
       : this.callbacks.onAvaliarAguaTerreno
         ? this.callbacks.onAvaliarAguaTerreno(this.posicao.x, this.posicao.z, this.footY)
         : hSoloAtual < ALTURA_AGUA_MAR - 0.03;
-    const naAgua = !this.voando && !emGelo && (naAguaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
+    const naAgua = !this.voando && !emCavernaAtual && !emGelo && (naAguaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
     this.naAguaAtual = naAgua;
 
     const inclEfetiva = inclLajes / this.multiplicadorSubirEncostas;
@@ -1575,6 +1656,21 @@ export class ControladorPrimeiraPessoa {
         candX = clamp(rx, this.limMinX, this.limMaxX);
         candZ = clamp(rz, this.limMinZ, this.limMaxZ);
       }
+
+      // Colisão horizontal contra paredes rochosas e altura mínima do teto da caverna
+      if (this.callbacks.onResolverMovimentoCaverna) {
+        const [cxCav, czCav] = this.callbacks.onResolverMovimentoCaverna(
+          candX,
+          candZ,
+          oldX,
+          oldZ,
+          this.footY,
+          ALTURA_PERSONAGEM,
+          RAIO_JOGADOR,
+        );
+        candX = clamp(cxCav, this.limMinX, this.limMaxX);
+        candZ = clamp(czCav, this.limMinZ, this.limMaxZ);
+      }
     }
 
     if (
@@ -1637,20 +1733,28 @@ export class ControladorPrimeiraPessoa {
       }
     }
 
-    // 5. Física vertical (gravidade, superfície do terreno, apoio circular dos pés em precipícios, topo de pedras 3D e água)
-    const hSoloCentro = emVooCruzeiro
-      ? hSoloAtual
-      : this.avaliarAlturaSolo(this.posicao.x, this.posicao.z);
+    // 5. Física vertical (gravidade, superfície do terreno, piso/teto da caverna, apoio em precipícios e água)
+    const cavNovaFrame = !emVooCruzeiro
+      ? (this.callbacks.onConsultarCaverna?.(this.posicao.x, this.footY, this.posicao.z) ?? null)
+      : null;
+    this.estadoCaverna = cavNovaFrame?.emCaverna ? cavNovaFrame.estado : 'superficie';
+    const dentroCavNova = Boolean(cavNovaFrame?.emCaverna);
+
+    const hSoloCentro = dentroCavNova && cavNovaFrame
+      ? cavNovaFrame.pisoY
+      : emVooCruzeiro
+        ? hSoloAtual
+        : this.avaliarAlturaSolo(this.posicao.x, this.posicao.z, this.footY);
     let hSoloSuporte = hSoloCentro;
 
     // Se houver queda brusca sob o centro, verifica os 8 pontos da borda dos pés (RAIO_PES)
     // para que o jogador só caia quando realmente atravessar a borda do último tile sólido.
     const limQueda = this.noChao ? 0.48 : 0.16;
-    if (!this.voando && this.velY <= 0 && this.footY - hSoloCentro > limQueda) {
+    if (!this.voando && !dentroCavNova && this.velY <= 0 && this.footY - hSoloCentro > limQueda) {
       const diag = RAIO_PES * Math.SQRT1_2;
       let melhorApoio = -Infinity;
       const checarApoio = (ox: number, oz: number) => {
-        const h = this.avaliarAlturaSolo(this.posicao.x + ox, this.posicao.z + oz);
+        const h = this.avaliarAlturaSolo(this.posicao.x + ox, this.posicao.z + oz, this.footY);
         const validoAgua = h >= ALTURA_AGUA_MAR - 0.03 || info.naPonte || info.naJangada;
         if (validoAgua && h >= this.footY - limQueda && h <= this.footY + 0.08 && h > melhorApoio) {
           melhorApoio = h;
@@ -1669,24 +1773,28 @@ export class ControladorPrimeiraPessoa {
       }
     }
 
-    const topoObjeto = this.callbacks.onObterTopoObjeto3D?.(
-      this.posicao.x,
-      this.posicao.z,
-      this.footY,
-      RAIO_JOGADOR,
-    ) ?? null;
+    const topoObjeto = dentroCavNova
+      ? null
+      : (this.callbacks.onObterTopoObjeto3D?.(
+          this.posicao.x,
+          this.posicao.z,
+          this.footY,
+          RAIO_JOGADOR,
+        ) ?? null);
 
-    const alturaGeloNova = this.callbacks.onAvaliarGeloTerreno?.(this.posicao.x, this.posicao.z) ?? null;
+    const alturaGeloNova = dentroCavNova
+      ? null
+      : (this.callbacks.onAvaliarGeloTerreno?.(this.posicao.x, this.posicao.z) ?? null);
     const emGeloNovo = alturaGeloNova !== null && !this.voando;
     if (alturaGeloNova !== null && alturaGeloNova > hSoloSuporte) {
       hSoloSuporte = alturaGeloNova;
     }
-    const naAguaNovaTerreno = emVooCruzeiro
+    const naAguaNovaTerreno = emVooCruzeiro || dentroCavNova
       ? false
       : this.callbacks.onAvaliarAguaTerreno
         ? this.callbacks.onAvaliarAguaTerreno(this.posicao.x, this.posicao.z, this.footY)
         : hSoloSuporte < ALTURA_AGUA_MAR - 0.03;
-    const naAguaNova = !emVooCruzeiro && !emGeloNovo && (naAguaNovaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
+    const naAguaNova = !emVooCruzeiro && !dentroCavNova && !emGeloNovo && (naAguaNovaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
     this.naAguaAtual = this.voando ? false : naAguaNova;
     const pisoTerreno = naAguaNova
       ? Math.max(hSoloSuporte, ALTURA_AGUA_MAR - PROFUNDIDADE_AGUA_CORPO)
@@ -1769,6 +1877,15 @@ export class ControladorPrimeiraPessoa {
           this.alturaInicioQueda = this.footY;
           if (this.velY <= 0) this.emPulo = false;
         }
+      }
+    }
+
+    // Garante contenção física contra o teto sólido da caverna durante pulos
+    if (!this.voando && dentroCavNova && cavNovaFrame && !cavNovaFrame.ehAcessoExterior) {
+      const maxFootCav = Math.max(pisoFinal, cavNovaFrame.tetoY - ALTURA_PERSONAGEM);
+      if (this.footY > maxFootCav) {
+        this.footY = maxFootCav;
+        if (this.velY > 0) this.velY = 0;
       }
     }
 

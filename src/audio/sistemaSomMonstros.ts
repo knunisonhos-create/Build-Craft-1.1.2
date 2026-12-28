@@ -296,6 +296,21 @@ export const PERFIS_SONOROS_CRIATURAS: Record<TipoCriatura, PerfilSonoroCriatura
     cooldownProximidadeSeg: 7.5,
     cooldownCombateSeg: 1.8,
   },
+  slime_sombrio: {
+    proximidade: TRECHOS_SLIME.slice(0, 4).map((t) => ({
+      ...t,
+      pitchMin: Math.max(0.55, (t.pitchMin ?? 1) * 0.78),
+      pitchMax: Math.max(0.7, (t.pitchMax ?? 1) * 0.8),
+    })),
+    combate: TRECHOS_SLIME.map((t) => ({
+      ...t,
+      pitchMin: Math.max(0.55, (t.pitchMin ?? 1) * 0.76),
+      pitchMax: Math.max(0.7, (t.pitchMax ?? 1) * 0.8),
+    })),
+    morte: SEG_MORTE_CRIATURA,
+    cooldownProximidadeSeg: 7.0,
+    cooldownCombateSeg: 1.6,
+  },
   gosma: {
     proximidade: TRECHOS_GOSMA.slice(0, 4),
     combate: TRECHOS_GOSMA,
