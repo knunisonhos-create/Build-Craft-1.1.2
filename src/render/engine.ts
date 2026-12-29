@@ -9232,6 +9232,43 @@ export class EngineIlha {
     }
   }
 
+  sincronizarPosicaoMundo(mundoX: number, mundoZ: number, yawOpcional?: number): void {
+    const cenaX = mundoX + this.offsetCenaX;
+    const cenaZ = mundoZ + this.offsetCenaZ;
+    const tam = this.mapaAtual?.tamanho ?? 256;
+    const metade = tam * 0.5;
+    const gx = Math.floor(cenaX + metade);
+    const gz = Math.floor(cenaZ + metade);
+    this.ultimoSpawnTile = [gx, gz];
+    this.jogadorMorto = false;
+    this.cameraFP.posicionarNoMundo(cenaX, cenaZ, yawOpcional);
+    let campGx = gx;
+    let campGz = gz;
+    let aplanou = false;
+    if (this.modoJogo && !this.acampamento.ativo) {
+      if (this.acampamentoSavePendente) {
+        const salvo = this.acampamentoSavePendente;
+        this.acampamentoSavePendente = null;
+        this.fallbackSpawnAcampamento = null;
+        [campGx, campGz] = this.restaurarAcampamentoSalvo(salvo);
+      } else {
+        this.fallbackSpawnAcampamento = null;
+        [campGx, campGz] = this.posicionarAcampamentoNoSpawn(gx, gz);
+      }
+      aplanou = true;
+    }
+    if (this.modoJogo && !this.vila.ativa) {
+      this.posicionarVilaPertoSpawn(campGx, campGz, campGx, campGz);
+      aplanou = true;
+    }
+    if (aplanou) {
+      this.cameraFP.posicionarNoMundo(cenaX, cenaZ, this.cameraFP.yaw);
+    }
+    if (this.modoJogo && this.petEquipadoAtual) {
+      this.sincronizarPetEquipado(this.petEquipadoAtual);
+    }
+  }
+
   definirEnergiaTravadaSobrevivencia(travada: boolean): void {
     this.cameraFP.definirEnergiaTravadaSobrevivencia(travada);
   }

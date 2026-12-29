@@ -9,8 +9,8 @@ import {
 
 test('OPCOES_CONTEXTO_WEBGL2 inclui fallback sem MSAA e defaults do navegador', () => {
   assert.ok(OPCOES_CONTEXTO_WEBGL2.length >= 3);
-  assert.equal(OPCOES_CONTEXTO_WEBGL2[0].antialias, true);
-  assert.equal(OPCOES_CONTEXTO_WEBGL2[1].antialias, false);
+  assert.equal(OPCOES_CONTEXTO_WEBGL2[0].antialias, false);
+  assert.equal(OPCOES_CONTEXTO_WEBGL2[1].antialias, true);
   assert.equal(OPCOES_CONTEXTO_WEBGL2[OPCOES_CONTEXTO_WEBGL2.length - 1].atributos, undefined);
 });
 

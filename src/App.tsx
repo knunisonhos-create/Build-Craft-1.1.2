@@ -420,6 +420,8 @@ interface SaveLimpo {
   biomasExplorados?: string[];
   posX: number;
   posZ: number;
+  posMundoX?: number;
+  posMundoZ?: number;
   yaw?: number;
   horaDia: number;
   /** Horas de jogo decorridas desde o início do mundo (usado na taxa de inimigos após o Dia 1). */
@@ -4310,8 +4312,8 @@ export default function App() {
         engine.definirModoConstrucao(false);
         engine.definirEstadoSonoAnim(0);
 
-        const posMundoSaveX = s.posX + origX + 0.5;
-        const posMundoSaveZ = s.posZ + origZ + 0.5;
+        const posMundoSaveX = s.posMundoX ?? (s.posX + origX + 0.5);
+        const posMundoSaveZ = s.posMundoZ ?? (s.posZ + origZ + 0.5);
         const celulasSave = new Set<string>(s.celulasExploradas ?? []);
         revelarAreaExplorada(celulasSave, posMundoSaveX, posMundoSaveZ);
         celulasExploradasRef.current = celulasSave;
@@ -4330,7 +4332,7 @@ export default function App() {
         });
         engine.prepararVilaPrincipalDoSave(s.vilaPrincipal);
         engine.definirModoJogo(true);
-        engine.sincronizarPosicaoPrimeiraPessoa(s.posX, s.posZ, s.yaw);
+        engine.sincronizarPosicaoMundo(posMundoSaveX, posMundoSaveZ, s.yaw);
         setEstadoFogueira(engine.obterEstadoFogueira());
         fogueirasAcesasMapRef.current.clear();
         setVersaoEstacoesVila((v) => v + 1);
@@ -6513,12 +6515,15 @@ export default function App() {
 
     const montarFatiaJogador = () => {
       const [gx, gz] = engine.cameraFP.obterTileAtual();
+      const posM = engine.obterPosicaoJogadorMundo();
       return {
         parametros: mapaAtual.parametros,
         biomaId: biomaAtualRef.current.id,
         biomaNome: biomaAtualRef.current.nome,
         posX: gx,
         posZ: gz,
+        posMundoX: posM.mundoX,
+        posMundoZ: posM.mundoZ,
         yaw: engine.cameraFP.yaw,
         horaDia: horaRef.current,
         horasDecorridas: engine.obterHorasDecorridasMundo(),

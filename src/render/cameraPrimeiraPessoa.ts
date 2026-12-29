@@ -643,6 +643,55 @@ export class ControladorPrimeiraPessoa {
     this.aplicarOrientacao();
   }
 
+  posicionarNoMundo(cenaX: number, cenaZ: number, yawOpcional?: number, pitchOpcional?: number): void {
+    this.posicao.x = cenaX;
+    this.posicao.z = cenaZ;
+    if (yawOpcional !== undefined) {
+      this.yaw = yawOpcional;
+      this.yawInicial = yawOpcional;
+    }
+    if (pitchOpcional !== undefined) {
+      this.pitch = clamp(pitchOpcional, -PITCH_FP_MAX, PITCH_FP_MAX);
+    }
+    const hSolo = this.avaliarAlturaSolo(this.posicao.x, this.posicao.z);
+    const naAgua = hSolo < ALTURA_AGUA_MAR - 0.02;
+    this.footY = naAgua ? Math.max(hSolo, ALTURA_AGUA_MAR - PROFUNDIDADE_AGUA_CORPO) : Math.max(ALTURA_AGUA_MAR, hSolo);
+    this.velY = 0;
+    this.noChao = true;
+    this.alturaInicioQueda = null;
+    this.naAguaAtual = naAgua;
+    this.noGeloAtual = false;
+    this.velGeloX = 0;
+    this.velGeloZ = 0;
+    this.pesoAgua = naAgua ? 1 : 0;
+    this.escalando = false;
+    this.subindoEscada = false;
+    this.escadaAtiva = null;
+    this.escadaAlinhandoTopo = false;
+    this.escadaPitchOffset = 0;
+    this.escPitchOffset = 0;
+    this.escRollOffset = 0;
+    this.imunidadeEsquivaSeg = 0;
+    this.duploToqueEsquiva = criarEstadoDuploToqueEsquiva();
+    this.emitirImunidadeEsquiva(true);
+    this.ganchoAtivo = false;
+    this.emPulo = false;
+    this.dashAtivo = false;
+    this.dashAlvoCombate = null;
+    this.voando = false;
+    this.vooAlvo = 'solo';
+    this.velVooY = 0;
+    this.ultimoTileVooGx = Number.NaN;
+    this.ultimoTileVooGz = Number.NaN;
+    this.eyeYAtual = this.footY + OLHO_ALTURA;
+    this.posicao.y = this.eyeYAtual;
+    this.energia = 100;
+    this.exaustoCorrida = false;
+    this.pausaRegenEnergiaSeg = 0;
+    this.emitirEnergia(true);
+    this.aplicarOrientacao();
+  }
+
   obterTileAtual(): [number, number] {
     const metade = this.tamanhoMapa * 0.5;
     return [
