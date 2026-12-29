@@ -11,23 +11,32 @@ import {
 
 const T = THREE;
 
-export const criar_bruxa: FabricaCriaturaHex = (cache, usarSombras) => {
+function criarBruxaBase(
+  cache: Parameters<FabricaCriaturaHex>[0],
+  usarSombras: Parameters<FabricaCriaturaHex>[1],
+  vesteBranca: boolean,
+): ReturnType<FabricaCriaturaHex> {
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const n=a=>(rnd()-.5)*2*a;
 
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
+const pref=vesteBranca?"wb_m":"m";
+const prefB=vesteBranca?"wb_b":"b";
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const M=(fn,rep,o)=>{const k=pref+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
 const cloth=(r,g,b,o)=>M((x,y)=>{const v=n(8)+((x+y)%2?4:-4)+(x%9==0?-8:0);return[r+v,g+v,b+v]},6,o);
-const robe=cloth(52,38,66),hatM=cloth(38,30,48),cape=cloth(30,26,36,{side:T.DoubleSide}),purple=cloth(110,54,128);
+const robe=vesteBranca?cloth(232,228,220):cloth(52,38,66);
+const hatM=vesteBranca?cloth(214,210,202):cloth(38,30,48);
+const cape=vesteBranca?cloth(240,236,228,{side:T.DoubleSide}):cloth(30,26,36,{side:T.DoubleSide});
+const purple=vesteBranca?cloth(198,184,158):cloth(110,54,128);
 const skin=M((x,y)=>{let v=n(12);if(rnd()<.05)v-=30;return[148+v,164+v,118+v*.7]});
 const hair=M((x,y)=>{const v=n(16)+Math.sin(x*1.6)*14;return[168+v,168+v,174+v]});
 const wood=M((x,y)=>{const v=n(9)+Math.sin(x*1.3+Math.sin(y*.4)*1.5)*10;return[78+v,54+v*.8,36+v*.5]});
 const black=M((x,y)=>[18+n(4),14+n(4),20]);
 const gold=M((x,y)=>{const v=n(12);return[190+v,160+v,62]});
-const eye=(()=>{const k="b"+(_mSeq++);let bm=cache.cache.get(k);if(!bm){bm=new T.MeshBasicMaterial({color:0xc8ff30});cache.cache.set(k,bm);cache.materiais.push(bm);}return bm;})();
-const magic=(()=>{const k="b"+(_mSeq++);let bm=cache.cache.get(k);if(!bm){bm=new T.MeshBasicMaterial({color:0x5cff7a,transparent:true,opacity:.85});cache.cache.set(k,bm);cache.materiais.push(bm);}return bm;})();
+const eye=(()=>{const k=prefB+(_mSeq++);let bm=cache.cache.get(k);if(!bm){bm=new T.MeshBasicMaterial({color:vesteBranca?0xffe4a8:0xc8ff30});cache.cache.set(k,bm);cache.materiais.push(bm);}return bm;})();
+const magic=(()=>{const k=prefB+(_mSeq++);let bm=cache.cache.get(k);if(!bm){bm=new T.MeshBasicMaterial({color:vesteBranca?0xfff1c1:0x5cff7a,transparent:true,opacity:.85});cache.cache.set(k,bm);cache.materiais.push(bm);}return bm;})();
 const stone=M((x,y)=>{const v=n(12);return[66+v,62+v,72+v]},8);
 
 // ---------- helpers de geometria (tudo hexagonal) ----------
@@ -101,7 +110,17 @@ function tick(t){
   B.shoulderL.rotation.z=.12;B.shoulderR.rotation.z=-.2;
   rx('cape',.05+Math.sin(t*1.5)*.03);
   let power=0;
-  if(mode=='walk'){
+  if(vesteBranca && mode=='idle'){
+    // Ritual de O Sacrifício: braços erguidos em invocação rítmica para o céu e a fogueira
+    const onda=Math.sin(t*2.4);
+    power=0.55+onda*0.25;
+    spine.rotation.x=.08+onda*.04;
+    chest.rotation.x=.05+Math.sin(t*1.8)*.04;
+    head.rotation.set(-.45+Math.sin(t*1.2)*.08,Math.sin(t*.8)*.15,0);
+    rx('shoulderL',-2.45+onda*.18);rx('elbowL',-.25+Math.cos(t*2.4)*.1);
+    rx('shoulderR',-2.4+onda*.18);rx('elbowR',-.25-Math.cos(t*2.4)*.1);
+    B.shoulderL.rotation.z=.26;B.shoulderR.rotation.z=-.26;
+  }else if(mode=='walk'){
     const a=t*4.5;
     hips.position.y=.72+Math.abs(Math.cos(a))*.02;hips.rotation.z=Math.sin(a)*.05;chest.rotation.y=Math.sin(a)*.08;
     rx('cape',.25+Math.abs(Math.sin(a))*.1);rx('shoulderL',-.35+Math.sin(a)*.35);rx('shoulderR',-.4-Math.sin(a)*.1);
@@ -125,7 +144,13 @@ function tick(t){
       tick(t);
     },
   };
-};
+}
+
+export const criar_bruxa: FabricaCriaturaHex = (cache, usarSombras) =>
+  criarBruxaBase(cache, usarSombras, false);
+
+export const criar_bruxa_branca: FabricaCriaturaHex = (cache, usarSombras) =>
+  criarBruxaBase(cache, usarSombras, true);
 
 export const criar_esqueleto: FabricaCriaturaHex = (cache, usarSombras) => {
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;

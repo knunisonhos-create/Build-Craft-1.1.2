@@ -548,6 +548,9 @@ export function gerarPropsChunk(
       // seguem a mesma densidade esparsa das rochas mineráveis
       if (TIPOS_ROCHA_GRANDE.has(def.prop)) {
         if (!ehCandidatoRochaGrande(gx, gz, bIdx, seedNum)) continue;
+      } else if (ehArvore && (bIdx === 4 || bIdx === 20)) {
+        // Planície/campos e pradaria florida usam passagem dedicada (2–3 árvores por 30×30 tiles)
+        continue;
       } else if (!propInstanciaVisivel(def, gx, gz, 0, 256, seedNum, espacamentoFloresta)) continue;
 
       const yNW = getCanto(lx, lz, 0);
@@ -763,6 +766,125 @@ export function gerarPropsChunk(
     }
   }
 
+  // Passagem dedicada: árvores esparsas em Planície/Campos (4) e Pradaria Florida (20).
+  // Garante ~2–3 árvores a cada 30×30 tiles ((30/19)^2 ≈ 2.49), sem aglomerados nem clareiras vazias.
+  {
+    const lado = LADO_CELULA_ARVORE_PLANICIE;
+    const ocupadosArv = new Set<number>();
+    for (const arr of propsMap.values()) {
+      for (let o = 0; o < arr.length; o += 9) {
+        const tx = Math.floor(arr[o]);
+        const tz = Math.floor(arr[o + 2]);
+        ocupadosArv.add((tx - origemX + 2) * 4096 + (tz - origemZ + 2));
+      }
+    }
+    const dentroZonaAplanada = (gx: number, gz: number) => {
+      if (!zonasAplanadas) return false;
+      for (const z of zonasAplanadas) {
+        const rLim = z.raioPlano + 1.2;
+        const dx = gx + 0.5 - z.mundoX;
+        const dz = gz + 0.5 - z.mundoZ;
+        if (dx * dx + dz * dz <= rLim * rLim) return true;
+      }
+      return false;
+    };
+    const elegivelArv = (lx: number, lz: number) => {
+      if (lx < 0 || lz < 0 || lx >= TAMANHO_CHUNK || lz >= TAMANHO_CHUNK) return false;
+      const i = lz * TAMANHO_CHUNK + lx;
+      const bIdx = bioma[i];
+      if (bIdx !== 4 && bIdx !== 20) return false;
+      const def = LISTA_TILES[tile[i]];
+      if (tile[i] === idxEstradaPedraCinza || def.detalhe === 'trilha') return false;
+      if (tipoAgua[i] !== AGUA_NENHUMA_LOCAL || def.ehAgua) return false;
+      if (lajes[i] <= 0 || dados.escarpa[i] === 1) return false;
+      const hBlocos = lajes[i] * ALTURA_LAJE;
+      if (hBlocos > (LINHA_ARVORES_BLOCOS[bIdx] ?? 32)) return false;
+      const gx = origemX + lx;
+      const gz = origemZ + lz;
+      if (dentroZonaAplanada(gx, gz)) return false;
+      if (planoCavernas && pontoEmAcessoEntradaCaverna(planoCavernas, gx, gz)) return false;
+      if (ocupadosArv.has((lx + 2) * 4096 + (lz + 2))) return false;
+      const hx = lx + 1;
+      const hz = lz + 1;
+      const hLajes = lajes[i];
+      const maxDelta = Math.max(
+        Math.abs(hLajes - haloLajes[(hz - 1) * dimHalo1 + hx]),
+        Math.abs(hLajes - haloLajes[(hz + 1) * dimHalo1 + hx]),
+        Math.abs(hLajes - haloLajes[hz * dimHalo1 + (hx - 1)]),
+        Math.abs(hLajes - haloLajes[hz * dimHalo1 + (hx + 1)]),
+      );
+      if (maxDelta > LIMITE_RAMPA) return false;
+      const yNW = getCanto(lx, lz, 0);
+      const ySW = getCanto(lx, lz, 1);
+      const ySE = getCanto(lx, lz, 2);
+      const yNE = getCanto(lx, lz, 3);
+      return Math.max(yNW, ySW, ySE, yNE) - Math.min(yNW, ySW, ySE, yNE) <= 0.52;
+    };
+    const cx0 = Math.floor(origemX / lado);
+    const cz0 = Math.floor(origemZ / lado);
+    const cx1 = Math.floor((origemX + TAMANHO_CHUNK - 1) / lado);
+    const cz1 = Math.floor((origemZ + TAMANHO_CHUNK - 1) / lado);
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const ax = cx * lado + Math.floor(hash2D(cx, cz, seedNum ^ 0x4f1b2c3d) * lado);
+        const az = cz * lado + Math.floor(hash2D(cx, cz, seedNum ^ 0x7a2d5e1f) * lado);
+        if (ax < origemX || az < origemZ || ax >= origemX + TAMANHO_CHUNK || az >= origemZ + TAMANHO_CHUNK) continue;
+        let escolhido: [number, number] | null = null;
+        for (let raio = 0; raio <= 3 && !escolhido; raio++) {
+          for (let dz = -raio; dz <= raio && !escolhido; dz++) {
+            for (let dx = -raio; dx <= raio && !escolhido; dx++) {
+              if (Math.max(Math.abs(dx), Math.abs(dz)) !== raio) continue;
+              const lx = ax + dx - origemX;
+              const lz = az + dz - origemZ;
+              if (elegivelArv(lx, lz)) escolhido = [lx, lz];
+            }
+          }
+        }
+        if (!escolhido) continue;
+        const [lx, lz] = escolhido;
+        const i = lz * TAMANHO_CHUNK + lx;
+        const gx = origemX + lx;
+        const gz = origemZ + lz;
+        const bIdx = bioma[i];
+        const bInfo = LISTA_BIOMAS[bIdx];
+        auxGeo.yNW = getCanto(lx, lz, 0);
+        auxGeo.ySW = getCanto(lx, lz, 1);
+        auxGeo.ySE = getCanto(lx, lz, 2);
+        auxGeo.yNE = getCanto(lx, lz, 3);
+        const inclinado = Math.max(Math.abs(auxGeo.yNW - auxGeo.ySE), Math.abs(auxGeo.ySW - auxGeo.yNE)) > 0.12;
+        const py = avaliarAlturaNaSuperficie(auxGeo, 0.5, 0.5) - (inclinado ? 0.30 : 0.06);
+        const rot = Math.floor(hash2D(gx + 11, gz + 13, seedNum ^ 307) * 6) * (Math.PI / 3);
+        const alturaArvoreBlocos = 6 + Math.floor(hash2D(gx + 19, gz + 31, seedNum ^ 409) * 5);
+        const esc = alturaArvoreBlocos / 8.0;
+        const corVar = 0.88 + hash2D(gx + 23, gz + 37, seedNum ^ 503) * 0.24;
+        const rEsp = hash2D(gx * 13 + 7, gz * 17 + 11, seedNum ^ 0x62a9d1);
+        let tipoArv: TipoProp = bIdx === 20 ? (rEsp < 0.55 ? 'betula' : 'arvore_carvalho') : 'arvore_carvalho';
+        let corHex = tipoArv === 'betula' ? '#95b84b' : '#4a8f3e';
+        if (bIdx === 4 && rEsp >= 0.72 && rEsp < 0.86) {
+          tipoArv = 'arvore_outonal';
+          corHex = rEsp < 0.79 ? '#c96b2b' : '#d6972e';
+        } else if (bIdx === 4 && rEsp >= 0.86) {
+          tipoArv = 'arvore_salgueiro';
+          corHex = '#5a8f49';
+        }
+        const [cr, cg, cb] = hexParaRgb(corHex);
+        addProp(
+          tipoArv,
+          gx + 0.5,
+          py,
+          gz + 0.5,
+          esc,
+          rot,
+          clamp((cr / 255) * corVar, 0, 1),
+          clamp((cg / 255) * corVar, 0, 1),
+          clamp((cb / 255) * corVar, 0, 1),
+          bInfo ? bInfo.ventoIntensidade : 0.76,
+        );
+        ocupadosArv.add((lx + 2) * 4096 + (lz + 2));
+      }
+    }
+  }
+
   // Passagem dedicada: Cristal Sombrio (planejado deterministicamente no mundo:
   // máximo de 10 por bioma, máximo de 70 no mundo inteiro e ausente em vários biomas).
   if (dados.cristaisSombriosPlanejados && dados.cristaisSombriosPlanejados.length > 0) {
@@ -871,6 +993,8 @@ const AGUA_NENHUMA_LOCAL = 0;
 /** Arbustos com espinhos na floresta tropical: lado da célula candidata e chance por célula. */
 export const ESPACAMENTO_ARBUSTO_ESPINHOS_TROPICAL = 6;
 export const CHANCE_ARBUSTO_ESPINHOS_TROPICAL = 0.30;
+/** Lado da célula (em tiles) para árvores esparsas em Planície e Pradaria Florida (~2–3 por 30×30). */
+export const LADO_CELULA_ARVORE_PLANICIE = 19;
 
 export {
   ESPACAMENTO_CRISTAL_SOMBRIO,

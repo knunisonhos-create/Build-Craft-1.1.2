@@ -6,6 +6,7 @@
  */
 
 import type { TipoItemId } from '../jogo/inventarioLogica';
+import { CHANCE_DROP_SEMENTE } from '../jogo/recursosForjasLogica';
 import type { TipoCriatura } from './criaturas/catalogo';
 
 export interface Ponto3D {
@@ -331,7 +332,7 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
       const drops: ItemDropCriatura[] = [
         { itemId: 'fibra_grama', quantidade: randInt(2, 3) },
       ];
-      if (rng() < 0.05) drops.push({ itemId: 'semente', quantidade: 1 });
+      if (rng() < CHANCE_DROP_SEMENTE) drops.push({ itemId: 'semente', quantidade: 1 });
       if (rng() < 0.6) drops.push({ itemId: 'espinho_gigante', quantidade: 1 });
       if (rng() < 0.15) drops.push({ itemId: 'flor_cacto', quantidade: 1 });
       return drops;
@@ -447,6 +448,11 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
       if (rng() < 0.35) drops.push({ itemId: 'flor_lunar', quantidade: 1 });
       return drops;
     }
+    case 'bruxa_sacrificio':
+    case 'mercador_amaldicoado':
+    case 'forasteiro_lobisomem':
+    case 'cacador_amaldicoado':
+      return [];
     case 'esqueleto': {
       const drops: ItemDropCriatura[] = [{ itemId: 'osso', quantidade: randInt(1, 2) }];
       if (rng() < 0.05) drops.push({ itemId: 'chave_enferrujada', quantidade: 1 });

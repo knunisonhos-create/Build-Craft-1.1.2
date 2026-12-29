@@ -184,26 +184,36 @@ function tick(t){
   };
 };
 
-export const criar_aldeao: FabricaCriaturaHex = (cache, usarSombras) => {
+function criarAldeaoBase(
+  cache: Parameters<FabricaCriaturaHex>[0],
+  usarSombras: Parameters<FabricaCriaturaHex>[1],
+  variante: 'aldeao' | 'mercador' | 'forasteiro',
+): ReturnType<FabricaCriaturaHex> {
+const mercadorAmaldicoado = variante === 'mercador';
+const ehForasteiro = variante === 'forasteiro';
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 const n=a=>(rnd()-.5)*2*a;
 
 // ---------- texturas 32x32 com ruído ----------
 let _mSeq=0;
+const pref=mercadorAmaldicoado?"ma_m":ehForasteiro?"fl_m":"m";
 const tex=(fn,rep)=>criarTex32(fn,rep,cache);
-const M=(fn,rep,o)=>{const k="m"+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
-const skin=M((x,y)=>{let v=n(10);if(rnd()<.04)v-=22;if(rnd()<.03)v+=14;return[214+v,160+v,122+v*.9]});
-const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return[84+v,56+v*.8,34+v*.6]});
-const tunic=M((x,y)=>{const w=((x>>1)+(y>>1))%2?8:-8;const v=n(8)+w;return[146+v,98+v*.8,62+v*.6]});
-const pants=M((x,y)=>{const w=(x+y)%2?5:-5;const v=n(8)+w;return[96+v,80+v,60+v*.8]});
-const boot=M((x,y)=>{const v=n(10);if(y%8==0)return[40,28,20];return[72+v,48+v*.8,30+v*.6]});
-const belt=M((x,y)=>{const v=n(10);if(x>12&&x<20&&y>8&&y<24)return[190+v,170+v,70];return[70+v,44+v*.7,26]});
-const straw=M((x,y)=>{const w=(y%4==0||(x+(y>>2)*3)%6==0)?-20:0;const v=n(10);return[220+v+w,188+v+w,98+v*.6+w]},6,{side:T.DoubleSide});
+const M=(fn,rep,o)=>{const k=pref+(_mSeq++);let mat=cache.cache.get(k);if(!mat){mat=new T.MeshLambertMaterial(Object.assign({map:tex(fn,rep),flatShading:true},o));cache.cache.set(k,mat);cache.materiais.push(mat);}return mat;};
+const skin=M((x,y)=>{let v=n(10);if(rnd()<.04)v-=22;if(rnd()<.03)v+=14;return mercadorAmaldicoado?[194+v,148+v,118+v*.9]:ehForasteiro?[196+v,154+v,124+v*.9]:[214+v,160+v,122+v*.9]});
+const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return mercadorAmaldicoado?[34+v,28+v*.8,30+v*.6]:ehForasteiro?[48+v,36+v*.8,28+v*.6]:[84+v,56+v*.8,34+v*.6]});
+const tunic=M((x,y)=>{const w=((x>>1)+(y>>1))%2?8:-8;const v=n(8)+w;if(mercadorAmaldicoado)return[42+v,34+v*.8,48+v];if(ehForasteiro){const rasgo=((x*7+y*13)%19===0)||(y>=23&&((x+y)%5<2));const mancha=(Math.hypot(x-10,y-18)<5||Math.hypot(x-22,y-11)<4)?-18:0;return rasgo?[52+v,42+v*.8,34+v*.6]:[104+v+mancha,86+v*.9+mancha,68+v*.8+mancha];}return[146+v,98+v*.8,62+v*.6]});
+const pants=M((x,y)=>{const w=(x+y)%2?5:-5;const v=n(8)+w;if(mercadorAmaldicoado)return[28+v,24+v,34+v];if(ehForasteiro){const remendo=(x>8&&x<15&&y>14&&y<22)?18:0;const rasgo=(y>21&&((x*3+y)%9===0))?-26:0;return[68+v+remendo+rasgo,62+v+remendo*.8+rasgo,52+v*.9+remendo*.5+rasgo];}return[96+v,80+v,60+v*.8]});
+const boot=M((x,y)=>{const v=n(10);if(y%8==0)return[16,12,14];return mercadorAmaldicoado?[32+v,22+v*.8,20+v*.6]:ehForasteiro?[54+v,38+v*.8,26+v*.6]:[72+v,48+v*.8,30+v*.6]});
+const belt=M((x,y)=>{const v=n(10);if(x>12&&x<20&&y>8&&y<24)return ehForasteiro?[110+v,96+v,58]:[190+v,170+v,70];return mercadorAmaldicoado?[38+v,26+v*.7,22]:ehForasteiro?[56+v,38+v*.7,24]:[70+v,44+v*.7,26]});
+const straw=M((x,y)=>{const w=(y%4==0||(x+(y>>2)*3)%6==0)?-20:0;const v=n(10);return mercadorAmaldicoado?[48+v+w,38+v+w,52+v*.8+w]:ehForasteiro?[88+v+w,74+v+w,58+v*.7+w]:[220+v+w,188+v+w,98+v*.6+w]},6,{side:T.DoubleSide});
 const wood=M((x,y)=>{const g=Math.sin(x*1.3+Math.sin(y*.4)*1.5)*10,v=n(9)+g;const d=Math.hypot(x-20,y-12)<3?-30:0;return[124+v+d,86+v*.8+d,50+v*.5+d]});
 const iron=M((x,y)=>{const v=n(16);return[120+v,124+v,130+v]});
 const eyeSide=M((x,y)=>[236+n(6),232+n(6),224]);
-const eyeCap=M((x,y)=>{const dx=x-16,dy=y-16,q=dx*dx+dy*dy;if(q<18)return[12,10,8];if(q<80)return[70+n(8),100+n(8),150+n(8)];return[240+n(6),236+n(6),228+n(6)]},1);
+const eyeCap=M((x,y)=>{const dx=x-16,dy=y-16,q=dx*dx+dy*dy;if(q<18)return[12,10,8];if(q<80)return ehForasteiro?[150+n(8),112+n(8),48+n(8)]:[70+n(8),100+n(8),150+n(8)];return[240+n(6),236+n(6),228+n(6)]},1);
 const stone=M((x,y)=>{const v=n(14);if(rnd()<.06)return[120+v,90+v,56];return[78+v,138+v*1.2,56+v*.5]},8);
+const packMat=mercadorAmaldicoado?M((x,y)=>{const w=(x%8===0||y%10===0)?-12:0;const v=n(8)+w;return[58+v,38+v*.8,26+v*.6]}):null;
+const packTrim=mercadorAmaldicoado?M((x,y)=>{const v=n(10);return[164+v,128+v,54+v*.5]}):null;
+const ragMat=ehForasteiro?M((x,y)=>{const v=n(12);const f=(x+y)%6===0?-18:0;return[76+v+f,60+v*.9+f,48+v*.8+f]},1,{side:T.DoubleSide}):null;
 
 // ---------- helpers de geometria (tudo hexagonal) ----------
 const scene=new T.Group();const B={};
@@ -222,9 +232,37 @@ const root=J('root',scene);
 const hips=J('hips',root,0,.85,0);
 hex(hips,.15,.16,.14,pants,0,1,.85);
 hex(hips,.19,.21,.18,tunic,-.06,1,.82);
+if(ehForasteiro && ragMat){
+  // Tiras rasgadas na barra da túnica
+  for(let i=0;i<5;i++){
+    const ang=(i/5)*Math.PI*2+0.3;
+    const flap=hex(hips,.04,.012,.16,ragMat,-.16,1,.35);
+    flap.position.set(Math.cos(ang)*.16,-.16,Math.sin(ang)*.13);
+    flap.rotation.z=(i%2?1:-1)*.18;
+    flap.rotation.y=-ang;
+  }
+}
 const spine=J('spine',hips,0,.06,0);
 hex(spine,.17,.15,.42,tunic,.21,1,.8);
 hex(spine,.158,.158,.05,belt,.02,1,.82);
+if(ehForasteiro && ragMat){
+  // Cachecol/manto surrado e rasgado nos ombros
+  hex(spine,.195,.185,.12,ragMat,.37,1.06,.88);
+  const ponta=hex(spine,.06,.02,.24,ragMat,.22,1,.3);
+  ponta.position.set(.09,.22,-.15);
+  ponta.rotation.z=-.24;
+}
+if(mercadorAmaldicoado && packMat && packTrim){
+  // Mochila grande do Mercador Amaldiçoado presa às costas
+  const pack=J('backpack',spine,0,.28,-.27);
+  hex(pack,.24,.22,.56,packMat,0,1.05,.72);
+  const rolo=hex(pack,.11,.11,.46,straw,.33);rolo.rotation.z=Math.PI/2;
+  hex(pack,.245,.245,.06,packTrim,.06,1.06,.75);
+  hex(pack,.07,.07,.09,packTrim,.06).position.z=-.18;
+  for(const s of[-1,1]){
+    const alca=hex(pack,.026,.026,.46,belt,.02);alca.position.set(s*.13,.02,.21);
+  }
+}
 const chest=J('chest',spine,0,.34,0);
 const neck=J('neck',chest,0,.04,0);hex(neck,.055,.06,.11,skin,.05);
 const head=J('head',neck,0,.1,0);
@@ -245,9 +283,13 @@ for(const s of[-1,1]){
   const m=hex(ear,.03,.03,.02,skin,0,1,1.3);m.rotation.z=Math.PI/2;
 }
 hex(head,.12,.115,.14,hair,.18).position.z=-.03;
-hex(head,.105,.13,.1,straw,.285);
-hex(head,.27,.27,.022,straw,.243);
-hex(head,.131,.131,.03,belt,.255);
+if(ehForasteiro){
+  hex(head,.126,.122,.085,hair,.22).position.z=-.025;
+}else{
+  hex(head,.105,.13,.1,straw,.285);
+  hex(head,.27,.27,.022,straw,.243);
+  hex(head,.131,.131,.03,belt,.255);
+}
 // braços
 for(const s of[-1,1]){
   const side=s<0?'L':'R';
@@ -344,7 +386,16 @@ function tick(t){
       tick(t);
     },
   };
-};
+}
+
+export const criar_aldeao: FabricaCriaturaHex = (cache, usarSombras) =>
+  criarAldeaoBase(cache, usarSombras, 'aldeao');
+
+export const criar_mercador_amaldicoado: FabricaCriaturaHex = (cache, usarSombras) =>
+  criarAldeaoBase(cache, usarSombras, 'mercador');
+
+export const criar_forasteiro_lobisomem: FabricaCriaturaHex = (cache, usarSombras) =>
+  criarAldeaoBase(cache, usarSombras, 'forasteiro');
 
 export const criar_guarda: FabricaCriaturaHex = (cache, usarSombras) => {
 let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;

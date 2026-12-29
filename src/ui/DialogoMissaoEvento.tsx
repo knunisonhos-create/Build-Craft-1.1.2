@@ -24,6 +24,24 @@ import {
   xpRecompensaMissao,
 } from '../jogo/vilaProgressoLogica';
 
+export interface AcaoDialogoPersonalizado {
+  id: string;
+  label: string;
+  variante?: 'primario' | 'secundario' | 'perigo';
+  desabilitado?: boolean;
+  onClick: () => void;
+}
+
+export interface DialogoPersonalizadoMissao {
+  titulo: string;
+  subtitulo?: string;
+  selo?: string;
+  fala: string;
+  aviso?: string;
+  resumoExtra?: string;
+  acoes: readonly AcaoDialogoPersonalizado[];
+}
+
 export interface DialogoMissaoEventoProps {
   aberto: boolean;
   estado: EstadoMissoesEvento;
@@ -33,6 +51,7 @@ export interface DialogoMissaoEventoProps {
   nivelVila?: number;
   xpVila?: number;
   xpProximoNivel?: number;
+  dialogoPersonalizado?: DialogoPersonalizadoMissao;
   onFechar: () => void;
   onAceitar: () => void;
   onResgatar: () => void;
@@ -50,6 +69,7 @@ export function DialogoMissaoEvento({
   nivelVila = 1,
   xpVila = 0,
   xpProximoNivel,
+  dialogoPersonalizado,
   onFechar,
   onAceitar,
   onResgatar,
@@ -64,6 +84,89 @@ export function DialogoMissaoEvento({
   }, [aberto, estado.status, estado.missao?.id]);
 
   if (!aberto) return null;
+
+  if (dialogoPersonalizado) {
+    return (
+      <div
+        className="pointer-events-auto fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) onFechar();
+        }}
+      >
+        <div className="w-full max-w-2xl overflow-hidden rounded-2xl border border-amber-300/30 bg-[#0d1620] p-5 text-slate-100 shadow-2xl">
+          <div className="flex items-center justify-between gap-3 border-b border-slate-200/10 pb-3">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-500/15 text-amber-300">
+                <UserRound className="h-5 w-5" />
+              </div>
+              <div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-base font-bold text-amber-100">
+                    {dialogoPersonalizado.titulo}
+                  </h2>
+                  {dialogoPersonalizado.selo && (
+                    <span className="rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200">
+                      {dialogoPersonalizado.selo}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-400">
+                  {dialogoPersonalizado.subtitulo ?? nomeVila}
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={onFechar}
+              className="rounded-lg border border-slate-200/15 bg-slate-800/80 p-1.5 text-slate-300 hover:bg-slate-700 hover:text-white"
+              title="Fechar (ESC)"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-amber-200/15 bg-[#121e2b] p-4">
+            <p className="text-sm leading-relaxed text-amber-50/95">
+              “{dialogoPersonalizado.fala}”
+            </p>
+            {dialogoPersonalizado.aviso && (
+              <p className="mt-2.5 text-xs font-medium text-amber-300">
+                {dialogoPersonalizado.aviso}
+              </p>
+            )}
+          </div>
+
+          {dialogoPersonalizado.resumoExtra && (
+            <div className="mt-3 rounded-xl border border-slate-200/10 bg-[#0a1119] px-3.5 py-2.5 text-xs font-medium text-slate-200">
+              {dialogoPersonalizado.resumoExtra}
+            </div>
+          )}
+
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+            {dialogoPersonalizado.acoes.map((acao) => {
+              const cls =
+                acao.variante === 'perigo'
+                  ? 'rounded-xl border border-rose-300/45 bg-rose-600 px-4 py-2 text-sm font-bold text-white shadow-lg hover:bg-rose-500 disabled:cursor-not-allowed disabled:opacity-45'
+                  : acao.variante === 'primario'
+                    ? 'rounded-xl border border-amber-300/40 bg-amber-500 px-4 py-2 text-sm font-bold text-slate-950 shadow-lg hover:bg-amber-400 disabled:cursor-not-allowed disabled:opacity-45'
+                    : 'rounded-xl border border-slate-200/15 bg-slate-800/80 px-4 py-2 text-sm font-semibold text-slate-200 hover:bg-slate-700 disabled:cursor-not-allowed disabled:opacity-45';
+              return (
+                <button
+                  key={acao.id}
+                  type="button"
+                  disabled={acao.desabilitado}
+                  onClick={acao.onClick}
+                  className={cls}
+                >
+                  {acao.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   const missao = estado.missao;
   const pronta = missaoProntaParaEntrega(estado, inventario, estacoesPresentes);

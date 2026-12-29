@@ -24,6 +24,8 @@ export const POSTURA_POR_CRIATURA: Record<TipoCriatura, PosturaCriatura> = {
   // Bípedes (caem para frente)
   aldea: 'bipede',
   aldeao: 'bipede',
+  mercador_amaldicoado: 'bipede',
+  forasteiro_lobisomem: 'bipede',
   guarda: 'bipede',
   necromante: 'bipede',
   pombo: 'bipede',
@@ -36,7 +38,9 @@ export const POSTURA_POR_CRIATURA: Record<TipoCriatura, PosturaCriatura> = {
   monstro_neves: 'bipede',
   troll: 'bipede',
   bruxa: 'bipede',
+  bruxa_sacrificio: 'bipede',
   esqueleto: 'bipede',
+  cacador_amaldicoado: 'bipede',
   ladra: 'bipede',
   lobisomem_bipe: 'bipede',
   diabrete: 'bipede',

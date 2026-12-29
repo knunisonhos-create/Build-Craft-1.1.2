@@ -5,6 +5,9 @@
  * 2. Sinal no Céu (10% de chance por noite): estrela muito brilhante aponta uma direção;
  *    ao chegar durante a noite, um feixe de luz revela o Anjo flutuante, que concede
  *    uma bênção permanente (+20 vida, +15% dano ou +25 energia).
+ * 3. O Sacrifício (10% de chance por noite): se o jogador estiver em uma vila entre 20:00 e 20:59,
+ *    os NPCs pegam tochas, marcham ~200 tiles até uma fogueira com uma bruxa de vestes brancas
+ *    e realizam um ritual onde 1 aldeão morre a cada 10s até a bruxa ser derrotada ou amanhecer.
  */
 
 import {
@@ -16,6 +19,14 @@ import {
 
 export const CHANCE_LUA_SANGRENTA = 0.10;
 export const CHANCE_SINAL_CEU = 0.10;
+export const CHANCE_SACRIFICIO = 0.10;
+
+export const DIST_RITUAL_SACRIFICIO = 200;
+export const INTERVALO_MORTE_SACRIFICIO_SEG = 10;
+export const XP_RECOMPENSA_SACRIFICIO = 200;
+export const DANO_MORADOR_SACRIFICIO = 3;
+export const VIDA_BRUXA_SACRIFICIO = 120;
+export const DANO_BRUXA_SACRIFICIO = 10;
 
 export const VIDA_DIABRETE = 50;
 export const DANO_DIABRETE = 10;
@@ -29,7 +40,8 @@ export const DIST_MAX_SINAL_CEU = 1650;
 export const RAIO_INTERACAO_ANJO = 5.5;
 export const RAIO_REVELACAO_FEIXE_ANJO = 240;
 
-export type TipoEventoNoturno = 'nenhum' | 'lua_sangrenta' | 'sinal_ceu';
+export type TipoEventoNoturno = 'nenhum' | 'lua_sangrenta' | 'sinal_ceu' | 'sacrificio';
+export type FaseSacrificio = 'aguardando' | 'procissao' | 'ritual' | 'combate' | 'encerrado';
 export type TipoBencaoAnjo = 'vida' | 'dano' | 'energia';
 
 export interface EstadoBencaosAnjo {
@@ -53,6 +65,14 @@ export interface EstadoEventosNoturnos {
   estrelaMundoZ: number;
   direcaoTexto: string;
   anjoReclamado: boolean;
+  /** ID da vila afetada pelo evento O Sacrifício nesta noite. */
+  sacrificioVilaId: string;
+  /** Indica se a procissão de O Sacrifício já foi iniciada nesta noite. */
+  sacrificioIniciado: boolean;
+  /** Indica se O Sacrifício já terminou nesta noite (vitória, mortes ou amanhecer). */
+  sacrificioEncerrado: boolean;
+  /** Garante recompensa única de 200 XP (vila + jogador), inclusive após recarregar o save. */
+  sacrificioRecompensaConcedida: boolean;
 }
 
 export function criarEstadoBencaosAnjoInicial(): EstadoBencaosAnjo {
@@ -67,6 +87,10 @@ export function criarEstadoEventosNoturnosInicial(): EstadoEventosNoturnos {
     estrelaMundoZ: 0,
     direcaoTexto: '',
     anjoReclamado: false,
+    sacrificioVilaId: '',
+    sacrificioIniciado: false,
+    sacrificioEncerrado: false,
+    sacrificioRecompensaConcedida: false,
   };
 }
 
@@ -87,6 +111,22 @@ export function ehHorarioDiabretesLuaSangrenta(hora: number): boolean {
 }
 
 /**
+ * Janela para início de O Sacrifício: jogador dentro de uma vila entre 20:00 e 20:59.
+ */
+export function ehJanelaInicioSacrificio(hora: number): boolean {
+  const h = ((hora % 24) + 24) % 24;
+  return h >= 20 && h < 21;
+}
+
+/**
+ * Se passar das 21:00 (ou amanhecer) sem o jogador estar em uma vila, O Sacrifício não acontece nessa noite.
+ */
+export function deveCancelarSacrificioPendente(hora: number): boolean {
+  const h = ((hora % 24) + 24) % 24;
+  return h >= 21 || h < 6;
+}
+
+/**
  * Calcula um índice estável para a noite atual (madrugada 00:00..05:59 pertence à mesma noite que começou às 18:00 do dia anterior).
  */
 export function calcularIndiceNoite(dia: number, hora: number): number {
@@ -96,13 +136,116 @@ export function calcularIndiceNoite(dia: number, hora: number): number {
 }
 
 /**
- * Sorteia o evento da noite. Cada um dos dois eventos tem exatamente 10% de chance por noite.
+ * Sorteia o evento da noite. Cada um dos três eventos tem exatamente 10% de chance por noite (máx. 1 por noite).
  */
 export function sortearEventoNoite(rng: () => number = Math.random): TipoEventoNoturno {
   const r = rng();
-  if (r < CHANCE_LUA_SANGRENTA) return 'lua_sangrenta';
-  if (r < CHANCE_LUA_SANGRENTA + CHANCE_SINAL_CEU) return 'sinal_ceu';
+  const l1 = CHANCE_LUA_SANGRENTA;
+  const l2 = Math.round((CHANCE_LUA_SANGRENTA + CHANCE_SINAL_CEU) * 1e6) / 1e6;
+  const l3 = Math.round((CHANCE_LUA_SANGRENTA + CHANCE_SINAL_CEU + CHANCE_SACRIFICIO) * 1e6) / 1e6;
+  if (r < l1) return 'lua_sangrenta';
+  if (r < l2) return 'sinal_ceu';
+  if (r < l3) return 'sacrificio';
   return 'nenhum';
+}
+
+/**
+ * Avança o cronômetro de sacrifício apenas enquanto o círculo está formado e em ritual.
+ * A cada INTERVALO_MORTE_SACRIFICIO_SEG (10s), sinaliza que o próximo aldeão deve caminhar até a fogueira.
+ */
+export function avancarTimerMorteSacrificio(
+  timerAtualSeg: number,
+  dtSeg: number,
+  fase: FaseSacrificio,
+): { novoTimerSeg: number; deveSacrificar: boolean } {
+  if (fase !== 'ritual' || !Number.isFinite(dtSeg) || dtSeg <= 0) {
+    return { novoTimerSeg: Math.max(0, timerAtualSeg), deveSacrificar: false };
+  }
+  const prox = Math.max(0, timerAtualSeg) + dtSeg;
+  if (prox >= INTERVALO_MORTE_SACRIFICIO_SEG) {
+    return {
+      novoTimerSeg: prox - INTERVALO_MORTE_SACRIFICIO_SEG,
+      deveSacrificar: true,
+    };
+  }
+  return { novoTimerSeg: prox, deveSacrificar: false };
+}
+
+/**
+ * Inicia o combate de O Sacrifício quando o jogador ataca a bruxa branca.
+ */
+export function acionarCombateSacrificio(faseAtual: FaseSacrificio): FaseSacrificio {
+  if (faseAtual === 'encerrado') return 'encerrado';
+  return 'combate';
+}
+
+/**
+ * Concede uma única vez a recompensa de vitória de O Sacrifício (200 XP vila + 200 XP jogador).
+ */
+export function reclamarRecompensaSacrificio(estado: EstadoEventosNoturnos): {
+  concedida: boolean;
+  xpVila: number;
+  xpJogador: number;
+  estado: EstadoEventosNoturnos;
+} {
+  if (estado.sacrificioRecompensaConcedida) {
+    return {
+      concedida: false,
+      xpVila: 0,
+      xpJogador: 0,
+      estado: {
+        ...estado,
+        sacrificioEncerrado: true,
+      },
+    };
+  }
+  return {
+    concedida: true,
+    xpVila: XP_RECOMPENSA_SACRIFICIO,
+    xpJogador: XP_RECOMPENSA_SACRIFICIO,
+    estado: {
+      ...estado,
+      sacrificioRecompensaConcedida: true,
+      sacrificioEncerrado: true,
+    },
+  };
+}
+
+/**
+ * Escolhe um local em terra firme, plano e livre a cerca de 200 tiles da vila para o ritual de O Sacrifício.
+ */
+export function escolherLocalRitualSacrificio(
+  vilaX: number,
+  vilaZ: number,
+  ehLocalValido: (mundoX: number, mundoZ: number) => boolean,
+  rng: () => number = Math.random,
+  limites?: { minX: number; maxX: number; minZ: number; maxZ: number },
+): { mundoX: number; mundoZ: number; direcaoTexto: string } | null {
+  const minX = limites?.minX ?? MUNDO_MIN_X + 64;
+  const maxX = limites?.maxX ?? MUNDO_MAX_X - 64;
+  const minZ = limites?.minZ ?? MUNDO_MIN_Z + 64;
+  const maxZ = limites?.maxZ ?? MUNDO_MAX_Z - 64;
+
+  const raios = [DIST_RITUAL_SACRIFICIO, 185, 215, 170, 235, 155, 255];
+  const faseBase = rng() * Math.PI * 2;
+  for (let ri = 0; ri < raios.length; ri++) {
+    const dist = raios[ri];
+    const amostras = ri === 0 ? 24 : 20;
+    for (let ai = 0; ai < amostras; ai++) {
+      const ang = faseBase + (ai * Math.PI * 2) / amostras;
+      const x = Math.round(vilaX + Math.cos(ang) * dist);
+      const z = Math.round(vilaZ + Math.sin(ang) * dist);
+      if (x < minX || x > maxX || z < minZ || z > maxZ) continue;
+      if (ehLocalValido(x, z)) {
+        return {
+          mundoX: x,
+          mundoZ: z,
+          direcaoTexto: calcularDirecaoCardeal(vilaX, vilaZ, x, z),
+        };
+      }
+    }
+  }
+  return null;
 }
 
 /**
@@ -230,7 +373,7 @@ export function sanitizarEstadoEventosNoturnos(raw: unknown): EstadoEventosNotur
   const r = raw as Record<string, unknown>;
   const ev = r.evento;
   const evento: TipoEventoNoturno =
-    ev === 'lua_sangrenta' || ev === 'sinal_ceu' ? ev : 'nenhum';
+    ev === 'lua_sangrenta' || ev === 'sinal_ceu' || ev === 'sacrificio' ? ev : 'nenhum';
   return {
     noiteSorteada:
       typeof r.noiteSorteada === 'number' && Number.isFinite(r.noiteSorteada) && r.noiteSorteada > 0
@@ -241,5 +384,9 @@ export function sanitizarEstadoEventosNoturnos(raw: unknown): EstadoEventosNotur
     estrelaMundoZ: typeof r.estrelaMundoZ === 'number' && Number.isFinite(r.estrelaMundoZ) ? r.estrelaMundoZ : 0,
     direcaoTexto: typeof r.direcaoTexto === 'string' ? r.direcaoTexto : '',
     anjoReclamado: Boolean(r.anjoReclamado),
+    sacrificioVilaId: typeof r.sacrificioVilaId === 'string' ? r.sacrificioVilaId : '',
+    sacrificioIniciado: Boolean(r.sacrificioIniciado),
+    sacrificioEncerrado: Boolean(r.sacrificioEncerrado),
+    sacrificioRecompensaConcedida: Boolean(r.sacrificioRecompensaConcedida),
   };
 }

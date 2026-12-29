@@ -99,10 +99,12 @@ test('arbusto com espinhos causa dano sem foice e colhe sem dano com foice', () 
   assert.equal(comFoice.danoJogador, 0);
   assert.equal(comFoice.multiplicador, 2);
 
-  const drops = calcularDropsColetaNodo('arbusto_espinhos', 'foice_cobre');
+  const drops = calcularDropsColetaNodo('arbusto_espinhos', 'foice_cobre', 0.05);
   assert.ok(drops.some((d) => d.itemId === 'fibra_grama' && d.quantidade >= 4));
   assert.ok(drops.some((d) => d.itemId === 'erva_medicinal' && d.quantidade >= 2));
-  assert.ok(drops.some((d) => d.itemId === 'semente' && d.quantidade >= 2));
+  assert.ok(drops.some((d) => d.itemId === 'semente' && d.quantidade === 1));
+  const dropsSemSemente = calcularDropsColetaNodo('arbusto_espinhos', 'foice_cobre', 0.15);
+  assert.equal(dropsSemSemente.some((d) => d.itemId === 'semente'), false);
 });
 
 test('forja de cobre e forja de ferro exigem martelo para forjar equipamentos, mas fundem barras sem martelo', () => {

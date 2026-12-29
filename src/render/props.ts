@@ -2200,7 +2200,7 @@ export class GerenciadorProps {
           Boolean(mod.tingirRigido),
           false,
         );
-        if (TIPOS_ROCHA_RACHAVEL.has(lote.tipo)) {
+        if (TIPOS_ROCHA_RACHAVEL.has(lote.tipo) || ehArvore) {
           imRigido.userData.ehBaseRachadura = true;
         }
       }
@@ -2664,7 +2664,7 @@ export class GerenciadorProps {
           Boolean(mod.tingirRigido),
           false,
         );
-        if (TIPOS_ROCHA_RACHAVEL.has(lote.tipo)) {
+        if (TIPOS_ROCHA_RACHAVEL.has(lote.tipo) || ehArvore) {
           imRigido.userData.ehBaseRachadura = true;
         }
       }

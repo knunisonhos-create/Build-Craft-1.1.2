@@ -30,8 +30,14 @@ interface MenuLojaVilaProps {
   inventario: EstadoInventario;
   nivelVila?: number;
   nomeVila?: string;
+  tituloCustomizado?: string;
+  avisoTopo?: string;
+  somenteCompra?: boolean;
+  semRolagem?: boolean;
   ofertas?: ReadonlyArray<OfertaLojaVila>;
   ofertasLegumes?: readonly OfertaLegumeLoja[];
+  esgotadosIds?: ReadonlySet<string>;
+  precosOriginais?: ReadonlyMap<string, number>;
   onComprar: (ofertaId: string) => { sucesso: boolean; mensagem: string };
   onVender: (slotIdx: number, quantidade: number) => { sucesso: boolean; mensagem: string };
   onFechar: () => void;
@@ -52,6 +58,7 @@ interface OfertaCompraUnificada {
   estoqueTexto?: string;
   esgotado: boolean;
   bolsaJaLiberada: boolean;
+  precoOriginal?: number;
 }
 
 const SLOTS_GRADE_MIN_COMPRA = 18;
@@ -103,8 +110,14 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
   inventario,
   nivelVila = 1,
   nomeVila,
+  tituloCustomizado,
+  avisoTopo,
+  somenteCompra = false,
+  semRolagem = false,
   ofertas = OFERTAS_LOJA_VILA,
   ofertasLegumes = [],
+  esgotadosIds,
+  precosOriginais,
   onComprar,
   onVender,
   onFechar,
@@ -152,8 +165,9 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
         origem: oferta.origem,
         estacaoOrigem: oferta.estacaoOrigem,
         ingredientesReceita: oferta.ingredientesReceita,
-        esgotado: false,
+        esgotado: Boolean(esgotadosIds?.has(oferta.id)),
         bolsaJaLiberada,
+        precoOriginal: precosOriginais?.get(oferta.id),
       };
     }),
   ];
@@ -177,16 +191,21 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
       ? (itensVendaveis.find((v) => String(v.idx) === selecionadoId) ?? itensVendaveis[0] ?? null)
       : null;
 
-  const totalSlotsCompra = Math.max(
-    SLOTS_GRADE_MIN_COMPRA,
-    Math.ceil(ofertasCompra.length / 6) * 6,
-  );
+  const colunasCompra = semRolagem && ofertasCompra.length <= 3 ? 3 : 6;
+  const totalSlotsCompra = semRolagem
+    ? Math.max(colunasCompra, Math.ceil(ofertasCompra.length / colunasCompra) * colunasCompra)
+    : Math.max(
+        SLOTS_GRADE_MIN_COMPRA,
+        Math.ceil(ofertasCompra.length / 6) * 6,
+      );
   const totalSlotsVenda = Math.max(
     SLOTS_GRADE_MIN_VENDA,
     Math.ceil(itensVendaveis.length / 6) * 6,
   );
 
-  const tituloLoja = nomeVila ? `Loja · ${nomeVila} · Nível ${nivelVila}` : `Loja da Vila · Nível ${nivelVila}`;
+  const tituloLoja =
+    tituloCustomizado ??
+    (nomeVila ? `Loja · ${nomeVila} · Nível ${nivelVila}` : `Loja da Vila · Nível ${nivelVila}`);
 
   return (
     <div
@@ -222,68 +241,76 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
         </div>
 
         {/* Abas Comprar / Vender + filtros */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#121c26]/90 px-5 py-2.5">
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setAba('comprar');
-                setSelecionadoId(null);
-                setFeedback('');
-              }}
-              className={`rounded-lg border px-4 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
-                aba === 'comprar'
-                  ? 'border-[#f4c668] bg-[#f4c668]/20 text-[#f4c668]'
-                  : 'border-white/12 bg-white/5 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              Comprar ({todasOfertasCompra.length})
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setAba('vender');
-                setSelecionadoId(null);
-                setFeedback('');
-              }}
-              className={`rounded-lg border px-4 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
-                aba === 'vender'
-                  ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                  : 'border-white/12 bg-white/5 text-slate-300 hover:bg-white/10'
-              }`}
-            >
-              Vender ({itensVendaveis.length})
-            </button>
-          </div>
-
-          {aba === 'comprar' && (
-            <div className="flex gap-1.5">
-              {FILTROS_COMPRA.map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => {
-                    setFiltroCompra(f.id);
-                    setSelecionadoId(null);
-                    setFeedback('');
-                  }}
-                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
-                    filtroCompra === f.id
-                      ? 'border-amber-300/60 bg-amber-400/15 text-amber-200'
-                      : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
-                  }`}
-                >
-                  {f.id === 'estacoes' ? `${f.label} (${qtdEstacoes})` : f.label}
-                </button>
-              ))}
+        {!somenteCompra && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-[#121c26]/90 px-5 py-2.5">
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setAba('comprar');
+                  setSelecionadoId(null);
+                  setFeedback('');
+                }}
+                className={`rounded-lg border px-4 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                  aba === 'comprar'
+                    ? 'border-[#f4c668] bg-[#f4c668]/20 text-[#f4c668]'
+                    : 'border-white/12 bg-white/5 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                Comprar ({todasOfertasCompra.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAba('vender');
+                  setSelecionadoId(null);
+                  setFeedback('');
+                }}
+                className={`rounded-lg border px-4 py-1.5 text-xs font-semibold transition whitespace-nowrap ${
+                  aba === 'vender'
+                    ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
+                    : 'border-white/12 bg-white/5 text-slate-300 hover:bg-white/10'
+                }`}
+              >
+                Vender ({itensVendaveis.length})
+              </button>
             </div>
-          )}
-        </div>
+
+            {aba === 'comprar' && (
+              <div className="flex gap-1.5">
+                {FILTROS_COMPRA.map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => {
+                      setFiltroCompra(f.id);
+                      setSelecionadoId(null);
+                      setFeedback('');
+                    }}
+                    className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
+                      filtroCompra === f.id
+                        ? 'border-amber-300/60 bg-amber-400/15 text-amber-200'
+                        : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {f.id === 'estacoes' ? `${f.label} (${qtdEstacoes})` : f.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {avisoTopo && (
+          <div className="border-b border-amber-300/20 bg-[#1b1420]/90 px-5 py-2.5 text-center text-xs italic text-amber-200">
+            &ldquo;{avisoTopo}&rdquo;
+          </div>
+        )}
 
         {/* Grade Y×Y somente com ícones (sem texto, sem preço e sem botões nos slots) */}
-        <div className="scroll-fino min-h-0 flex-1 overflow-y-auto p-4">
+        <div className={semRolagem ? 'p-4' : 'scroll-fino min-h-0 flex-1 overflow-y-auto p-4'}>
           {aba === 'comprar' ? (
-            <GradeItensPadrao colunas={6}>
+            <GradeItensPadrao colunas={colunasCompra}>
               {Array.from({ length: totalSlotsCompra }, (_, i) => {
                 const oferta = ofertasCompra[i] ?? null;
                 if (!oferta) {
@@ -391,6 +418,11 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
                           Preço: {ofertaAtiva.precoMoedas}{' '}
                           {ofertaAtiva.precoMoedas === 1 ? 'moeda' : 'moedas'}
                         </span>
+                        {ofertaAtiva.precoOriginal !== undefined && ofertaAtiva.precoOriginal > ofertaAtiva.precoMoedas && (
+                          <span className="text-xs font-normal text-slate-400 line-through">
+                            {ofertaAtiva.precoOriginal}
+                          </span>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -415,7 +447,9 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
                         {ofertaAtiva.bolsaJaLiberada
                           ? 'Já liberada (até 18 slots)'
                           : ofertaAtiva.esgotado
-                            ? 'Esgotado hoje'
+                            ? somenteCompra
+                              ? 'Comprado'
+                              : 'Esgotado hoje'
                             : !podePagar
                               ? 'Moedas insuficientes'
                               : `Comprar (${ofertaAtiva.precoMoedas})`}

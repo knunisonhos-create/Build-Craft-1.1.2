@@ -4,7 +4,14 @@
  */
 
 import type { FabricaCriaturaHex } from './helpersHex';
-import { criar_aldea, criar_aldeao, criar_guarda, criar_necromante } from './modelos/aldeiaModelos';
+import {
+  criar_aldea,
+  criar_aldeao,
+  criar_forasteiro_lobisomem,
+  criar_guarda,
+  criar_mercador_amaldicoado,
+  criar_necromante,
+} from './modelos/aldeiaModelos';
 import {
   criar_cavalo,
   criar_coelho,
@@ -33,6 +40,7 @@ import {
 } from './modelos/monstrosDiaNoiteModelos';
 import {
   criar_bruxa,
+  criar_bruxa_branca,
   criar_esqueleto,
   criar_gosma,
   criar_ladra,
@@ -41,10 +49,18 @@ import {
   criar_lobo,
 } from './modelos/monstrosNoiteModelos';
 import { criar_diabrete } from './modelos/eventosNoturnosModelos';
+import { DANO_BRUXA_SACRIFICIO, VIDA_BRUXA_SACRIFICIO } from '../../jogo/eventosNoturnosLogica';
+import {
+  DANO_CACADOR_AMALDICOADO,
+  ESCALA_CACADOR_AMALDICOADO,
+  VIDA_CACADOR_AMALDICOADO,
+} from '../../jogo/eventosDiurnosLogica';
 
 export type TipoCriatura =
   | 'aldea'
   | 'aldeao'
+  | 'mercador_amaldicoado'
+  | 'forasteiro_lobisomem'
   | 'guarda'
   | 'necromante'
   | 'pombo'
@@ -70,7 +86,9 @@ export type TipoCriatura =
   | 'monstro_neves'
   | 'troll'
   | 'bruxa'
+  | 'bruxa_sacrificio'
   | 'esqueleto'
+  | 'cacador_amaldicoado'
   | 'gosma'
   | 'ladra'
   | 'lobo'
@@ -165,6 +183,44 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     cooldownAtaque: 1.2,
     escala: 0.98,
     criarModelo: criar_aldeao,
+  },
+  mercador_amaldicoado: {
+    id: 'mercador_amaldicoado',
+    nome: 'Mercador Amaldiçoado',
+    comportamento: 'aldeao',
+    horario: 'dia',
+    raridade: 'muito_raro',
+    pesoSpawn: 0,
+    maxAtivos: 0,
+    biomas: [],
+    velocidade: 0.72,
+    velocidadePerseguicao: 1.2,
+    dano: 0,
+    vida: 60,
+    raioDeteccao: 10,
+    raioAtaque: 1.4,
+    cooldownAtaque: 1.2,
+    escala: 1.0,
+    criarModelo: criar_mercador_amaldicoado,
+  },
+  forasteiro_lobisomem: {
+    id: 'forasteiro_lobisomem',
+    nome: 'Forasteiro',
+    comportamento: 'aldeao',
+    horario: 'ambos',
+    raridade: 'muito_raro',
+    pesoSpawn: 0,
+    maxAtivos: 0,
+    biomas: [],
+    velocidade: 0.78,
+    velocidadePerseguicao: 1.4,
+    dano: 0,
+    vida: 60,
+    raioDeteccao: 10,
+    raioAtaque: 1.4,
+    cooldownAtaque: 1.2,
+    escala: 1.0,
+    criarModelo: criar_forasteiro_lobisomem,
   },
   guarda: {
     id: 'guarda',
@@ -679,6 +735,25 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     escala: 0.98,
     criarModelo: criar_bruxa,
   },
+  bruxa_sacrificio: {
+    id: 'bruxa_sacrificio',
+    nome: 'Bruxa de Branco',
+    comportamento: 'hostil',
+    horario: 'noite',
+    raridade: 'muito_raro',
+    pesoSpawn: 0,
+    maxAtivos: 0,
+    biomas: [],
+    velocidade: 1.1,
+    velocidadePerseguicao: 2.4,
+    dano: DANO_BRUXA_SACRIFICIO,
+    vida: VIDA_BRUXA_SACRIFICIO,
+    raioDeteccao: 24,
+    raioAtaque: 2.6,
+    cooldownAtaque: 1.35,
+    escala: 1.0,
+    criarModelo: criar_bruxa_branca,
+  },
   esqueleto: {
     id: 'esqueleto',
     nome: 'Esqueleto Zumbi',
@@ -697,6 +772,26 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     cooldownAtaque: 1.15,
     escala: 0.98,
     tempoDesistenciaSeg: 30,
+    criarModelo: criar_esqueleto,
+  },
+  cacador_amaldicoado: {
+    id: 'cacador_amaldicoado',
+    nome: 'Caçador Amaldiçoado',
+    comportamento: 'hostil',
+    horario: 'noite',
+    raridade: 'muito_raro',
+    pesoSpawn: 0,
+    maxAtivos: 0,
+    biomas: [],
+    velocidade: 1.45,
+    velocidadePerseguicao: 3.15,
+    dano: DANO_CACADOR_AMALDICOADO,
+    vida: VIDA_CACADOR_AMALDICOADO,
+    raioDeteccao: 999,
+    raioAtaque: 2.5,
+    cooldownAtaque: 1.05,
+    escala: ESCALA_CACADOR_AMALDICOADO,
+    tempoDesistenciaSeg: Infinity,
     criarModelo: criar_esqueleto,
   },
   gosma: {

@@ -399,6 +399,13 @@ export const PERFIS_SONOROS_CRIATURAS: Record<TipoCriatura, PerfilSonoroCriatura
     cooldownProximidadeSeg: 9.0,
     cooldownCombateSeg: 2.6,
   },
+  bruxa_sacrificio: {
+    proximidade: [...TRECHOS_SUSSURRO.slice(0, 5), ...TRECHOS_BRUXA.slice(0, 3)],
+    combate: TRECHOS_BRUXA,
+    morte: SEG_MORTE_CRIATURA,
+    cooldownProximidadeSeg: 9.0,
+    cooldownCombateSeg: 2.6,
+  },
   esqueleto: {
     proximidade: [...TRECHOS_SUSSURRO.slice(2, 6), SEG_DEMON_GROWL],
     combate: [
@@ -408,6 +415,30 @@ export const PERFIS_SONOROS_CRIATURAS: Record<TipoCriatura, PerfilSonoroCriatura
     morte: SEG_MORTE_CRIATURA,
     cooldownProximidadeSeg: 9.5,
     cooldownCombateSeg: 2.2,
+  },
+  cacador_amaldicoado: {
+    proximidade: [...TRECHOS_SUSSURRO.slice(2, 6), SEG_DEMON_GROWL],
+    combate: [
+      { ...SEG_DEMON_GROWL, ganhoBase: 0.9, pitchMin: 0.72, pitchMax: 0.86 },
+      { ...SEG_ATAQUE_INSETOIDE, ganhoBase: 0.7, pitchMin: 0.68, pitchMax: 0.8 },
+    ],
+    morte: SEG_MORTE_CRIATURA,
+    cooldownProximidadeSeg: 8.5,
+    cooldownCombateSeg: 2.0,
+  },
+  mercador_amaldicoado: {
+    proximidade: [],
+    combate: [],
+    morte: SEG_MORTE_CRIATURA,
+    cooldownProximidadeSeg: 18,
+    cooldownCombateSeg: 18,
+  },
+  forasteiro_lobisomem: {
+    proximidade: [],
+    combate: [],
+    morte: SEG_MORTE_CRIATURA,
+    cooldownProximidadeSeg: 18,
+    cooldownCombateSeg: 18,
   },
   ladra: {
     proximidade: TRECHOS_SUSSURRO,

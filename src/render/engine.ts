@@ -13,6 +13,7 @@
  */
 
 import { anexarAtributosTransicao } from './atributosTransicao';
+import { bloquearSeObjetoPesado } from './guardaPesoObjetos';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BIOMAS, LISTA_BIOMAS } from '../dados/biomas';
@@ -134,8 +135,12 @@ import { corHexTelhadoVilaBioma, gerarNomeVilaPorBioma } from './vilaPaletasBiom
 import {
   AcampamentoInicial,
   criarBauMadeiraPadrao,
+  criarFogueiraPadrao,
   criarRecursosBauPadrao,
+  criarRecursosFogueiraPadrao,
+  type InstanciaFogueiraPadrao,
   type RecursosBauPadrao,
+  type RecursosFogueiraPadrao,
 } from './acampamento';
 import { RAIO_BAUS_PROXIMOS_TILES } from '../jogo/bausProximosLogica';
 import { ArmaPrimeiraPessoa } from './armaPrimeiraPessoa';
@@ -332,8 +337,10 @@ import {
 } from '../jogo/missoesEventoLogica';
 import {
   ehNoiteEvento,
+  escolherLocalRitualSacrificio,
   type EstadoEventosNoturnos,
 } from '../jogo/eventosNoturnosLogica';
+import { encontrarCaminhoTiles } from '../jogo/pathfinderTiles';
 import { ControladorSinalCeu } from './sinalCeu';
 import { RAIO_PLANO_VILA, RAIO_PLANO_ACAMPAMENTO, alturaNaLaje } from '../jogo/iaVilaLogica';
 import {
@@ -405,6 +412,10 @@ export type AlvoMiraFP =
   | { tipo: 'npc_ajudante'; vilaId: string; ajudanteId: string }
   | { tipo: 'npc_agricultor'; vilaId: string }
   | { tipo: 'npc_necromante'; casaId: string }
+  | { tipo: 'mercador_amaldicoado'; vilaId: string }
+  | { tipo: 'forasteiro_lobisomem'; vilaId: string }
+  | { tipo: 'npc_pista_lobisomem'; vilaId: string }
+  | { tipo: 'pista_lobisomem'; pista: 'garras' | 'pelos' }
   | { tipo: 'anjo_sinal_ceu' }
   | { tipo: 'cultura_vila'; vilaId: string; plantacaoId: string; celulaIdx: number; cultura: TipoItemId }
   | { tipo: 'cultura_selvagem'; key: string; cultura: TipoItemId }
@@ -497,6 +508,14 @@ export interface CallbacksEngine {
   onCristalSombrioDestruido?: (cristalId: string) => void;
   onFimCombateVila?: () => void;
   onAldeaoMortoVila?: (evento: { vilaId: string; npcChave: string; nomeNpc: string }) => void;
+  onSacrificioVitoria?: (vilaId: string) => void;
+  onSacrificioFim?: (evento: { vilaId: string; motivo: 'mortes' | 'amanhecer' }) => void;
+  onInteragirMercadorAmaldicoado?: (vilaId: string) => void;
+  onCacadorAmaldicoadoDerrotado?: () => void;
+  onInteragirForasteiroLobisomem?: (vilaId: string) => void;
+  onDescobrirPistaLobisomem?: (pista: 'garras' | 'pelos' | 'morador') => void;
+  onLobisomemEventoDerrotado?: () => void;
+  onAldeaoMortoLobisomem?: () => void;
   onColetarItemPerdidoMissao?: () => void;
   onLerPlacaPerigo?: (placa: PlacaZonaPerigo) => void;
   onColetarEsqueletoPerigo?: (placa: PlacaZonaPerigo) => boolean;
@@ -1151,6 +1170,15 @@ export class EngineIlha {
   private sinalCeu!: ControladorSinalCeu;
   private multDanoBencao = 1;
   private eventoNoturno: EstadoEventosNoturnos | null = null;
+  private recursosFogueiraSacrificio: RecursosFogueiraPadrao | null = null;
+  private fogueiraSacrificio: InstanciaFogueiraPadrao | null = null;
+  private pistasLobisomemAtivas: Array<{
+    pista: 'garras' | 'pelos';
+    grupo: THREE.Group;
+    x: number;
+    y: number;
+    z: number;
+  }> = [];
   private testeFrentePlacaPendente = false;
   private readonly peixes = new GerenciadorPeixes();
   private readonly boiaPesca = new BoiaPesca3D();
@@ -4049,7 +4077,7 @@ export class EngineIlha {
         this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
         this.raycasterInteracao.far = 5.4;
         const hitsLoja = this.raycasterInteracao.intersectObjects(this.vila.alvosInteracaoLoja, false);
-        if (hitsLoja.length > 0) {
+        if (hitsLoja.length > 0 && !this.criaturas.estaVilaEmSacrificio('principal')) {
           this.callbacks.onInteragirLojaVila?.();
           return true;
         }
@@ -4084,19 +4112,59 @@ export class EngineIlha {
         if (npcAlvo.tipo === 'vendedor_cidade') {
           this.callbacks.onInteragirLojaCidade?.(npcAlvo.cidadeId, npcAlvo.cidadeNome);
         } else if (npcAlvo.tipo === 'npc_ajudante') {
-          this.callbacks.onInteragirNpcAjudante?.(npcAlvo.vilaId, npcAlvo.ajudanteId);
+          if (!this.criaturas.estaVilaEmSacrificio(npcAlvo.vilaId)) {
+            this.callbacks.onInteragirNpcAjudante?.(npcAlvo.vilaId, npcAlvo.ajudanteId);
+          }
         } else if (npcAlvo.tipo === 'npc_agricultor') {
-          this.callbacks.onInteragirNpcAgricultor?.(npcAlvo.vilaId);
+          if (!this.criaturas.estaVilaEmSacrificio(npcAlvo.vilaId)) {
+            this.callbacks.onInteragirNpcAgricultor?.(npcAlvo.vilaId);
+          }
+        } else if (npcAlvo.tipo === 'mercador_amaldicoado') {
+          this.callbacks.onInteragirMercadorAmaldicoado?.(npcAlvo.vilaId);
+        } else if (npcAlvo.tipo === 'forasteiro_lobisomem') {
+          this.callbacks.onInteragirForasteiroLobisomem?.(npcAlvo.vilaId);
+        } else if (npcAlvo.tipo === 'npc_pista_lobisomem') {
+          this.callbacks.onDescobrirPistaLobisomem?.('morador');
         } else if (npcAlvo.tipo === 'npc_necromante') {
           if (!this.criaturas.ehCasaNecromanteHostil(npcAlvo.casaId)) {
             this.callbacks.onInteragirNpcNecromante?.(npcAlvo.casaId);
           }
         } else if (npcAlvo.tipo === 'npc_missao_evento') {
-          this.callbacks.onInteragirNpcMissaoEvento?.(npcAlvo.vilaId);
+          if (!this.criaturas.estaVilaEmSacrificio(npcAlvo.vilaId)) {
+            this.callbacks.onInteragirNpcMissaoEvento?.(npcAlvo.vilaId);
+          }
         } else {
-          this.callbacks.onInteragirNpcOutraVila?.();
+          if (!this.criaturas.estaVilaEmSacrificio('outra')) {
+            this.callbacks.onInteragirNpcOutraVila?.();
+          }
         }
         return true;
+      }
+      if (this.pistasLobisomemAtivas.length > 0) {
+        const pxJ = this.cameraFP.posicao.x;
+        const pyJ = this.cameraFP.posicao.y;
+        const pzJ = this.cameraFP.posicao.z;
+        const dir = this.raycasterInteracao.ray.direction;
+        let melhorPista: 'garras' | 'pelos' | null = null;
+        let melhorDist = 4.2;
+        for (const p of this.pistasLobisomemAtivas) {
+          const rx = p.x - pxJ;
+          const ry = p.y - pyJ;
+          const rz = p.z - pzJ;
+          const d = Math.hypot(rx, ry, rz);
+          if (d <= melhorDist && d > 1e-4) {
+            const dot = (rx * dir.x + ry * dir.y + rz * dir.z) / d;
+            if (dot >= 0.82 || d <= 1.8) {
+              melhorDist = d;
+              melhorPista = p.pista;
+            }
+          }
+        }
+        if (melhorPista) {
+          this.maoColetandoFP?.disparar();
+          this.callbacks.onDescobrirPistaLobisomem?.(melhorPista);
+          return true;
+        }
       }
       if (
         this.itemPerdidoAtivo &&
@@ -5227,6 +5295,33 @@ export class EngineIlha {
               vilaId: npcAlvo.vilaId,
             });
           }
+        } else if (npcAlvo.tipo === 'mercador_amaldicoado') {
+          const chave = `mercador_amaldicoado:${npcAlvo.vilaId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'mercador_amaldicoado',
+              vilaId: npcAlvo.vilaId,
+            });
+          }
+        } else if (npcAlvo.tipo === 'forasteiro_lobisomem') {
+          const chave = `forasteiro_lobisomem:${npcAlvo.vilaId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'forasteiro_lobisomem',
+              vilaId: npcAlvo.vilaId,
+            });
+          }
+        } else if (npcAlvo.tipo === 'npc_pista_lobisomem') {
+          const chave = `npc_pista_lobisomem:${npcAlvo.vilaId}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'npc_pista_lobisomem',
+              vilaId: npcAlvo.vilaId,
+            });
+          }
         } else if (npcAlvo.tipo === 'npc_necromante') {
           const chave = `npc_necromante:${npcAlvo.casaId}`;
           if (this.ultimoAlvoMiraChave !== chave) {
@@ -5247,6 +5342,38 @@ export class EngineIlha {
           }
         }
         return;
+      }
+      if (this.pistasLobisomemAtivas.length > 0) {
+        const pxJ = this.cameraFP.posicao.x;
+        const pyJ = this.cameraFP.posicao.y;
+        const pzJ = this.cameraFP.posicao.z;
+        const dir = this.raycasterInteracao.ray.direction;
+        let melhorPista: 'garras' | 'pelos' | null = null;
+        let melhorDist = 4.2;
+        for (const p of this.pistasLobisomemAtivas) {
+          const rx = p.x - pxJ;
+          const ry = p.y - pyJ;
+          const rz = p.z - pzJ;
+          const d = Math.hypot(rx, ry, rz);
+          if (d <= melhorDist && d > 1e-4) {
+            const dot = (rx * dir.x + ry * dir.y + rz * dir.z) / d;
+            if (dot >= 0.82 || d <= 1.8) {
+              melhorDist = d;
+              melhorPista = p.pista;
+            }
+          }
+        }
+        if (melhorPista) {
+          const chave = `pista_lobisomem:${melhorPista}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'pista_lobisomem',
+              pista: melhorPista,
+            });
+          }
+          return;
+        }
       }
       if (
         this.itemPerdidoAtivo &&
@@ -7218,6 +7345,455 @@ export class EngineIlha {
       this.offsetCenaZ,
       Boolean(estado?.anjoReclamado),
     );
+  }
+
+  /** Retorna o ID e o objeto da vila se o jogador estiver dentro de alguma vila ativa agora. */
+  obterVilaIdOndeJogadorEsta(): string | null {
+    const px = this.cameraFP.posicao.x;
+    const pz = this.cameraFP.posicao.z;
+    const checar = (v: VilaHexagonal | undefined | null): boolean => {
+      if (!v || !v.ativa) return false;
+      const r = v.temMuretaNivel8 && v.raioMureta > 0 ? v.raioMureta + 2 : Math.max(v.raio, 20) + 4;
+      return Math.hypot(px - v.centroX, pz - v.centroZ) <= r;
+    };
+    if (checar(this.vila)) return 'principal';
+    if (!this.vilasRemotas.has('outra') && checar(this.outraVila)) return 'outra';
+    for (const [id, entry] of this.vilasRemotas.entries()) {
+      if (checar(entry.vila)) return id;
+    }
+    return null;
+  }
+
+  estaVilaEmSacrificio(vilaId: string): boolean {
+    return this.criaturas.estaVilaEmSacrificio(vilaId);
+  }
+
+  /** Remove a fogueira ritual de O Sacrifício e libera suas geometrias. */
+  removerFogueiraSacrificio(): void {
+    if (!this.fogueiraSacrificio) return;
+    this.scene.remove(this.fogueiraSacrificio.grupo);
+    for (const g of this.fogueiraSacrificio.geos) g.dispose();
+    this.fogueiraSacrificio = null;
+  }
+
+  /** Encerra O Sacrifício imediatamente (ex.: amanhecer ou reset). */
+  encerrarSacrificio(motivo: 'vitoria' | 'mortes' | 'amanhecer' = 'amanhecer'): void {
+    this.criaturas.encerrarSacrificio(motivo);
+    this.removerFogueiraSacrificio();
+  }
+
+  /** Faz o Mercador Amaldiçoado surgir perto do centro da vila (ou do jogador dentro dela). */
+  spawnarMercadorAmaldicoadoNaVila(vilaIdAlvo?: string): { ok: boolean; vilaId?: string } {
+    const vilaId = vilaIdAlvo ?? this.obterVilaIdOndeJogadorEsta();
+    if (!vilaId) return { ok: false };
+    const vilaAlvo =
+      vilaId === 'principal'
+        ? this.vila
+        : vilaId === 'outra'
+          ? (this.vilasRemotas.get('outra')?.vila ?? this.outraVila)
+          : this.vilasRemotas.get(vilaId)?.vila;
+    if (!vilaAlvo || !vilaAlvo.ativa) return { ok: false };
+
+    let px = vilaAlvo.centroX + 3.5;
+    let pz = vilaAlvo.centroZ + 3.5;
+    const amJogador = Math.hypot(
+      this.cameraFP.posicao.x - vilaAlvo.centroX,
+      this.cameraFP.posicao.z - vilaAlvo.centroZ,
+    );
+    if (amJogador <= 24) {
+      const fwdX = -Math.sin(this.cameraFP.yaw);
+      const fwdZ = -Math.cos(this.cameraFP.yaw);
+      const candX = this.cameraFP.posicao.x + fwdX * 4.5;
+      const candZ = this.cameraFP.posicao.z + fwdZ * 4.5;
+      const amC = this.amostrarMundoCriatura(candX, candZ);
+      if (amC && !amC.ehAgua && Number.isFinite(amC.altura)) {
+        px = candX;
+        pz = candZ;
+      }
+    }
+    const am = this.amostrarMundoCriatura(px, pz);
+    const py = am && Number.isFinite(am.altura) ? am.altura : vilaAlvo.alturaBase;
+    const ok = this.criaturas.spawnarMercadorAmaldicoado(
+      vilaId,
+      px,
+      py,
+      pz,
+      !this.isSoftwareGl && this.qualidade !== 'baixa',
+    );
+    return ok ? { ok: true, vilaId } : { ok: false };
+  }
+
+  removerMercadorAmaldicoado(): void {
+    this.criaturas.removerMercadorAmaldicoado();
+  }
+
+  temMercadorAmaldicoadoAtivo(): boolean {
+    return this.criaturas.temMercadorAmaldicoadoAtivo();
+  }
+
+  /** Faz exatamente 1 Caçador Amaldiçoado surgir a ~14 tiles do jogador. */
+  spawnarCacadorAmaldicoadoProximo(): boolean {
+    const baseX = this.cameraFP.posicao.x;
+    const baseZ = this.cameraFP.posicao.z;
+    const angBase = this.cameraFP.yaw + Math.PI * (0.2 + Math.random() * 0.6);
+    let sx = baseX + Math.cos(angBase) * 14;
+    let sz = baseZ + Math.sin(angBase) * 14;
+    let sy = this.cameraFP.posicao.y - 1.65;
+    for (let i = 0; i < 12; i++) {
+      const ang = angBase + (i * Math.PI * 2) / 12;
+      const cx = baseX + Math.cos(ang) * 14;
+      const cz = baseZ + Math.sin(ang) * 14;
+      const am = this.amostrarMundoCriatura(cx, cz);
+      if (am && !am.ehAgua && Number.isFinite(am.altura)) {
+        sx = cx;
+        sz = cz;
+        sy = am.altura;
+        break;
+      }
+    }
+    return this.criaturas.spawnarCacadorAmaldicoado(
+      sx,
+      sy,
+      sz,
+      !this.isSoftwareGl && this.qualidade !== 'baixa',
+    );
+  }
+
+  removerCacadorAmaldicoado(): void {
+    this.criaturas.removerCacadorAmaldicoado();
+  }
+
+  private descartarGrupoPistaLobisomem(grupo: THREE.Group): void {
+    this.scene.remove(grupo);
+    const geos = new Set<THREE.BufferGeometry>();
+    const mats = new Set<THREE.Material>();
+    grupo.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        if (obj.geometry) geos.add(obj.geometry);
+        if (Array.isArray(obj.material)) obj.material.forEach((m) => mats.add(m));
+        else if (obj.material) mats.add(obj.material);
+      }
+    });
+    geos.forEach((g) => g.dispose());
+    mats.forEach((m) => m.dispose());
+  }
+
+  removerPistaLobisomem(pista: 'garras' | 'pelos'): void {
+    for (let i = this.pistasLobisomemAtivas.length - 1; i >= 0; i--) {
+      if (this.pistasLobisomemAtivas[i].pista === pista) {
+        this.descartarGrupoPistaLobisomem(this.pistasLobisomemAtivas[i].grupo);
+        this.pistasLobisomemAtivas.splice(i, 1);
+      }
+    }
+  }
+
+  limparPistasLobisomem(): void {
+    for (const p of this.pistasLobisomemAtivas) {
+      this.descartarGrupoPistaLobisomem(p.grupo);
+    }
+    this.pistasLobisomemAtivas = [];
+    this.criaturas.limparPistaMoradorLobisomem();
+  }
+
+  private criarPistasVisuaisLobisomem(
+    vilaAlvo: VilaHexagonal,
+    pistasJaEncontradas: readonly ('garras' | 'pelos' | 'morador')[],
+  ): void {
+    this.limparPistasLobisomem();
+    const encontradas = new Set(pistasJaEncontradas);
+
+    if (!encontradas.has('garras')) {
+      const casa = vilaAlvo.casas[1] ?? vilaAlvo.casas[0];
+      if (casa) {
+        const fx = Math.sin(casa.yaw);
+        const fz = Math.cos(casa.yaw);
+        const rx = Math.cos(casa.yaw);
+        const rz = -Math.sin(casa.yaw);
+        const gx = casa.x + fx * 2.18 + rx * 1.05;
+        const gz = casa.z + fz * 2.18 + rz * 1.05;
+        const gy = casa.y + 1.45;
+        const grupoGarras = new THREE.Group();
+        const geoRisco = new THREE.BoxGeometry(0.06, 0.72, 0.05);
+        const matRisco = new THREE.MeshLambertMaterial({
+          color: 0x3b1f1a,
+          emissive: 0x6b2c1a,
+          emissiveIntensity: 0.45,
+          flatShading: true,
+        });
+        for (let i = -1; i <= 1; i++) {
+          const m = new THREE.Mesh(geoRisco, matRisco);
+          m.position.set(i * 0.16, i * 0.05, 0);
+          m.rotation.z = -0.32;
+          grupoGarras.add(m);
+        }
+        grupoGarras.position.set(gx, gy, gz);
+        grupoGarras.rotation.y = casa.yaw;
+        bloquearSeObjetoPesado(grupoGarras, 'pista_garras_lobisomem');
+        this.scene.add(grupoGarras);
+        this.pistasLobisomemAtivas.push({ pista: 'garras', grupo: grupoGarras, x: gx, y: gy, z: gz });
+      }
+    }
+
+    if (!encontradas.has('pelos')) {
+      const fx = vilaAlvo.centroX - 4.2;
+      const fz = vilaAlvo.centroZ + 3.6;
+      const am = this.amostrarMundoCriatura(fx, fz);
+      const fy = am && Number.isFinite(am.altura) ? am.altura : vilaAlvo.alturaBase;
+      const grupoPelos = new THREE.Group();
+      const geoTufo = new THREE.ConeGeometry(0.11, 0.28, 5);
+      const matTufo = new THREE.MeshLambertMaterial({
+        color: 0x4b443e,
+        emissive: 0x8a6d3b,
+        emissiveIntensity: 0.35,
+        flatShading: true,
+      });
+      const offs: Array<[number, number, number]> = [
+        [0, 0.12, 0],
+        [0.24, 0.10, 0.14],
+        [-0.22, 0.11, 0.18],
+        [0.10, 0.09, -0.24],
+      ];
+      for (let i = 0; i < offs.length; i++) {
+        const m = new THREE.Mesh(geoTufo, matTufo);
+        m.position.set(offs[i][0], offs[i][1], offs[i][2]);
+        m.rotation.set(0.35 * (i % 2 ? 1 : -1), i * 1.1, 0.28 * (i - 1.5));
+        grupoPelos.add(m);
+      }
+      grupoPelos.position.set(fx, fy, fz);
+      bloquearSeObjetoPesado(grupoPelos, 'pista_pelos_lobisomem');
+      this.scene.add(grupoPelos);
+      this.pistasLobisomemAtivas.push({ pista: 'pelos', grupo: grupoPelos, x: fx, y: fy + 0.15, z: fz });
+    }
+  }
+
+  /** Inicia o forasteiro e as 3 pistas (garras, pelos e morador testemunha) em uma vila. */
+  iniciarLobisomemDisfarcadoNaVila(
+    vilaIdAlvo?: string,
+    pistasJaEncontradas: readonly ('garras' | 'pelos' | 'morador')[] = [],
+  ): { ok: boolean; vilaId?: string } {
+    const vilaId = vilaIdAlvo ?? this.obterVilaIdOndeJogadorEsta();
+    if (!vilaId) return { ok: false };
+    const vilaAlvo =
+      vilaId === 'principal'
+        ? this.vila
+        : vilaId === 'outra'
+          ? (this.vilasRemotas.get('outra')?.vila ?? this.outraVila)
+          : this.vilasRemotas.get(vilaId)?.vila;
+    if (!vilaAlvo || !vilaAlvo.ativa) return { ok: false };
+
+    let px = vilaAlvo.centroX + 3.0;
+    let pz = vilaAlvo.centroZ - 3.5;
+    const dJog = Math.hypot(
+      this.cameraFP.posicao.x - vilaAlvo.centroX,
+      this.cameraFP.posicao.z - vilaAlvo.centroZ,
+    );
+    if (dJog <= 24) {
+      const fwdX = -Math.sin(this.cameraFP.yaw);
+      const fwdZ = -Math.cos(this.cameraFP.yaw);
+      const candX = this.cameraFP.posicao.x + fwdX * 4.5;
+      const candZ = this.cameraFP.posicao.z + fwdZ * 4.5;
+      const amC = this.amostrarMundoCriatura(candX, candZ);
+      if (amC && !amC.ehAgua && Number.isFinite(amC.altura)) {
+        px = candX;
+        pz = candZ;
+      }
+    }
+    const am = this.amostrarMundoCriatura(px, pz);
+    const py = am && Number.isFinite(am.altura) ? am.altura : vilaAlvo.alturaBase;
+    const ok = this.criaturas.spawnarForasteiroLobisomem(
+      vilaId,
+      px,
+      py,
+      pz,
+      !this.isSoftwareGl && this.qualidade !== 'baixa',
+    );
+    if (!ok) return { ok: false };
+    this.criarPistasVisuaisLobisomem(vilaAlvo, pistasJaEncontradas);
+    if (!pistasJaEncontradas.includes('morador')) {
+      this.criaturas.marcarMoradorPistaLobisomem(vilaId);
+    }
+    return { ok: true, vilaId };
+  }
+
+  /** Transforma o forasteiro em lobisomem_bipe (sem alterar o comum) e inicia o ataque na vila. */
+  transformarForasteiroEmLobisomem(vilaIdAlvo?: string, mortesJaRegistradas = 0): boolean {
+    const vilaId = vilaIdAlvo ?? this.obterVilaIdOndeJogadorEsta() ?? 'principal';
+    const vilaAlvo =
+      vilaId === 'principal'
+        ? this.vila
+        : vilaId === 'outra'
+          ? (this.vilasRemotas.get('outra')?.vila ?? this.outraVila)
+          : this.vilasRemotas.get(vilaId)?.vila;
+    const baseX = vilaAlvo?.ativa ? vilaAlvo.centroX + 3.0 : this.cameraFP.posicao.x + 8;
+    const baseZ = vilaAlvo?.ativa ? vilaAlvo.centroZ - 3.0 : this.cameraFP.posicao.z + 8;
+    const am = this.amostrarMundoCriatura(baseX, baseZ);
+    const baseY = am && Number.isFinite(am.altura) ? am.altura : (vilaAlvo?.alturaBase ?? 0);
+    this.limparPistasLobisomem();
+    return this.criaturas.transformarForasteiroEmLobisomem(
+      vilaId,
+      baseX,
+      baseY,
+      baseZ,
+      !this.isSoftwareGl && this.qualidade !== 'baixa',
+      mortesJaRegistradas,
+    );
+  }
+
+  encerrarLobisomemDisfarcado(): void {
+    this.limparPistasLobisomem();
+    this.criaturas.encerrarAtaqueLobisomem();
+  }
+
+  temForasteiroLobisomemAtivo(): boolean {
+    return this.criaturas.temForasteiroLobisomemAtivo();
+  }
+
+  temLobisomemEventoAtivo(): boolean {
+    return this.criaturas.temLobisomemEventoAtivo();
+  }
+
+  temCacadorAmaldicoadoAtivo(): boolean {
+    return this.criaturas.temCacadorAmaldicoadoAtivo();
+  }
+
+  /**
+   * Inicia o evento noturno "O Sacrifício" em uma vila específica.
+   * Calcula um local firme/plano/livre a ~200 tiles, fora de outras vilas/cidades/acampamentos,
+   * cria a fogueira padrão acesa e traça um único caminho compartilhado (saindo pelo portão se houver muralha).
+   */
+  iniciarSacrificioNaVila(vilaIdAlvo?: string): { ok: boolean; vilaId?: string; direcaoTexto?: string; ritualX?: number; ritualZ?: number } {
+    if (this.criaturas.obterEstadoSacrificio()?.ativo) return { ok: false };
+    const vilaId = vilaIdAlvo ?? this.obterVilaIdOndeJogadorEsta();
+    if (!vilaId) return { ok: false };
+
+    const vilaAlvo =
+      vilaId === 'principal'
+        ? this.vila
+        : vilaId === 'outra'
+          ? (this.vilasRemotas.get('outra')?.vila ?? this.outraVila)
+          : this.vilasRemotas.get(vilaId)?.vila;
+    if (!vilaAlvo || !vilaAlvo.ativa) return { ok: false };
+
+    const ehLocalValido = (wx: number, wz: number): boolean => {
+      const am = this.amostrarMundoCriatura(wx, wz);
+      if (!am || !Number.isFinite(am.altura) || am.ehAgua) return false;
+      if (am.biomaId === 'oceano' || am.biomaId === 'rio' || am.biomaId === 'lago') return false;
+      // Verifica planura em cruz de 3 tiles
+      for (const [ox, oz] of [[3, 0], [-3, 0], [0, 3], [0, -3]] as const) {
+        const av = this.amostrarMundoCriatura(wx + ox, wz + oz);
+        if (!av || av.ehAgua || Math.abs(av.altura - am.altura) > 0.75) return false;
+      }
+      // Fora de todas as vilas, cidades e acampamentos
+      if (this.vila.ativa && Math.hypot(wx - this.vila.centroX, wz - this.vila.centroZ) < 38) return false;
+      if (this.outraVila.ativa && Math.hypot(wx - this.outraVila.centroX, wz - this.outraVila.centroZ) < 38) return false;
+      for (const entry of this.vilasRemotas.values()) {
+        if (entry.vila.ativa && Math.hypot(wx - entry.vila.centroX, wz - entry.vila.centroZ) < 38) return false;
+      }
+      for (const entry of this.cidadesMuradas.values()) {
+        if (entry.cidade.ativa && Math.hypot(wx - entry.cidade.centroX, wz - entry.cidade.centroZ) < 55) return false;
+      }
+      for (const entry of this.acampamentosBandidos.values()) {
+        if (entry.estrutura && Math.hypot(wx - entry.estrutura.cenaX, wz - entry.estrutura.cenaZ) < 32) return false;
+      }
+      return true;
+    };
+
+    const escolhido = escolherLocalRitualSacrificio(
+      vilaAlvo.centroX,
+      vilaAlvo.centroZ,
+      ehLocalValido,
+    );
+    if (!escolhido) return { ok: false };
+
+    const ritualX = escolhido.mundoX;
+    const ritualZ = escolhido.mundoZ;
+    const amRitual = this.amostrarMundoCriatura(ritualX, ritualZ);
+    const ritualY = amRitual && Number.isFinite(amRitual.altura) ? amRitual.altura : vilaAlvo.alturaBase;
+
+    // Ponto de saída: se a vila tem muralha (Nível 8), força passagem pelo portão
+    const caminho: Array<{ x: number; z: number }> = [];
+    let origemX = vilaAlvo.centroX;
+    let origemZ = vilaAlvo.centroZ;
+    if (vilaAlvo.temMuretaNivel8 && vilaAlvo.raioMureta > 0) {
+      const rGate = vilaAlvo.raioMureta + 2.5;
+      const gx = vilaAlvo.centroX + Math.cos(vilaAlvo.angPortaoMureta) * rGate;
+      const gz = vilaAlvo.centroZ + Math.sin(vilaAlvo.angPortaoMureta) * rGate;
+      caminho.push({ x: gx, z: gz });
+      origemX = gx;
+      origemZ = gz;
+    }
+
+    // Único pathfinding compartilhado para toda a fila indiana
+    const resPath = encontrarCaminhoTiles(
+      origemX,
+      origemZ,
+      ritualX,
+      ritualZ,
+      {
+        bloqueado: (tx, tz) => {
+          const am = this.amostrarMundoCriatura(tx + 0.5, tz + 0.5);
+          return Boolean(am?.ehAgua);
+        },
+        altura: (tx, tz) => {
+          const am = this.amostrarMundoCriatura(tx + 0.5, tz + 0.5);
+          return am && Number.isFinite(am.altura) ? am.altura : null;
+        },
+      },
+      { maxNos: 1400, margem: 18, desnivelMax: 1.5, permitirDesnivelAlto: true },
+    );
+    if (resPath.pontos.length > 0) {
+      for (let i = 0; i < resPath.pontos.length; i += 2) {
+        caminho.push(resPath.pontos[i]);
+      }
+    } else {
+      // Fallback em linha reta caso o trecho distante ainda esteja em streaming
+      const passos = 10;
+      for (let i = 1; i <= passos; i++) {
+        const t = i / passos;
+        caminho.push({
+          x: origemX + (ritualX - origemX) * t,
+          z: origemZ + (ritualZ - origemZ) * t,
+        });
+      }
+    }
+    caminho.push({ x: ritualX, z: ritualZ });
+
+    const iniciou = this.criaturas.iniciarSacrificio({
+      vilaId,
+      centroVilaX: vilaAlvo.centroX,
+      centroVilaZ: vilaAlvo.centroZ,
+      ritualX,
+      ritualZ,
+      ritualY,
+      caminho,
+      usarSombras: !this.isSoftwareGl && this.qualidade !== 'baixa',
+    });
+    if (!iniciou) return { ok: false };
+
+    // Cria a mesma fogueira padrão do jogo, acesa, no ponto do ritual
+    this.removerFogueiraSacrificio();
+    if (!this.recursosFogueiraSacrificio) {
+      this.recursosFogueiraSacrificio = criarRecursosFogueiraPadrao();
+    }
+    const fog = criarFogueiraPadrao(this.recursosFogueiraSacrificio, {
+      x: ritualX,
+      y: ritualY,
+      z: ritualZ,
+      acesa: true,
+      nomeGuarda: 'fogueira_sacrificio',
+    });
+    if (fog) {
+      this.fogueiraSacrificio = fog;
+      this.scene.add(fog.grupo);
+    }
+
+    return {
+      ok: true,
+      vilaId,
+      direcaoTexto: escolhido.direcaoTexto,
+      ritualX,
+      ritualZ,
+    };
   }
 
   /** Verifica se uma coordenada de mundo é terra firme (não-água) para posicionar eventos como Sinal no Céu. */
@@ -9197,6 +9773,37 @@ export class EngineIlha {
       const f = entry.estrutura.obterFonteLuzFogueira();
       if (f) this.fontesLuzPool.push(f);
     }
+    // O Sacrifício: no máximo 2 luzes reais compartilhadas reaproveitando o pool existente (zero PointLight por tocha)
+    const stSac = this.criaturas.obterEstadoSacrificio();
+    if (stSac && stSac.ativo) {
+      const pulsoFog = 0.92 + Math.sin(this.tempoAcumulado * 9.5) * 0.08;
+      this.fontesLuzPool.push({
+        x: stSac.ritualX,
+        y: stSac.ritualY + 1.15,
+        z: stSac.ritualZ,
+        cor: 0xff8a2b,
+        intensidade: 5.5 * pulsoFog,
+        distancia: 22,
+        decay: 1.4,
+      });
+      if (stSac.fase === 'procissao' && stSac.vivosCount > 0) {
+        this.fontesLuzPool.push({
+          x: stSac.procissaoX,
+          y: stSac.procissaoY,
+          z: stSac.procissaoZ,
+          cor: 0xffa838,
+          intensidade: 3.4 * pulsoFog,
+          distancia: 15,
+          decay: 1.5,
+        });
+      }
+      if (this.fogueiraSacrificio) {
+        for (let ci = 0; ci < this.fogueiraSacrificio.chamas.length; ci++) {
+          const ch = this.fogueiraSacrificio.chamas[ci];
+          ch.scale.y = 0.85 + Math.sin(this.tempoAcumulado * 11 + ci * 2.1) * 0.22;
+        }
+      }
+    }
     // Atualiza fonte de luz do jogador ANTES do pool para eliminar atraso de 1 frame e piscadas ao cruzar a boca da caverna
     const arcoAtivoPool =
       this.armaEquipadaAtual === 'arco_simples' || this.armaEquipadaAtual === 'arco_ferro';
@@ -9452,6 +10059,24 @@ export class EngineIlha {
         emitirParticulasSementes: (x, y, z) => this.projeteis.emitirImpacto(x, y, z, 0xd8c36a, 8),
         onFimCombateVila: () => this.callbacks.onFimCombateVila?.(),
         onAldeaoMortoVila: (ev) => this.callbacks.onAldeaoMortoVila?.(ev),
+        onSacrificioVitoria: (vilaId) => {
+          this.removerFogueiraSacrificio();
+          this.callbacks.onSacrificioVitoria?.(vilaId);
+        },
+        onSacrificioFim: (ev) => {
+          this.removerFogueiraSacrificio();
+          this.callbacks.onSacrificioFim?.(ev);
+        },
+        onCacadorAmaldicoadoDerrotado: () => {
+          this.callbacks.onCacadorAmaldicoadoDerrotado?.();
+        },
+        onLobisomemEventoDerrotado: () => {
+          this.limparPistasLobisomem();
+          this.callbacks.onLobisomemEventoDerrotado?.();
+        },
+        onAldeaoMortoLobisomem: () => {
+          this.callbacks.onAldeaoMortoLobisomem?.();
+        },
         cristaisSombrios: this.nodosColeta.listarCristaisSombriosAtivos(),
         onSomCriatura: (ev) => this.callbacks.onSomCriatura?.(ev),
         onExplosaoMorte: (ev) => {
@@ -10024,6 +10649,10 @@ export class EngineIlha {
     this.forjas.dispose();
     this.placasPerigo.dispose();
     this.sinalCeu?.dispose();
+    this.removerFogueiraSacrificio();
+    this.encerrarLobisomemDisfarcado();
+    this.recursosFogueiraSacrificio?.dispose();
+    this.recursosFogueiraSacrificio = null;
     this.pontesEstrada.dispose(this.colisaoProps, (id) => this.removerZonaConstrucao(id));
     this.nodosColeta.dispose();
     this.scene.remove(this.grupoCordaGancho);

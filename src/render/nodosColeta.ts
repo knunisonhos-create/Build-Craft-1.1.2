@@ -246,6 +246,124 @@ function criarTexturasEMateriaisRachadura(): {
   return { texturas, materiais };
 }
 
+/**
+ * Gera 3 texturas e materiais progressivos (32×32 px, pixel art) de cortes laterais
+ * de machado para troncos de árvores sendo lenhadas, seguindo as mesmas regras de
+ * overlay lazy e 3 estágios das rachaduras em pedras.
+ */
+function criarTexturasEMateriaisCorteArvore(): {
+  texturas: THREE.CanvasTexture[];
+  materiais: THREE.MeshStandardMaterial[];
+} {
+  if (typeof document === 'undefined') {
+    return { texturas: [], materiais: [] };
+  }
+
+  const texturas: THREE.CanvasTexture[] = [];
+  const materiais: THREE.MeshStandardMaterial[] = [];
+
+  for (let i = 0; i < 3; i++) {
+    const c = document.createElement('canvas');
+    c.width = 32;
+    c.height = 32;
+    const ctx = c.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, 32, 32);
+
+      // Helper para desenhar um talho lateral em V/horizontal (borda clara de madeira fresca + miolo escuro)
+      const desenharTalho = (yCentro: number, xIni: number, largura: number, altura: number) => {
+        // Sombra/corte escuro da fenda
+        ctx.fillStyle = 'rgba(26, 14, 6, 0.96)';
+        ctx.fillRect(xIni, yCentro, largura, altura);
+        // Lábio superior e inferior de madeira exposta
+        ctx.fillStyle = 'rgba(214, 174, 120, 0.88)';
+        ctx.fillRect(xIni + 1, yCentro - 1, Math.max(2, largura - 2), 1);
+        ctx.fillRect(xIni + 1, yCentro + altura, Math.max(2, largura - 2), 1);
+        // Lascas diagonais nas extremidades
+        ctx.fillStyle = 'rgba(168, 124, 74, 0.82)';
+        ctx.fillRect(Math.max(0, xIni - 1), yCentro, 1, 1);
+        ctx.fillRect(Math.min(31, xIni + largura), yCentro + altura - 1, 1, 1);
+      };
+
+      // Nível 1: primeiro corte lateral
+      desenharTalho(14, 8, 16, 2);
+      if (i >= 1) {
+        // Nível 2: cortes mais profundos e duplos
+        desenharTalho(13, 5, 22, 4);
+        desenharTalho(21, 10, 12, 2);
+      }
+      if (i >= 2) {
+        // Nível 3: tronco quase partido em toda a volta
+        desenharTalho(12, 2, 28, 6);
+        ctx.fillStyle = '#0e0703';
+        ctx.fillRect(4, 14, 24, 2);
+        desenharTalho(7, 7, 15, 2);
+        desenharTalho(21, 6, 20, 3);
+      }
+    }
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
+    tex.magFilter = THREE.NearestFilter;
+    tex.minFilter = THREE.NearestFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    texturas.push(tex);
+
+    const opacidade = i === 0 ? 0.88 : i === 1 ? 0.95 : 1.0;
+    const mat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      map: tex,
+      transparent: true,
+      opacity: opacidade,
+      depthWrite: false,
+      roughness: 1.0,
+      metalness: 0.0,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      flatShading: true,
+    });
+    mat.onBeforeCompile = (shader) => {
+      shader.vertexShader = shader.vertexShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vPosCorte;\nvarying vec3 vNormCorte;')
+        .replace(
+          '#include <begin_vertex>',
+          /* glsl */ `
+          #include <begin_vertex>
+          // Desloca levemente ao longo da normal para o corte lateral ficar acima da casca do tronco
+          transformed += normalize(normal) * 0.022;
+          vPosCorte = position;
+          vNormCorte = normal;
+          `,
+        );
+      shader.fragmentShader = shader.fragmentShader
+        .replace('#include <common>', '#include <common>\nvarying vec3 vPosCorte;\nvarying vec3 vNormCorte;')
+        .replace(
+          '#include <map_fragment>',
+          /* glsl */ `
+          #ifdef USE_MAP
+            vec3 nC = abs(normalize(vNormCorte));
+            // Apenas laterais do tronco na altura do golpe de machado
+            if (nC.y > 0.55 || vPosCorte.y < 0.45 || vPosCorte.y > 2.35 || dot(vPosCorte.xz, vPosCorte.xz) > 0.82) discard;
+            float uC = (nC.x >= nC.z ? vPosCorte.z : vPosCorte.x) * 1.15 + 0.5;
+            float vC = (vPosCorte.y - 0.55) / 1.75;
+            vec4 sampledDiffuseColor = texture2D(map, vec2(uC, vC));
+            if (sampledDiffuseColor.a < 0.15) discard;
+            diffuseColor *= sampledDiffuseColor;
+          #endif
+          `,
+        );
+    };
+    mat.customProgramCacheKey = () => `arvore-corte-lateral-v1-lvl${i + 1}`;
+    materiais.push(mat);
+  }
+
+  return { texturas, materiais };
+}
+
 const TAM_CELULA_NODOS = 16;
 
 function chaveCelulaNodos(x: number, z: number): number {
@@ -267,6 +385,8 @@ export class GerenciadorNodosColeta {
   private readonly overlaysRachadura = new Map<string, THREE.Mesh>();
   private readonly texturasRachadura: THREE.CanvasTexture[];
   private readonly materiaisRachadura: THREE.MeshStandardMaterial[];
+  private readonly texturasCorteArvore: THREE.CanvasTexture[];
+  private readonly materiaisCorteArvore: THREE.MeshStandardMaterial[];
   private readonly cristaisSombriosAtivos = new Map<string, { x: number; y: number; z: number; raio: number }>();
   private cristaisSombriosCache: Array<{ x: number; y: number; z: number; raio: number }> = [];
   private cristaisSombriosSujo = false;
@@ -297,6 +417,9 @@ export class GerenciadorNodosColeta {
     const recursos = criarTexturasEMateriaisRachadura();
     this.texturasRachadura = recursos.texturas;
     this.materiaisRachadura = recursos.materiais;
+    const cortes = criarTexturasEMateriaisCorteArvore();
+    this.texturasCorteArvore = cortes.texturas;
+    this.materiaisCorteArvore = cortes.materiais;
   }
 
   private removerRachadura(id: string): void {
@@ -307,8 +430,11 @@ export class GerenciadorNodosColeta {
   }
 
   private atualizarRachadura(nodo: NodoColetaAtivo): void {
+    const info = obterInfoNodoColeta(nodo.tipo);
+    const ehArvore = info?.categoria === 'arvore' || info?.categoria === 'arvore_nobre';
+    const listaMats = ehArvore ? this.materiaisCorteArvore : this.materiaisRachadura;
     if (
-      this.materiaisRachadura.length < 3 ||
+      listaMats.length < 3 ||
       !nodo.meshBaseRachadura ||
       !nodo.matrizBaseRachadura ||
       nodo.esgotado ||
@@ -320,7 +446,7 @@ export class GerenciadorNodosColeta {
 
     const ratio = nodo.vida / Math.max(1, nodo.vidaMax);
     const nivelIdx = ratio > 0.66 ? 0 : ratio > 0.33 ? 1 : 2;
-    const matNivel = this.materiaisRachadura[nivelIdx];
+    const matNivel = listaMats[nivelIdx];
 
     let ov = this.overlaysRachadura.get(nodo.id);
     if (!ov) {
@@ -756,5 +882,7 @@ export class GerenciadorNodosColeta {
     this.limpar();
     for (const m of this.materiaisRachadura) m.dispose();
     for (const t of this.texturasRachadura) t.dispose();
+    for (const m of this.materiaisCorteArvore) m.dispose();
+    for (const t of this.texturasCorteArvore) t.dispose();
   }
 }

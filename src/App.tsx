@@ -203,6 +203,7 @@ import {
 } from './jogo/bausProximosLogica';
 import { MenuPausa } from './ui/MenuPausa';
 import {
+  CHANCE_DROP_SEMENTE,
   TEMPO_PRODUCAO_ESTACAO_MS,
   avancarFilaEstacao,
   coletarProntosEstacao,
@@ -276,8 +277,11 @@ import {
   calcularIndiceNoite,
   criarEstadoBencaosAnjoInicial,
   criarEstadoEventosNoturnosInicial,
+  deveCancelarSacrificioPendente,
+  ehJanelaInicioSacrificio,
   ehNoiteEvento,
   escolherLocalSinalCeu,
+  reclamarRecompensaSacrificio,
   sanitizarEstadoBencaosAnjo,
   sanitizarEstadoEventosNoturnos,
   sortearEventoNoite,
@@ -285,6 +289,32 @@ import {
   type EstadoEventosNoturnos,
   type TipoBencaoAnjo,
 } from './jogo/eventosNoturnosLogica';
+import {
+  AVISO_MERCADOR_AMALDICOADO,
+  confiscarItensCompradosMercador,
+  criarEstadoEventosDiurnosInicial,
+  devePartirMercador,
+  deveSpawnarCacadorAmaldicoado,
+  deveTransformarLobisomem,
+  ehJanelaAtaqueLobisomem,
+  ehJanelaCacadorAmaldicoado,
+  ehJanelaChegadaForasteiro,
+  ehJanelaChegadaMercador,
+  MAX_MORTES_LOBISOMEM_VILA,
+  PISTAS_PARA_EXPULSAR,
+  podeExpulsarForasteiro,
+  reclamarRecompensaCacadorAmaldicoado,
+  reclamarRecompensaExpulsaoLobisomem,
+  reclamarRecompensaMorteLobisomem,
+  registrarCompraMercadorAmaldicoado,
+  registrarPistaLobisomem,
+  sanitizarEstadoEventosDiurnos,
+  sortearEventoDia,
+  sortearOfertasMercadorAmaldicoado,
+  verificarInterrupcaoSonoPorCacador,
+  verificarInterrupcaoSonoPorLobisomem,
+  type EstadoEventosDiurnos,
+} from './jogo/eventosDiurnosLogica';
 import { trocarOssosPorAjudanteEsqueleto } from './jogo/casaNecromanteLogica';
 import {
   gerarOfertasLegumesLoja,
@@ -425,6 +455,7 @@ interface SaveLimpo {
   habilidades?: EstadoHabilidades;
   bencaosAnjo?: EstadoBencaosAnjo;
   eventoNoturno?: EstadoEventosNoturnos;
+  eventoDiurno?: EstadoEventosDiurnos;
 }
 
 function ehItemIdValido(valor: unknown): valor is TipoItemId {
@@ -1020,6 +1051,9 @@ export default function App() {
   const [dialogoAnjoAberto, setDialogoAnjoAberto] = useState(false);
   const [bencaosAnjo, setBencaosAnjo] = useState<EstadoBencaosAnjo>(() => criarEstadoBencaosAnjoInicial());
   const [eventoNoturno, setEventoNoturno] = useState<EstadoEventosNoturnos>(() => criarEstadoEventosNoturnosInicial());
+  const [eventoDiurno, setEventoDiurno] = useState<EstadoEventosDiurnos>(() => criarEstadoEventosDiurnosInicial());
+  const [lojaMercadorAmaldicoadoAberta, setLojaMercadorAmaldicoadoAberta] = useState(false);
+  const [dialogoForasteiroAberto, setDialogoForasteiroAberto] = useState(false);
   const [estoqueLojaLegumes, setEstoqueLojaLegumes] = useState<EstadoEstoqueLojaLegumes>({
     dia: 1,
     comprados: {},
@@ -1447,6 +1481,160 @@ export default function App() {
     }
   }, [mostrarAvisoHud]);
 
+  useEffect(() => {
+    const w = window as unknown as {
+      __forcarSacrificio?: (vilaId?: string) => { ok: boolean; motivo?: string; vilaId?: string; direcaoTexto?: string; ritualX?: number; ritualZ?: number };
+      __forcarMercadorAmaldicoado?: (
+        vilaId?: string,
+        opcoes?: { forcarCacador?: boolean },
+      ) => { ok: boolean; motivo?: string; vilaId?: string; cacadorSpawnado?: boolean };
+      __forcarLobisomemDisfarcado?: (
+        vilaId?: string,
+        opcoes?: { forcarTransformacao?: boolean },
+      ) => { ok: boolean; motivo?: string; vilaId?: string; transformado?: boolean };
+    };
+    w.__forcarSacrificio = (vilaId?: string) => {
+      const eng = engineRef.current;
+      if (!eng) return { ok: false, motivo: 'Engine não inicializada.' };
+      const vid = vilaId ?? eng.obterVilaIdOndeJogadorEsta();
+      if (!vid) {
+        return { ok: false, motivo: 'Entre em uma vila primeiro ou passe o vilaId (ex.: "principal").' };
+      }
+      const res = eng.iniciarSacrificioNaVila(vid);
+      if (!res.ok) {
+        return { ok: false, motivo: 'Não foi possível iniciar (já ativo, vila sem NPCs ou sem local livre a ~200 tiles).' };
+      }
+      const diaAtual = obterDiaNoMundo(eng.obterHorasDecorridasMundo());
+      const proxEv: EstadoEventosNoturnos = {
+        ...criarEstadoEventosNoturnosInicial(),
+        noiteSorteada: calcularIndiceNoite(diaAtual, horaRef.current),
+        evento: 'sacrificio',
+        sacrificioVilaId: res.vilaId ?? vid,
+        sacrificioIniciado: true,
+        sacrificioEncerrado: false,
+        sacrificioRecompensaConcedida: false,
+      };
+      eventoNoturnoRef.current = proxEv;
+      setEventoNoturno(proxEv);
+      eng.definirEventoNoturno(proxEv);
+      mostrarAvisoHud(
+        `O Sacrifício começou! Os moradores marcham com tochas para ${res.direcaoTexto ?? 'longe'}!`,
+      );
+      return res;
+    };
+    w.__forcarMercadorAmaldicoado = (
+      vilaId?: string,
+      opcoes?: { forcarCacador?: boolean },
+    ) => {
+      const eng = engineRef.current;
+      if (!eng) return { ok: false, motivo: 'Engine não inicializada.' };
+      const diaAtual = Math.max(2, obterDiaNoMundo(eng.obterHorasDecorridasMundo()));
+      if (opcoes?.forcarCacador) {
+        const atual = eventoDiurnoRef.current;
+        const okC = eng.spawnarCacadorAmaldicoadoProximo();
+        if (!okC) return { ok: false, motivo: 'Falha ao spawnar Caçador Amaldiçoado.' };
+        const proxEv: EstadoEventosDiurnos = {
+          ...atual,
+          diaSorteado: atual.diaSorteado || diaAtual,
+          evento: 'mercador_amaldicoado',
+          maldicaoAtiva: true,
+          noiteMaldicao: calcularIndiceNoite(diaAtual, Math.max(horaRef.current, 6)),
+          cacadorSpawnado: true,
+          cacadorEncerrado: false,
+          cacadorRecompensaConcedida: false,
+        };
+        eventoDiurnoRef.current = proxEv;
+        setEventoDiurno(proxEv);
+        mostrarAvisoHud('O Caçador Amaldiçoado chegou para cobrar sua dívida!');
+        return { ok: true, cacadorSpawnado: true };
+      }
+      const vid = vilaId ?? eng.obterVilaIdOndeJogadorEsta();
+      if (!vid) {
+        return { ok: false, motivo: 'Entre em uma vila primeiro ou passe o vilaId (ex.: "principal").' };
+      }
+      const res = eng.spawnarMercadorAmaldicoadoNaVila(vid);
+      if (!res.ok) {
+        return { ok: false, motivo: 'Não foi possível spawnar o mercador nessa vila.' };
+      }
+      const ofertas = sortearOfertasMercadorAmaldicoado();
+      const proxEv: EstadoEventosDiurnos = {
+        ...criarEstadoEventosDiurnosInicial(),
+        diaSorteado: diaAtual,
+        evento: 'mercador_amaldicoado',
+        mercadorVilaId: res.vilaId ?? vid,
+        mercadorAtivo: true,
+        mercadorEncerrado: false,
+        ofertas,
+      };
+      eventoDiurnoRef.current = proxEv;
+      setEventoDiurno(proxEv);
+      mostrarAvisoHud('Um Mercador Amaldiçoado chegou à vila com relíquias raras!');
+      return { ok: true, vilaId: res.vilaId ?? vid };
+    };
+    w.__forcarLobisomemDisfarcado = (
+      vilaId?: string,
+      opcoes?: { forcarTransformacao?: boolean },
+    ) => {
+      const eng = engineRef.current;
+      if (!eng) return { ok: false, motivo: 'Engine não inicializada.' };
+      const diaAtual = Math.max(2, obterDiaNoMundo(eng.obterHorasDecorridasMundo()));
+      const vid = vilaId ?? eng.obterVilaIdOndeJogadorEsta();
+      if (!vid) {
+        return { ok: false, motivo: 'Entre em uma vila primeiro ou passe o vilaId (ex.: "principal").' };
+      }
+      if (opcoes?.forcarTransformacao) {
+        const okT = eng.transformarForasteiroEmLobisomem(vid, 0);
+        if (!okT) return { ok: false, motivo: 'Falha ao transformar em lobisomem.' };
+        setDialogoForasteiroAberto(false);
+        const proxEv: EstadoEventosDiurnos = {
+          ...criarEstadoEventosDiurnosInicial(),
+          diaSorteado: diaAtual,
+          evento: 'lobisomem_disfarcado',
+          lobisomemVilaId: vid,
+          forasteiroAtivo: false,
+          investigacaoIniciada: true,
+          lobisomemTransformado: true,
+          noiteLobisomem: calcularIndiceNoite(diaAtual, Math.max(horaRef.current, 6)),
+          mortesMoradoresLobisomem: 0,
+          lobisomemEncerrado: false,
+          lobisomemRecompensaConcedida: false,
+        };
+        eventoDiurnoRef.current = proxEv;
+        setEventoDiurno(proxEv);
+        tocarSfxUi('denied');
+        mostrarAvisoHud('O forasteiro se transformou em lobisomem e está atacando a vila!');
+        return { ok: true, vilaId: vid, transformado: true };
+      }
+      const res = eng.iniciarLobisomemDisfarcadoNaVila(vid, []);
+      if (!res.ok) {
+        return { ok: false, motivo: 'Não foi possível iniciar o forasteiro nessa vila.' };
+      }
+      const proxEv: EstadoEventosDiurnos = {
+        ...criarEstadoEventosDiurnosInicial(),
+        diaSorteado: diaAtual,
+        evento: 'lobisomem_disfarcado',
+        lobisomemVilaId: res.vilaId ?? vid,
+        forasteiroAtivo: true,
+        investigacaoIniciada: false,
+        pistasLobisomem: [],
+        lobisomemTransformado: false,
+        noiteLobisomem: calcularIndiceNoite(diaAtual, Math.max(horaRef.current, 6)),
+        mortesMoradoresLobisomem: 0,
+        lobisomemEncerrado: false,
+        lobisomemRecompensaConcedida: false,
+      };
+      eventoDiurnoRef.current = proxEv;
+      setEventoDiurno(proxEv);
+      mostrarAvisoHud('Um forasteiro suspeito chegou à vila pedindo abrigo...');
+      return { ok: true, vilaId: res.vilaId ?? vid };
+    };
+    return () => {
+      delete w.__forcarSacrificio;
+      delete w.__forcarMercadorAmaldicoado;
+      delete w.__forcarLobisomemDisfarcado;
+    };
+  }, [mostrarAvisoHud]);
+
   const handleDesistirMissao = useCallback(
     (vilaId: string) => {
       const vAlvo = progressoVilasRef.current[vilaId];
@@ -1494,6 +1682,9 @@ export default function App() {
   const dialogoAnjoAbertoRef = useRef(dialogoAnjoAberto);
   const bencaosAnjoRef = useRef<EstadoBencaosAnjo>(bencaosAnjo);
   const eventoNoturnoRef = useRef<EstadoEventosNoturnos>(eventoNoturno);
+  const eventoDiurnoRef = useRef<EstadoEventosDiurnos>(eventoDiurno);
+  const lojaMercadorAmaldicoadoAbertaRef = useRef(lojaMercadorAmaldicoadoAberta);
+  const dialogoForasteiroAbertoRef = useRef(dialogoForasteiroAberto);
   const atualizarSinalCeuPosEstradasRef = useRef<boolean>(false);
   const furtosVilaRef = useRef<Record<string, number>>({});
   const missoesEventoRef = useRef<EstadoMissoesEvento | null>(missoesEvento);
@@ -1622,6 +1813,9 @@ export default function App() {
   useEffect(() => { dialogoAnjoAbertoRef.current = dialogoAnjoAberto; }, [dialogoAnjoAberto]);
   useEffect(() => { bencaosAnjoRef.current = bencaosAnjo; }, [bencaosAnjo]);
   useEffect(() => { eventoNoturnoRef.current = eventoNoturno; }, [eventoNoturno]);
+  useEffect(() => { eventoDiurnoRef.current = eventoDiurno; }, [eventoDiurno]);
+  useEffect(() => { lojaMercadorAmaldicoadoAbertaRef.current = lojaMercadorAmaldicoadoAberta; }, [lojaMercadorAmaldicoadoAberta]);
+  useEffect(() => { dialogoForasteiroAbertoRef.current = dialogoForasteiroAberto; }, [dialogoForasteiroAberto]);
   useEffect(() => { missoesEventoRef.current = missoesEvento; }, [missoesEvento]);
   useEffect(() => { progressoVilasRef.current = progressoVilas; }, [progressoVilas]);
 
@@ -1993,12 +2187,9 @@ export default function App() {
                 if (evAtual.noiteSorteada !== indiceNoite) {
                   const sorteado = sortearEventoNoite();
                   let proxEv: EstadoEventosNoturnos = {
+                    ...criarEstadoEventosNoturnosInicial(),
                     noiteSorteada: indiceNoite,
                     evento: sorteado,
-                    estrelaMundoX: 0,
-                    estrelaMundoZ: 0,
-                    direcaoTexto: '',
-                    anjoReclamado: false,
                   };
                   if (sorteado === 'sinal_ceu') {
                     const posJog = engEvento.obterPosicaoJogadorMundo();
@@ -2024,19 +2215,291 @@ export default function App() {
                   eventoNoturnoRef.current = proxEv;
                   setEventoNoturno(proxEv);
                   engEvento.definirEventoNoturno(proxEv);
+                } else if (
+                  evAtual.evento === 'sacrificio' &&
+                  !evAtual.sacrificioIniciado &&
+                  !evAtual.sacrificioEncerrado
+                ) {
+                  if (ehJanelaInicioSacrificio(h)) {
+                    const vilaIdJog = engEvento.obterVilaIdOndeJogadorEsta();
+                    if (vilaIdJog) {
+                      const resSac = engEvento.iniciarSacrificioNaVila(vilaIdJog);
+                      if (resSac.ok) {
+                        const proxEv: EstadoEventosNoturnos = {
+                          ...evAtual,
+                          sacrificioVilaId: resSac.vilaId ?? vilaIdJog,
+                          sacrificioIniciado: true,
+                        };
+                        eventoNoturnoRef.current = proxEv;
+                        setEventoNoturno(proxEv);
+                        engEvento.definirEventoNoturno(proxEv);
+                        mostrarAvisoHud(
+                          `O Sacrifício começou! Os moradores ergueram tochas e marcham para ${resSac.direcaoTexto ?? 'longe'}!`,
+                        );
+                      }
+                    }
+                  } else if (deveCancelarSacrificioPendente(h)) {
+                    const proxEv: EstadoEventosNoturnos = {
+                      ...evAtual,
+                      evento: 'nenhum',
+                      sacrificioEncerrado: true,
+                    };
+                    eventoNoturnoRef.current = proxEv;
+                    setEventoNoturno(proxEv);
+                    engEvento.definirEventoNoturno(proxEv);
+                  } else {
+                    engEvento.definirEventoNoturno(evAtual);
+                  }
                 } else {
                   engEvento.definirEventoNoturno(evAtual);
                 }
               } else if (evAtual.evento !== 'nenhum') {
+                if (evAtual.evento === 'sacrificio') {
+                  engEvento.encerrarSacrificio('amanhecer');
+                }
                 const proxEv: EstadoEventosNoturnos = {
                   ...evAtual,
                   evento: 'nenhum',
                   anjoReclamado: false,
+                  sacrificioEncerrado: evAtual.evento === 'sacrificio' ? true : evAtual.sacrificioEncerrado,
                 };
                 eventoNoturnoRef.current = proxEv;
                 setEventoNoturno(proxEv);
                 setDialogoAnjoAberto(false);
                 engEvento.definirEventoNoturno(proxEv);
+              }
+
+              // Eventos diurnos (O Mercador Amaldiçoado)
+              const diaAtualDia = obterDiaNoMundo(engEvento.obterHorasDecorridasMundo());
+              let evDia = eventoDiurnoRef.current;
+
+              // Sorteio diário (Dia >= 2, máx. 1 evento por dia, 10% por evento)
+              if (evDia.diaSorteado !== diaAtualDia && h >= 6 && h < 18) {
+                const sorteadoDia = sortearEventoDia(diaAtualDia);
+                // Preserva maldição da noite anterior ou lobisomem ativo antes do amanhecer
+                const preservarCacador = evDia.maldicaoAtiva && !evDia.cacadorEncerrado;
+                const preservarLobisomem =
+                  evDia.lobisomemTransformado && !evDia.lobisomemEncerrado;
+                evDia = {
+                  ...criarEstadoEventosDiurnosInicial(),
+                  diaSorteado: diaAtualDia,
+                  evento: sorteadoDia,
+                  ...(preservarCacador
+                    ? {
+                        itensComprados: evDia.itensComprados,
+                        maldicaoAtiva: evDia.maldicaoAtiva,
+                        noiteMaldicao: evDia.noiteMaldicao,
+                        cacadorSpawnado: evDia.cacadorSpawnado,
+                        cacadorEncerrado: evDia.cacadorEncerrado,
+                        cacadorRecompensaConcedida: evDia.cacadorRecompensaConcedida,
+                      }
+                    : {}),
+                  ...(preservarLobisomem
+                    ? {
+                        lobisomemVilaId: evDia.lobisomemVilaId,
+                        forasteiroAtivo: evDia.forasteiroAtivo,
+                        investigacaoIniciada: evDia.investigacaoIniciada,
+                        pistasLobisomem: evDia.pistasLobisomem,
+                        lobisomemTransformado: evDia.lobisomemTransformado,
+                        noiteLobisomem: evDia.noiteLobisomem,
+                        mortesMoradoresLobisomem: evDia.mortesMoradoresLobisomem,
+                        lobisomemEncerrado: evDia.lobisomemEncerrado,
+                        lobisomemRecompensaConcedida: evDia.lobisomemRecompensaConcedida,
+                      }
+                    : {}),
+                };
+                eventoDiurnoRef.current = evDia;
+                setEventoDiurno(evDia);
+              }
+
+              // Chegada do Mercador Amaldiçoado na vila (08:00..11:59)
+              if (
+                evDia.evento === 'mercador_amaldicoado' &&
+                !evDia.mercadorAtivo &&
+                !evDia.mercadorEncerrado
+              ) {
+                if (ehJanelaChegadaMercador(h)) {
+                  const vilaIdJog = engEvento.obterVilaIdOndeJogadorEsta();
+                  if (vilaIdJog) {
+                    const resMerc = engEvento.spawnarMercadorAmaldicoadoNaVila(vilaIdJog);
+                    if (resMerc.ok) {
+                      const ofertas = sortearOfertasMercadorAmaldicoado();
+                      evDia = {
+                        ...evDia,
+                        mercadorVilaId: resMerc.vilaId ?? vilaIdJog,
+                        mercadorAtivo: true,
+                        ofertas,
+                      };
+                      eventoDiurnoRef.current = evDia;
+                      setEventoDiurno(evDia);
+                      mostrarAvisoHud('Um Mercador Amaldiçoado chegou à vila! Ele ficará até as 17:00.');
+                    }
+                  }
+                } else if (h >= 12 || h < 8) {
+                  evDia = { ...evDia, mercadorEncerrado: true };
+                  eventoDiurnoRef.current = evDia;
+                  setEventoDiurno(evDia);
+                }
+              }
+
+              // Partida do Mercador Amaldiçoado (17:00)
+              if (evDia.mercadorAtivo && !evDia.mercadorEncerrado && devePartirMercador(h)) {
+                engEvento.removerMercadorAmaldicoado();
+                setLojaMercadorAmaldicoadoAberta(false);
+                evDia = { ...evDia, mercadorAtivo: false, mercadorEncerrado: true };
+                eventoDiurnoRef.current = evDia;
+                setEventoDiurno(evDia);
+                if (!evDia.maldicaoAtiva) {
+                  mostrarAvisoHud('O Mercador Amaldiçoado foi embora.');
+                } else {
+                  mostrarAvisoHud('O Mercador Amaldiçoado partiu... alguém virá cobrar à noite.');
+                }
+              }
+
+              // Spawn do único Caçador Amaldiçoado às 21:00 da mesma noite
+              if (deveSpawnarCacadorAmaldicoado(evDia, diaAtualDia, h)) {
+                const okC = engEvento.spawnarCacadorAmaldicoadoProximo();
+                if (okC) {
+                  evDia = { ...evDia, cacadorSpawnado: true };
+                  eventoDiurnoRef.current = evDia;
+                  setEventoDiurno(evDia);
+                  tocarSfxUi('denied');
+                  mostrarAvisoHud('O Caçador Amaldiçoado surgiu para cobrar os itens do mercador!');
+                }
+              }
+
+              // Amanhecer (06:00): se o caçador sobreviveu, confisca itens comprados restantes e desaparece
+              if (
+                evDia.maldicaoAtiva &&
+                evDia.cacadorSpawnado &&
+                !evDia.cacadorEncerrado &&
+                !ehJanelaCacadorAmaldicoado(h)
+              ) {
+                engEvento.removerCacadorAmaldicoado();
+                const conf = confiscarItensCompradosMercador(
+                  inventarioRef.current,
+                  evDia.itensComprados,
+                );
+                if (conf.confiscados.length > 0) {
+                  inventarioRef.current = conf.inv;
+                  setInventario(conf.inv);
+                }
+                evDia = { ...evDia, maldicaoAtiva: false, cacadorEncerrado: true };
+                eventoDiurnoRef.current = evDia;
+                setEventoDiurno(evDia);
+                tocarSfxUi('denied');
+                mostrarAvisoHud(
+                  conf.confiscados.length > 0
+                    ? `Amanheceu! O Caçador Amaldiçoado levou ${conf.confiscados.length} ${conf.confiscados.length === 1 ? 'item comprado' : 'itens comprados'} e desapareceu.`
+                    : 'Amanheceu! O Caçador Amaldiçoado desapareceu.',
+                );
+              }
+
+              // === O Lobisomem Disfarçado ===
+              // Chegada do forasteiro (08:00..10:59) dentro da vila onde o jogador está
+              if (
+                evDia.evento === 'lobisomem_disfarcado' &&
+                !evDia.forasteiroAtivo &&
+                !evDia.lobisomemTransformado &&
+                !evDia.lobisomemEncerrado
+              ) {
+                if (ehJanelaChegadaForasteiro(h)) {
+                  const vilaIdJog = engEvento.obterVilaIdOndeJogadorEsta();
+                  if (vilaIdJog) {
+                    const resFor = engEvento.iniciarLobisomemDisfarcadoNaVila(
+                      vilaIdJog,
+                      evDia.pistasLobisomem,
+                    );
+                    if (resFor.ok) {
+                      evDia = {
+                        ...evDia,
+                        lobisomemVilaId: resFor.vilaId ?? vilaIdJog,
+                        forasteiroAtivo: true,
+                        noiteLobisomem: calcularIndiceNoite(diaAtualDia, h),
+                      };
+                      eventoDiurnoRef.current = evDia;
+                      setEventoDiurno(evDia);
+                      mostrarAvisoHud(
+                        'Um forasteiro de roupas rasgadas chegou à vila pedindo abrigo...',
+                      );
+                    }
+                  }
+                } else if (h >= 11 || h < 8) {
+                  evDia = { ...evDia, lobisomemEncerrado: true };
+                  eventoDiurnoRef.current = evDia;
+                  setEventoDiurno(evDia);
+                }
+              }
+
+              // Reidratação visual após carregar um save com o forasteiro ativo
+              if (
+                evDia.forasteiroAtivo &&
+                !evDia.lobisomemTransformado &&
+                !evDia.lobisomemEncerrado &&
+                evDia.lobisomemVilaId &&
+                h >= 8 &&
+                h < 18.5 &&
+                !engEvento.temForasteiroLobisomemAtivo()
+              ) {
+                engEvento.iniciarLobisomemDisfarcadoNaVila(
+                  evDia.lobisomemVilaId,
+                  evDia.pistasLobisomem,
+                );
+              }
+
+              // Transformação às 18:30 se o forasteiro continuar na vila
+              if (deveTransformarLobisomem(evDia, diaAtualDia, h)) {
+                const okT = engEvento.transformarForasteiroEmLobisomem(
+                  evDia.lobisomemVilaId ?? 'principal',
+                  evDia.mortesMoradoresLobisomem,
+                );
+                if (okT) {
+                  setDialogoForasteiroAberto(false);
+                  evDia = {
+                    ...evDia,
+                    forasteiroAtivo: false,
+                    lobisomemTransformado: true,
+                  };
+                  eventoDiurnoRef.current = evDia;
+                  setEventoDiurno(evDia);
+                  tocarSfxUi('denied');
+                  mostrarAvisoHud(
+                    'O forasteiro se transformou em lobisomem! Proteja a vila antes que ele mate mais moradores!',
+                  );
+                }
+              }
+
+              // Reidratação visual após carregar um save com o lobisomem transformado
+              if (
+                evDia.lobisomemTransformado &&
+                !evDia.lobisomemEncerrado &&
+                evDia.lobisomemVilaId &&
+                ehJanelaAtaqueLobisomem(h) &&
+                !engEvento.temLobisomemEventoAtivo()
+              ) {
+                engEvento.transformarForasteiroEmLobisomem(
+                  evDia.lobisomemVilaId,
+                  evDia.mortesMoradoresLobisomem,
+                );
+              }
+
+              // Amanhecer (06:00): se o lobisomem sobreviveu, foge sem recompensa e devolve rotina
+              if (
+                evDia.lobisomemTransformado &&
+                !evDia.lobisomemEncerrado &&
+                !ehJanelaAtaqueLobisomem(h)
+              ) {
+                engEvento.encerrarLobisomemDisfarcado();
+                setDialogoForasteiroAberto(false);
+                evDia = {
+                  ...evDia,
+                  forasteiroAtivo: false,
+                  lobisomemTransformado: false,
+                  lobisomemEncerrado: true,
+                };
+                eventoDiurnoRef.current = evDia;
+                setEventoDiurno(evDia);
+                mostrarAvisoHud('O sol nasceu e o lobisomem fugiu da vila sem deixar rastros.');
               }
             }
           }
@@ -2355,6 +2818,11 @@ export default function App() {
           ) {
             return;
           }
+          if (engineRef.current?.estaVilaEmSacrificio('principal')) {
+            mostrarAvisoHud('Os moradores estão em transe durante O Sacrifício!');
+            tocarSfxUi('denied');
+            return;
+          }
           if (ehNoiteVila(horaRef.current)) {
             mostrarAvisoHud('A Loja está fechada à noite — o vendedor está dormindo!');
             tocarSfxUi('denied');
@@ -2382,6 +2850,11 @@ export default function App() {
           setLojaVilaAberto(true);
         },
         onInteragirNpcMissaoEvento: (vilaId) => {
+          if (engineRef.current?.estaVilaEmSacrificio(vilaId)) {
+            mostrarAvisoHud('Os moradores estão em transe durante O Sacrifício!');
+            tocarSfxUi('denied');
+            return;
+          }
           if (
             dormindoRef.current ||
             inventarioAbertoRef.current ||
@@ -2424,6 +2897,11 @@ export default function App() {
           setDialogoMissaoAberto(true);
         },
         onInteragirNpcOutraVila: () => {
+          if (engineRef.current?.estaVilaEmSacrificio('outra')) {
+            mostrarAvisoHud('Os moradores estão em transe durante O Sacrifício!');
+            tocarSfxUi('denied');
+            return;
+          }
           if (
             dormindoRef.current ||
             inventarioAbertoRef.current ||
@@ -2479,6 +2957,11 @@ export default function App() {
           setDialogoMissaoAberto(true);
         },
         onInteragirNpcAjudante: (vilaId, ajudanteId) => {
+          if (engineRef.current?.estaVilaEmSacrificio(vilaId)) {
+            mostrarAvisoHud('Os moradores estão em transe durante O Sacrifício!');
+            tocarSfxUi('denied');
+            return;
+          }
           if (
             dormindoRef.current ||
             inventarioAbertoRef.current ||
@@ -2502,6 +2985,11 @@ export default function App() {
           tocarSfxUi('menu_open');
         },
         onInteragirNpcAgricultor: (vilaId) => {
+          if (engineRef.current?.estaVilaEmSacrificio(vilaId)) {
+            mostrarAvisoHud('Os moradores estão em transe durante O Sacrifício!');
+            tocarSfxUi('denied');
+            return;
+          }
           if (
             dormindoRef.current ||
             inventarioAbertoRef.current ||
@@ -2665,6 +3153,120 @@ export default function App() {
           mostrarAvisoHud(
             `${nomeNpc} morreu!${msgXp} reaparecerá em ${v.nomeVila} em ${DIAS_REPOSICAO_MORTE_ALDEAO} dias.`,
           );
+        },
+        onSacrificioVitoria: (vilaId) => {
+          const rec = reclamarRecompensaSacrificio(eventoNoturnoRef.current);
+          eventoNoturnoRef.current = rec.estado;
+          setEventoNoturno(rec.estado);
+          engineRef.current?.definirEventoNoturno(rec.estado);
+          if (!rec.concedida) return;
+
+          const pvMap = progressoVilasRef.current;
+          const v = pvMap[vilaId];
+          if (v) {
+            const xpV = concederXpVila(v, rec.xpVila);
+            const proxMap: EstadoProgressoVilas = { ...pvMap, [vilaId]: xpV.vila };
+            progressoVilasRef.current = proxMap;
+            setProgressoVilas(proxMap);
+          }
+          ganharXpJogador(rec.xpJogador);
+          tocarSfxUi('confirm');
+          mostrarAvisoHud(
+            `Você derrotou a Bruxa de Branco e salvou a vila! +${rec.xpVila} XP para a vila e +${rec.xpJogador} XP para você.`,
+          );
+        },
+        onSacrificioFim: ({ motivo }) => {
+          const proxEv: EstadoEventosNoturnos = {
+            ...eventoNoturnoRef.current,
+            sacrificioEncerrado: true,
+          };
+          eventoNoturnoRef.current = proxEv;
+          setEventoNoturno(proxEv);
+          engineRef.current?.definirEventoNoturno(proxEv);
+          mostrarAvisoHud(
+            motivo === 'mortes'
+              ? 'O Sacrifício terminou sem sobreviventes...'
+              : 'O sol nasceu e O Sacrifício foi encerrado sem recompensa.',
+          );
+        },
+        onInteragirMercadorAmaldicoado: () => {
+          const evDia = eventoDiurnoRef.current;
+          if (!evDia.mercadorAtivo || evDia.mercadorEncerrado) return;
+          setLojaMercadorAmaldicoadoAberta(true);
+          tocarSfxUi('menu_open');
+        },
+        onCacadorAmaldicoadoDerrotado: () => {
+          const rec = reclamarRecompensaCacadorAmaldicoado(eventoDiurnoRef.current);
+          eventoDiurnoRef.current = rec.estado;
+          setEventoDiurno(rec.estado);
+          if (!rec.concedida) return;
+          ganharXpJogador(rec.xpJogador);
+          tocarSfxUi('confirm');
+          mostrarAvisoHud(
+            `Você derrotou o Caçador Amaldiçoado! Os itens são seus e você ganhou +${rec.xpJogador} XP.`,
+          );
+        },
+        onInteragirForasteiroLobisomem: () => {
+          const evDia = eventoDiurnoRef.current;
+          if (!evDia.forasteiroAtivo || evDia.lobisomemTransformado || evDia.lobisomemEncerrado) return;
+          setDialogoForasteiroAberto(true);
+          tocarSfxUi('menu_open');
+        },
+        onDescobrirPistaLobisomem: (pista) => {
+          const evDia = eventoDiurnoRef.current;
+          if (!evDia.forasteiroAtivo || evDia.lobisomemTransformado || evDia.lobisomemEncerrado) return;
+          const reg = registrarPistaLobisomem(evDia, pista);
+          eventoDiurnoRef.current = reg.estado;
+          setEventoDiurno(reg.estado);
+          if (pista === 'garras' || pista === 'pelos') {
+            engineRef.current?.removerPistaLobisomem(pista);
+          }
+          if (!reg.nova) return;
+          tocarSfxUi('confirm');
+          const msgPista =
+            pista === 'garras'
+              ? 'Você encontrou marcas de garras profundas na parede de uma casa!'
+              : pista === 'pelos'
+                ? 'Você encontrou pelos escuros de lobo espalhados pelo chão!'
+                : 'Morador: "Ouvi uivos arrepiantes perto do forasteiro noite passada..."';
+          const suf = reg.liberouExpulsao
+            ? ' Você já tem pistas suficientes para expulsar o forasteiro!'
+            : ` (${reg.total}/${PISTAS_PARA_EXPULSAR} pistas para expulsar)`;
+          mostrarAvisoHud(`${msgPista}${suf}`);
+        },
+        onLobisomemEventoDerrotado: () => {
+          engineRef.current?.encerrarLobisomemDisfarcado();
+          const rec = reclamarRecompensaMorteLobisomem(eventoDiurnoRef.current);
+          eventoDiurnoRef.current = rec.estado;
+          setEventoDiurno(rec.estado);
+          if (!rec.concedida) return;
+          const vid = rec.estado.lobisomemVilaId ?? 'principal';
+          const pvMap = progressoVilasRef.current;
+          const v = pvMap[vid];
+          if (v) {
+            const xpV = concederXpVila(v, rec.xpVila);
+            const proxMap: EstadoProgressoVilas = { ...pvMap, [vid]: xpV.vila };
+            progressoVilasRef.current = proxMap;
+            setProgressoVilas(proxMap);
+          }
+          ganharXpJogador(rec.xpJogador);
+          tocarSfxUi('confirm');
+          mostrarAvisoHud(
+            `Você derrotou o Lobisomem Disfarçado! +${rec.xpJogador} XP para você e +${rec.xpVila} XP para a vila.`,
+          );
+        },
+        onAldeaoMortoLobisomem: () => {
+          const evDia = eventoDiurnoRef.current;
+          if (!evDia.lobisomemTransformado || evDia.lobisomemEncerrado) return;
+          const proxEv: EstadoEventosDiurnos = {
+            ...evDia,
+            mortesMoradoresLobisomem: Math.min(
+              MAX_MORTES_LOBISOMEM_VILA,
+              evDia.mortesMoradoresLobisomem + 1,
+            ),
+          };
+          eventoDiurnoRef.current = proxEv;
+          setEventoDiurno(proxEv);
         },
         onColetarItemPerdidoMissao: () => {
           const pvAtual = progressoVilasRef.current;
@@ -2912,7 +3514,7 @@ export default function App() {
             inv = addFibra.inv;
             coletados.push('+1 un. Fibra de grama');
           }
-          if (Math.random() < 0.35) {
+          if (Math.random() < CHANCE_DROP_SEMENTE) {
             const addSem = adicionarItemNaMochila(inv, 'semente', 1);
             if (addSem.adicionados > 0) {
               inv = addSem.inv;
@@ -3631,6 +4233,11 @@ export default function App() {
         eventoNoturnoRef.current = evNoturnoLoad;
         setEventoNoturno(evNoturnoLoad);
         engine.definirEventoNoturno(evNoturnoLoad);
+        const evDiurnoLoad = sanitizarEstadoEventosDiurnos(s.eventoDiurno);
+        eventoDiurnoRef.current = evDiurnoLoad;
+        setEventoDiurno(evDiurnoLoad);
+        setLojaMercadorAmaldicoadoAberta(false);
+        setDialogoForasteiroAberto(false);
         atualizarSinalCeuPosEstradasRef.current = false;
         engine.definirTesteFrentePlacaAtivo(false);
         setModalDormirAberto(false);
@@ -3914,6 +4521,11 @@ export default function App() {
         eventoNoturnoRef.current = evNoturnoNovo;
         setEventoNoturno(evNoturnoNovo);
         engine.definirEventoNoturno(evNoturnoNovo);
+        const evDiurnoNovo = criarEstadoEventosDiurnosInicial();
+        eventoDiurnoRef.current = evDiurnoNovo;
+        setEventoDiurno(evDiurnoNovo);
+        setLojaMercadorAmaldicoadoAberta(false);
+        setDialogoForasteiroAberto(false);
         atualizarSinalCeuPosEstradasRef.current = false;
         const exploradosNovo = adicionarBiomaExplorado(
           [infoBioma.id],
@@ -3992,6 +4604,7 @@ export default function App() {
           modoVoo: mvNovo,
           bencaosAnjo: bencaosNovas,
           eventoNoturno: evNoturnoNovo,
+          eventoDiurno: evDiurnoNovo,
         };
         gravarSaveSlot(pendente.slotIdx, novoSave);
         setSlotsSave((prev) => {
@@ -4235,7 +4848,35 @@ export default function App() {
     if (vida.morto && cavaloMontadoRef.current) {
       desmontarCavaloAtual(true);
     }
-  }, [vida.morto, desmontarCavaloAtual]);
+    if (vida.morto) {
+      setLojaMercadorAmaldicoadoAberta(false);
+      setDialogoForasteiroAberto(false);
+      const evDia = eventoDiurnoRef.current;
+      if (evDia.maldicaoAtiva && evDia.cacadorSpawnado && !evDia.cacadorEncerrado) {
+        engineRef.current?.removerCacadorAmaldicoado();
+        const conf = confiscarItensCompradosMercador(
+          inventarioRef.current,
+          evDia.itensComprados,
+        );
+        if (conf.confiscados.length > 0) {
+          inventarioRef.current = conf.inv;
+          setInventario(conf.inv);
+        }
+        const proxEv: EstadoEventosDiurnos = {
+          ...evDia,
+          maldicaoAtiva: false,
+          cacadorEncerrado: true,
+        };
+        eventoDiurnoRef.current = proxEv;
+        setEventoDiurno(proxEv);
+        mostrarAvisoHud(
+          conf.confiscados.length > 0
+            ? `O Caçador Amaldiçoado cobrou a dívida e levou ${conf.confiscados.length} ${conf.confiscados.length === 1 ? 'item comprado' : 'itens comprados'}.`
+            : 'O Caçador Amaldiçoado desapareceu após sua morte.',
+        );
+      }
+    }
+  }, [vida.morto, desmontarCavaloAtual, mostrarAvisoHud]);
 
   useEffect(() => {
     const travado =
@@ -4244,6 +4885,8 @@ export default function App() {
       menuPausaAberto ||
       bauAberto ||
       lojaVilaAberto ||
+      lojaMercadorAmaldicoadoAberta ||
+      dialogoForasteiroAberto ||
       dialogoMissaoAberto ||
       ajudanteDialogo !== null ||
       agricultorDialogoVilaId !== null ||
@@ -4269,6 +4912,8 @@ export default function App() {
     menuPausaAberto,
     bauAberto,
     lojaVilaAberto,
+    lojaMercadorAmaldicoadoAberta,
+    dialogoForasteiroAberto,
     dialogoMissaoAberto,
     ajudanteDialogo,
     agricultorDialogoVilaId,
@@ -5467,8 +6112,54 @@ export default function App() {
 
     const horaInicioSono = horaRef.current;
     const ehNoite = horaInicioSono < 6 || horaInicioSono >= 18;
-    const novaHora = ehNoite ? 6.0 : 19.0;
-    const horasDormidas = ((novaHora - horaInicioSono) % 24 + 24) % 24 || 8;
+    const novaHoraAlvo = ehNoite ? 6.0 : 19.0;
+    const diaInicioSono = obterDiaNoMundo(engineRef.current?.obterHorasDecorridasMundo() ?? 0);
+    const interrupcaoCacador = verificarInterrupcaoSonoPorCacador(
+      eventoDiurnoRef.current,
+      diaInicioSono,
+      horaInicioSono,
+      novaHoraAlvo,
+    );
+    if (interrupcaoCacador.interromper && interrupcaoCacador.cacadorJaAtivo) {
+      setDormindo(false);
+      tocarSfxUi('denied');
+      mostrarAvisoHud('Você não consegue dormir enquanto o Caçador Amaldiçoado te persegue!');
+      return;
+    }
+    const interrupcaoLobisomem = verificarInterrupcaoSonoPorLobisomem(
+      eventoDiurnoRef.current,
+      diaInicioSono,
+      horaInicioSono,
+      novaHoraAlvo,
+    );
+    if (interrupcaoLobisomem.interromper && interrupcaoLobisomem.ataqueJaAtivo) {
+      setDormindo(false);
+      tocarSfxUi('denied');
+      mostrarAvisoHud('Você não consegue dormir enquanto o lobisomem ataca a vila!');
+      return;
+    }
+    const interrupcaoMaisCedo =
+      interrupcaoCacador.interromper && interrupcaoLobisomem.interromper
+        ? interrupcaoLobisomem.horasDormidas <= interrupcaoCacador.horasDormidas
+          ? 'lobisomem'
+          : 'cacador'
+        : interrupcaoLobisomem.interromper
+          ? 'lobisomem'
+          : interrupcaoCacador.interromper
+            ? 'cacador'
+            : null;
+    const novaHora =
+      interrupcaoMaisCedo === 'lobisomem'
+        ? interrupcaoLobisomem.horaDespertar
+        : interrupcaoMaisCedo === 'cacador'
+          ? interrupcaoCacador.horaDespertar
+          : novaHoraAlvo;
+    const horasDormidas =
+      interrupcaoMaisCedo === 'lobisomem'
+        ? interrupcaoLobisomem.horasDormidas
+        : interrupcaoMaisCedo === 'cacador'
+          ? interrupcaoCacador.horasDormidas
+          : ((novaHora - horaInicioSono) % 24 + 24) % 24 || 8;
     const temFogueiraAcesa =
       dormindoEmCasaRef.current ||
       dormindoNaTendaRef.current ||
@@ -5590,10 +6281,43 @@ export default function App() {
       engineRef.current?.definirEstadoSonoAnim(0);
       setDormindo(false);
       rafSonoRef.current = null;
+      if (interrupcaoMaisCedo === 'cacador') {
+        const eng = engineRef.current;
+        const evDia = eventoDiurnoRef.current;
+        if (eng && evDia.maldicaoAtiva && !evDia.cacadorSpawnado && !evDia.cacadorEncerrado) {
+          if (eng.spawnarCacadorAmaldicoadoProximo()) {
+            const proxEv: EstadoEventosDiurnos = { ...evDia, cacadorSpawnado: true };
+            eventoDiurnoRef.current = proxEv;
+            setEventoDiurno(proxEv);
+          }
+        }
+        tocarSfxUi('denied');
+        mostrarAvisoHud('Você acordou sobressaltado às 21:00! O Caçador Amaldiçoado chegou!');
+      } else if (interrupcaoMaisCedo === 'lobisomem') {
+        const eng = engineRef.current;
+        const evDia = eventoDiurnoRef.current;
+        if (eng && evDia.forasteiroAtivo && !evDia.lobisomemTransformado && !evDia.lobisomemEncerrado) {
+          const okT = eng.transformarForasteiroEmLobisomem(
+            evDia.lobisomemVilaId ?? 'principal',
+            evDia.mortesMoradoresLobisomem,
+          );
+          if (okT) {
+            const proxEv: EstadoEventosDiurnos = {
+              ...evDia,
+              forasteiroAtivo: false,
+              lobisomemTransformado: true,
+            };
+            eventoDiurnoRef.current = proxEv;
+            setEventoDiurno(proxEv);
+          }
+        }
+        tocarSfxUi('denied');
+        mostrarAvisoHud('Você acordou com uivos às 18:30! O forasteiro virou lobisomem e ataca a vila!');
+      }
     };
 
     rafSonoRef.current = window.requestAnimationFrame(passo);
-  }, []);
+  }, [mostrarAvisoHud]);
 
   const iniciarNovoMundo = useCallback((
     bioma: OpcaoBiomaInicial,
@@ -5735,6 +6459,7 @@ export default function App() {
         habilidades: habilidadesRef.current,
         bencaosAnjo: bencaosAnjoRef.current,
         eventoNoturno: eventoNoturnoRef.current,
+        eventoDiurno: eventoDiurnoRef.current,
       };
     };
 
@@ -6637,6 +7362,13 @@ export default function App() {
                 {alvoMira.tipo === 'npc_outra_vila' && 'Clique esquerdo: Falar com Aldeão da Vila Vizinha'}
                 {alvoMira.tipo === 'npc_ajudante' && 'Clique esquerdo: Falar com Ajudante da Vila'}
                 {alvoMira.tipo === 'npc_agricultor' && 'Clique esquerdo: Falar com Agricultor (trocar plantação)'}
+                {alvoMira.tipo === 'mercador_amaldicoado' && 'Clique esquerdo: Negociar com Mercador Amaldiçoado'}
+                {alvoMira.tipo === 'forasteiro_lobisomem' && 'Clique esquerdo: Falar com Forasteiro'}
+                {alvoMira.tipo === 'npc_pista_lobisomem' && 'Clique esquerdo: Ouvir morador assustado'}
+                {alvoMira.tipo === 'pista_lobisomem' &&
+                  (alvoMira.pista === 'garras'
+                    ? 'Clique esquerdo: Examinar marcas de garras'
+                    : 'Clique esquerdo: Examinar pelos de lobo')}
                 {alvoMira.tipo === 'npc_necromante' && 'Clique esquerdo: Falar com Necromante'}
                 {alvoMira.tipo === 'cultura_vila' && `Clique esquerdo: Colher ${CATALOGO_ITENS[alvoMira.cultura].nome} (horta da vila)`}
                 {alvoMira.tipo === 'cultura_selvagem' && `Clique esquerdo: Colher ${CATALOGO_ITENS[alvoMira.cultura].nome} selvagem`}
@@ -7278,6 +8010,185 @@ export default function App() {
                 setLojaCidadeAtiva(null);
               }}
             />
+            );
+          })()}
+
+          {lojaMercadorAmaldicoadoAberta && !vida.morto && !dormindo && (() => {
+            const ofertasMerc = eventoDiurno.ofertas.map((o) => ({
+              id: o.id,
+              itemId: o.itemId,
+              quantidade: 1,
+              precoMoedas: o.precoMoedas,
+              categoriaLoja: 'ferramenta' as const,
+              origem: 'especial' as const,
+            }));
+            const esgotadosIds = new Set(
+              eventoDiurno.ofertas.filter((o) => o.comprado).map((o) => o.id),
+            );
+            const precosOriginais = new Map(
+              eventoDiurno.ofertas.map((o) => [o.id, o.precoNormal]),
+            );
+            return (
+              <MenuLojaVila
+                inventario={inventario}
+                tituloCustomizado="Mercador Amaldiçoado"
+                avisoTopo={!eventoDiurno.maldicaoAtiva ? AVISO_MERCADOR_AMALDICOADO : undefined}
+                somenteCompra
+                semRolagem
+                ofertas={ofertasMerc}
+                esgotadosIds={esgotadosIds}
+                precosOriginais={precosOriginais}
+                onComprar={(ofertaId) => {
+                  const oferta = eventoDiurnoRef.current.ofertas.find((o) => o.id === ofertaId);
+                  if (!oferta || oferta.comprado) {
+                    tocarSfxUi('denied');
+                    return { sucesso: false, mensagem: 'Este item já foi comprado.' };
+                  }
+                  const moedas = contarMoedas(inventarioRef.current);
+                  if (moedas < oferta.precoMoedas) {
+                    tocarSfxUi('denied');
+                    return {
+                      sucesso: false,
+                      mensagem: `Moedas insuficientes (precisa de ${oferta.precoMoedas}).`,
+                    };
+                  }
+                  const semMoedas = removerItemDaMochila(inventarioRef.current, 'moeda', oferta.precoMoedas);
+                  if (!semMoedas.ok) {
+                    tocarSfxUi('denied');
+                    return { sucesso: false, mensagem: 'Moedas insuficientes.' };
+                  }
+                  const add = adicionarItemNaMochila(semMoedas.inv, oferta.itemId, 1);
+                  if (add.adicionados <= 0) {
+                    tocarSfxUi('denied');
+                    return { sucesso: false, mensagem: 'Mochila cheia para receber o item.' };
+                  }
+                  const diaAtualCompra = obterDiaNoMundo(
+                    engineRef.current?.obterHorasDecorridasMundo() ?? 0,
+                  );
+                  const reg = registrarCompraMercadorAmaldicoado(
+                    eventoDiurnoRef.current,
+                    ofertaId,
+                    diaAtualCompra,
+                    horaRef.current,
+                  );
+                  if (!reg.ok) {
+                    tocarSfxUi('denied');
+                    return { sucesso: false, mensagem: 'Oferta indisponível.' };
+                  }
+                  inventarioRef.current = add.inv;
+                  setInventario(add.inv);
+                  eventoDiurnoRef.current = reg.estado;
+                  setEventoDiurno(reg.estado);
+                  tocarSfxUi('craft');
+                  return {
+                    sucesso: true,
+                    mensagem: `Comprou 1× ${CATALOGO_ITENS[oferta.itemId].nome} por ${oferta.precoMoedas} moedas. A maldição foi selada...`,
+                  };
+                }}
+                onVender={() => ({ sucesso: false, mensagem: 'O Mercador Amaldiçoado não compra itens.' })}
+                onFechar={() => {
+                  setLojaMercadorAmaldicoadoAberta(false);
+                  tocarSfxUi('close');
+                }}
+              />
+            );
+          })()}
+
+          {dialogoForasteiroAberto && !vida.morto && !dormindo && (() => {
+            const evDia = eventoDiurno;
+            const qtdPistas = evDia.pistasLobisomem.length;
+            const podeExpulsar = podeExpulsarForasteiro(evDia, hora);
+            const vidFor = evDia.lobisomemVilaId ?? 'principal';
+            const vFor = progressoVilas[vidFor];
+            const estadoBase = vFor?.missao ?? missoesEvento;
+            if (!estadoBase) return null;
+            return (
+              <DialogoMissaoEvento
+                aberto={dialogoForasteiroAberto}
+                estado={estadoBase}
+                inventario={inventario}
+                nomeVila={vFor?.nomeVila ?? 'Vila Principal'}
+                onFechar={() => setDialogoForasteiroAberto(false)}
+                onAceitar={() => {}}
+                onResgatar={() => {}}
+                dialogoPersonalizado={{
+                  titulo: 'Forasteiro',
+                  subtitulo: vFor?.nomeVila ?? 'Vila Principal',
+                  selo: 'Evento Diurno',
+                  fala:
+                    'Venho de longe e a estrada está perigosa... Só preciso de um canto seguro para passar a noite até o amanhecer.',
+                  aviso: podeExpulsar
+                    ? 'Você reuniu provas suficientes. Pode expulsá-lo antes das 18:30!'
+                    : evDia.investigacaoIniciada
+                      ? 'Procure marcas de garras numa casa, pelos de lobo no chão ou fale com um morador.'
+                      : 'Algo nele parece estranho... Você pode deixá-lo ficar ou investigar a vila.',
+                  resumoExtra: `Pistas encontradas: ${qtdPistas}/${PISTAS_PARA_EXPULSAR} necessárias para expulsar`,
+                  acoes: [
+                    {
+                      id: 'pode_ficar',
+                      label: 'Pode ficar',
+                      variante: 'secundario',
+                      onClick: () => {
+                        setDialogoForasteiroAberto(false);
+                        mostrarAvisoHud('Você permitiu que o forasteiro ficasse até o anoitecer.');
+                      },
+                    },
+                    {
+                      id: 'investigar',
+                      label: 'Vou investigar',
+                      variante: 'primario',
+                      onClick: () => {
+                        const proxEv: EstadoEventosDiurnos = {
+                          ...eventoDiurnoRef.current,
+                          investigacaoIniciada: true,
+                        };
+                        eventoDiurnoRef.current = proxEv;
+                        setEventoDiurno(proxEv);
+                        setDialogoForasteiroAberto(false);
+                        mostrarAvisoHud(
+                          'Investigue a vila: procure marcas de garras, pelos de lobo e um morador que ouviu uivos.',
+                        );
+                      },
+                    },
+                    ...(podeExpulsar
+                      ? [
+                          {
+                            id: 'expulsar',
+                            label: 'Expulsar',
+                            variante: 'perigo' as const,
+                            onClick: () => {
+                              engineRef.current?.encerrarLobisomemDisfarcado();
+                              const rec = reclamarRecompensaExpulsaoLobisomem(
+                                eventoDiurnoRef.current,
+                              );
+                              eventoDiurnoRef.current = rec.estado;
+                              setEventoDiurno(rec.estado);
+                              setDialogoForasteiroAberto(false);
+                              if (rec.concedida) {
+                                const pvMap = progressoVilasRef.current;
+                                const vAlvo = pvMap[vidFor];
+                                if (vAlvo) {
+                                  const xpV = concederXpVila(vAlvo, rec.xpVila);
+                                  const proxMap: EstadoProgressoVilas = {
+                                    ...pvMap,
+                                    [vidFor]: xpV.vila,
+                                  };
+                                  progressoVilasRef.current = proxMap;
+                                  setProgressoVilas(proxMap);
+                                }
+                                ganharXpJogador(rec.xpJogador);
+                                tocarSfxUi('confirm');
+                                mostrarAvisoHud(
+                                  `Você desmascarou e expulsou o forasteiro! +${rec.xpJogador} XP para você e +${rec.xpVila} XP para a vila.`,
+                                );
+                              }
+                            },
+                          },
+                        ]
+                      : []),
+                  ],
+                }}
+              />
             );
           })()}
 

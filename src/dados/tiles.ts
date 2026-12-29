@@ -391,6 +391,14 @@ export function obterClusterEspecial(
             : r < 0.86
               ? 'pomar'
               : 'cactal';
+  } else if (biomaIdx === 4 || biomaIdx === 20) {
+    // Planície/campos e pradaria florida: sem bosques densos de 15×15
+    tipo =
+      r < 0.34
+        ? 'mina_ouro'
+        : r < 0.68
+          ? 'pedreira'
+          : 'pomar';
   } else {
     // Biomas não áridos: nunca cactal
     tipo =

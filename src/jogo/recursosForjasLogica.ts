@@ -731,6 +731,9 @@ export function avaliarColetaNodo(
   };
 }
 
+/** Chance padrão de cair 1 semente (1 em 10). */
+export const CHANCE_DROP_SEMENTE = 0.10;
+
 export function calcularDropsColetaNodo(
   tipo: TipoProp,
   ferramentaEquipada: TipoItemId | null,
@@ -750,7 +753,7 @@ export function calcularDropsColetaNodo(
     case 'junco':
       return [
         { itemId: 'fibra_grama', quantidade: 1 + (sementeAleatoria > 0.6 ? 1 : 0) },
-        ...(sementeAleatoria < 0.03 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
+        ...(sementeAleatoria < CHANCE_DROP_SEMENTE ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
       ];
     case 'arvore': {
       const drops: DropColeta[] = [
@@ -877,14 +880,14 @@ export function calcularDropsColetaNodo(
         dropFruta,
         { itemId: 'fibra_grama', quantidade: 2 * mult },
         { itemId: 'erva_medicinal', quantidade: mult },
-        ...(sementeAleatoria < 0.04 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
+        ...(sementeAleatoria < CHANCE_DROP_SEMENTE ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
       ];
     }
     case 'moita': {
       const m = f.tipo === 'foice' ? mult : 1;
       const drops: DropColeta[] = [
         { itemId: 'fibra_grama', quantidade: 2 * m },
-        ...(sementeAleatoria < 0.04 ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
+        ...(sementeAleatoria < CHANCE_DROP_SEMENTE ? [{ itemId: 'semente' as TipoItemId, quantidade: 1 }] : []),
       ];
       if (f.tipo === 'foice' || sementeAleatoria < 0.4) {
         drops.push({ itemId: 'erva_medicinal', quantidade: 1 });
