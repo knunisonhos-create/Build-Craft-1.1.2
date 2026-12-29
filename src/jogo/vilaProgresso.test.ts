@@ -14,9 +14,12 @@ import {
   ITENS_CONSTRUTOR_TIJOLOS,
   ITENS_MINERADOR,
   NIVEL_MAXIMO_DESBLOQUEIO_VILA,
+  RAIO_MAX_EXPLORACAO_AJUDANTE,
+  RAIO_MIN_EXPLORACAO_AJUDANTE,
   XP_PERDA_MORTE_ALDEAO,
   ajudantePrecisaEscolherTarefa,
   avancarTempoVila,
+  calcularPontoExploracaoAjudante,
   calcularQuantidadeDiariaAjudante,
   chaveNpcAjudante,
   coletarEstoqueAjudante,
@@ -26,6 +29,7 @@ import {
   definirTarefaAjudante,
   deveMostrarTrianguloVerdeAjudante,
   obterDescricaoProximoNivelVila,
+  obterModoRotinaAjudanteColeta,
   obterPeriodoDiaAjudante,
   opcoesTarefaAjudante,
   registrarMorteAldeaoVila,
@@ -361,4 +365,29 @@ test('sanitizarEstadoProgressoVilas deduplica NPCs mortos e limita prazo restant
   assert.equal(san.outra.mortosPendentesReposicao[1].diasRestantes, 1);
 });
 
+test('ajudante de coleta fica parado na vila pela manhã e explora ao redor até 100 tiles à tarde', () => {
+  assert.equal(RAIO_MAX_EXPLORACAO_AJUDANTE, 100);
+  // Manhã (06:00 às 11:59): sempre parado na vila independente da tarefa
+  for (const tarefa of [null, 'pedra', 'madeira', 'fibra_grama', 'terra_seca', 'fazenda'] as const) {
+    assert.equal(obterModoRotinaAjudanteColeta(6, tarefa), 'parado_vila');
+    assert.equal(obterModoRotinaAjudanteColeta(9.5, tarefa), 'parado_vila');
+    assert.equal(obterModoRotinaAjudanteColeta(11.9, tarefa), 'parado_vila');
+  }
+
+  // Tarde (12:00 às 18:29): explora cenário até 100 tiles para coleta (ou sem tarefa definida)
+  for (const tarefa of [null, 'pedra', 'madeira', 'fibra_grama'] as const) {
+    assert.equal(obterModoRotinaAjudanteColeta(12, tarefa), 'explorar_100');
+    assert.equal(obterModoRotinaAjudanteColeta(15.5, tarefa), 'explorar_100');
+    assert.equal(obterModoRotinaAjudanteColeta(18.4, tarefa), 'explorar_100');
+  }
+  assert.equal(obterModoRotinaAjudanteColeta(14, 'fazenda'), 'horta');
+  assert.equal(obterModoRotinaAjudanteColeta(14, 'terra_seca'), 'beira_rio');
+  assert.equal(obterModoRotinaAjudanteColeta(20, 'pedra'), 'noite');
+
+  // Pontos sorteados ficam entre RAIO_MIN_EXPLORACAO_AJUDANTE e 100 tiles da vila
+  const pMin = calcularPontoExploracaoAjudante(50, -30, 0, 0);
+  const pMax = calcularPontoExploracaoAjudante(50, -30, Math.PI * 0.75, 1);
+  assert.equal(Math.round(Math.hypot(pMin.x - 50, pMin.z - -30)), RAIO_MIN_EXPLORACAO_AJUDANTE);
+  assert.equal(Math.round(Math.hypot(pMax.x - 50, pMax.z - -30)), 100);
+});
 

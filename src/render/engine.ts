@@ -330,6 +330,7 @@ import { VilaHexagonal } from './vila';
 import type { TipoCriatura } from './criaturas/catalogo';
 import {
   INTERVALO_RESPAWN_MISSAO_COMBATE_SEG,
+  RAIO_VILA_CONSTRUCAO_MISSAO,
   type AreaMapaMissao,
   type DadosOutraVila,
   type MissaoEvento,
@@ -8072,6 +8073,84 @@ export class EngineIlha {
     if (!alvo || !alvo.ativa) return false;
     alvo.atualizarFornosJogadorNaVila(this.coletarFornosCena());
     return alvo.fornosVila.length > 0;
+  }
+
+  /** Retorna as estações construídas e fogueiras posicionadas e acesas dentro do perímetro da vila. */
+  obterEstacoesPresentesNaVila(vilaId = 'principal'): Set<TipoItemId> {
+    const presentes = new Set<TipoItemId>();
+    const alvo = this.obterVilaPorId(vilaId);
+    if (!alvo || !alvo.ativa) return presentes;
+    const raioAceito = Math.max(
+      RAIO_PLANO_VILA + 6,
+      alvo.raio + 2,
+      alvo.raioMureta,
+      RAIO_VILA_CONSTRUCAO_MISSAO,
+    );
+    const raioSq = raioAceito * raioAceito;
+
+    for (const f of this.fornos.listarFornos()) {
+      const dx = f.x - alvo.centroX;
+      const dz = f.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add('forno_tijolos');
+      }
+    }
+    for (const fj of this.forjas.listarForjas()) {
+      const dx = fj.x - alvo.centroX;
+      const dz = fj.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add(fj.tipo as TipoItemId);
+        if (fj.tipo === 'forno_tijolos_profissional') {
+          presentes.add('forno_tijolos');
+        }
+      }
+    }
+    for (const fc of this.acampamento.listarFogueirasColocadas()) {
+      const dx = fc.x - alvo.centroX;
+      const dz = fc.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        const est = this.fogueirasColocadasEstado.get(fc.id);
+        if (est?.acesa) {
+          presentes.add('fogueira');
+        }
+      }
+    }
+    for (const s of this.acampamento.listarSacosColocados()) {
+      const dx = s.x - alvo.centroX;
+      const dz = s.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add('saco_dormir');
+      }
+    }
+    for (const b of this.acampamento.listarBausColocados()) {
+      const dx = b.x - alvo.centroX;
+      const dz = b.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add('bau_madeira');
+      }
+    }
+    for (const c of this.acampamento.listarCasasColocadas()) {
+      const dx = c.x - alvo.centroX;
+      const dz = c.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add('casa_pequena_madeira');
+      }
+    }
+    for (const t of this.acampamento.listarTendasColocadas()) {
+      const dx = t.x - alvo.centroX;
+      const dz = t.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add('tenda_grande');
+      }
+    }
+    for (const g of this.gaiolasEstado.values()) {
+      const dx = g.x - alvo.centroX;
+      const dz = g.z - alvo.centroZ;
+      if (dx * dx + dz * dz <= raioSq) {
+        presentes.add('gaiola_grande');
+      }
+    }
+    return presentes;
   }
 
   /** Sincroniza estruturas de nível (muralha Nível 8), fornos do jogador, guardas e ajudantes de uma vila. */

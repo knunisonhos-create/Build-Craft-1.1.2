@@ -1317,6 +1317,8 @@ export default function App() {
   const [menuFogueiraAberto, setMenuFogueiraAberto] = useState(false);
   const [fogueiraAtivaId, setFogueiraAtivaId] = useState<string>('inicial');
   const [estadoFogueira, setEstadoFogueira] = useState<EstadoFogueira>(criarEstadoFogueiraInicial);
+  const [versaoEstacoesVila, setVersaoEstacoesVila] = useState(0);
+  const fogueirasAcesasMapRef = useRef<Map<string, boolean>>(new Map());
   const [dormindo, setDormindo] = useState(false);
   const [fadeSono, setFadeSono] = useState(0);
   const [mensagemSono, setMensagemSono] = useState<string | null>(null);
@@ -1828,7 +1830,14 @@ export default function App() {
         ? missoesEvento
         : (Object.values(progressoVilas).find((pv) => pv.missao.status === 'ativa')?.missao ?? missoesEvento);
     if (missoesEvento) {
-      engine.definirExclamacaoMissaoVila('principal', deveMostrarExclamacaoNpc(missoesEvento, inventario));
+      engine.definirExclamacaoMissaoVila(
+        'principal',
+        deveMostrarExclamacaoNpc(
+          missoesEvento,
+          inventario,
+          engine.obterEstacoesPresentesNaVila('principal'),
+        ),
+      );
     }
     if (missaoParaSincronizar) {
       engine.sincronizarAlvoMissaoEvento(
@@ -1838,7 +1847,14 @@ export default function App() {
       );
     }
     for (const [vilaId, pv] of Object.entries(progressoVilas)) {
-      engine.definirExclamacaoMissaoVila(vilaId, deveMostrarExclamacaoNpc(pv.missao, inventario));
+      engine.definirExclamacaoMissaoVila(
+        vilaId,
+        deveMostrarExclamacaoNpc(
+          pv.missao,
+          inventario,
+          engine.obterEstacoesPresentesNaVila(vilaId),
+        ),
+      );
       engine.garantirCasasExtrasVila(vilaId, pv.casasExtras);
       if (pv.nivel >= 2) {
         engine.garantirSegundaHortaVila(vilaId);
@@ -1852,7 +1868,7 @@ export default function App() {
         hora,
       );
     }
-  }, [missoesEvento, progressoVilas, inventario, hora, fornos, forjas]);
+  }, [missoesEvento, progressoVilas, inventario, hora, fornos, forjas, versaoEstacoesVila]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
   useEffect(() => { abaInventarioRef.current = abaInventario; }, [abaInventario]);
   useEffect(() => { habilidadesAbertoRef.current = habilidadesAberto; }, [habilidadesAberto]);
@@ -2790,6 +2806,11 @@ export default function App() {
         onEstadoFogueiraChange: (fogueiraId, estado) => {
           if (fogueiraId === fogueiraAtivaIdRef.current) {
             setEstadoFogueira(estado);
+          }
+          const ant = fogueirasAcesasMapRef.current.get(fogueiraId);
+          if (ant !== estado.acesa) {
+            fogueirasAcesasMapRef.current.set(fogueiraId, estado.acesa);
+            setVersaoEstacoesVila((v) => v + 1);
           }
         },
         onTosquiarOvelha: (qtdLa) => {
@@ -3823,29 +3844,37 @@ export default function App() {
                         : `${CATALOGO_ITENS[tipo].nome} posicionada! (${gratisModoVoo ? 'grátis - modo voo' : '-1'})`,
           );
           if (
-            tipo !== 'saco_dormir' &&
-            tipo !== 'fogueira' &&
-            tipo !== 'bau_madeira' &&
-            tipo !== 'casa_pequena_madeira' &&
-            tipo !== 'tenda_grande' &&
-            tipo !== 'gaiola_grande'
+            tipo === 'saco_dormir' ||
+            tipo === 'fogueira' ||
+            tipo === 'bau_madeira' ||
+            tipo === 'casa_pequena_madeira' ||
+            tipo === 'tenda_grande' ||
+            tipo === 'gaiola_grande'
           ) {
+            setVersaoEstacoesVila((v) => v + 1);
+          } else {
             const pvMap = progressoVilasRef.current;
             const vPos = engine.obterPosicaoVilaMundo();
-            if (vPos && Object.keys(pvMap).length > 0) {
+            const mapaVilas = new Map(
+              engine.obterTodasVilasMapa().map((info) => [info.vilaId, info]),
+            );
+            if ((vPos || mapaVilas.size > 0) && Object.keys(pvMap).length > 0) {
               const posMundo = engine.cenaParaMundo(pos.x, pos.z);
               let mudouV = false;
               const proxMap: EstadoProgressoVilas = { ...pvMap };
               for (const [vid, v] of Object.entries(pvMap)) {
                 if (v.missao.status !== 'ativa') continue;
+                const infoV = mapaVilas.get(vid);
                 const cx =
-                  vid === 'outra'
-                    ? (pvMap.principal?.missao.outraVila?.mundoX ?? vPos.mundoX)
-                    : vPos.mundoX;
+                  infoV?.mundoX ??
+                  (vid === 'outra'
+                    ? (pvMap.principal?.missao.outraVila?.mundoX ?? vPos?.mundoX ?? 0)
+                    : (vPos?.mundoX ?? 0));
                 const cz =
-                  vid === 'outra'
-                    ? (pvMap.principal?.missao.outraVila?.mundoZ ?? vPos.mundoZ)
-                    : vPos.mundoZ;
+                  infoV?.mundoZ ??
+                  (vid === 'outra'
+                    ? (pvMap.principal?.missao.outraVila?.mundoZ ?? vPos?.mundoZ ?? 0)
+                    : (vPos?.mundoZ ?? 0));
                 const proxM = registrarEstacaoConstruidaMissao(
                   v.missao,
                   tipo,
@@ -4282,6 +4311,8 @@ export default function App() {
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(s.posX, s.posZ, s.yaw);
         setEstadoFogueira(engine.obterEstadoFogueira());
+        fogueirasAcesasMapRef.current.clear();
+        setVersaoEstacoesVila((v) => v + 1);
         {
           const vPos = engine.obterPosicaoVilaMundo() ?? {
             mundoX: posMundoSaveX,
@@ -7415,11 +7446,17 @@ export default function App() {
             </div>
           )}
 
-          {missoesEvento && formatarResumoHudMissao(missoesEvento, inventario) && (
-            <div className="pointer-events-none fixed left-4 top-16 z-30 max-w-sm rounded-xl border border-amber-300/35 bg-[#0c1520]/88 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
-              {formatarResumoHudMissao(missoesEvento, inventario)}
-            </div>
-          )}
+          {(() => {
+            if (!missoesEvento) return null;
+            const estacoesHud = engineRef.current?.obterEstacoesPresentesNaVila('principal');
+            const resumoHud = formatarResumoHudMissao(missoesEvento, inventario, estacoesHud);
+            if (!resumoHud) return null;
+            return (
+              <div className="pointer-events-none fixed left-4 top-16 z-30 max-w-sm rounded-xl border border-amber-300/35 bg-[#0c1520]/88 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
+                {resumoHud}
+              </div>
+            );
+          })()}
 
           {avisoHud && (() => {
             const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(avisoHud);
@@ -7450,11 +7487,13 @@ export default function App() {
             const nivelV = vAtiva?.nivel ?? 1;
             const xpV = vAtiva?.xp ?? 0;
             const nomeV = vAtiva?.nomeVila ?? (vilaDialogoId === 'outra' ? 'Vila Vizinha' : 'Vila Principal');
+            const estacoesDialogo = engineRef.current?.obterEstacoesPresentesNaVila(vilaDialogoId);
             return (
               <DialogoMissaoEvento
                 aberto={dialogoMissaoAberto}
                 estado={estadoMissaoDialogo}
                 inventario={inventario}
+                estacoesPresentes={estacoesDialogo}
                 nomeVila={nomeV}
                 nivelVila={nivelV}
                 xpVila={xpV}
@@ -7553,7 +7592,7 @@ export default function App() {
                   const res = resgatarRecompensaMissaoEvento(
                     estadoMissaoDialogo,
                     inventarioRef.current,
-                    undefined,
+                    estacoesDialogo,
                     {
                       seed: seedVila,
                       vilaMundoX: vPos.mundoX,
@@ -8467,6 +8506,7 @@ export default function App() {
                   }
                   inventarioRef.current = add.inv;
                   setInventario(add.inv);
+                  setVersaoEstacoesVila((v) => v + 1);
                   bauAtivoIdRef.current = 'inicial';
                   setBauAtivoId('inicial');
                   setBauAberto(false);
@@ -8577,6 +8617,7 @@ export default function App() {
                           }
                           inventarioRef.current = add.inv;
                           setInventario(add.inv);
+                          setVersaoEstacoesVila((v) => v + 1);
                           tocarSfxUi('gather');
                           mostrarAvisoHud(
                             dormindoNaTenda
@@ -8760,6 +8801,7 @@ export default function App() {
                           }
                           inventarioRef.current = add.inv;
                           setInventario(add.inv);
+                          setVersaoEstacoesVila((v) => v + 1);
                           tocarSfxUi('gather');
                           mostrarAvisoHud('Gaiola Grande guardada na bolsa!');
                         }}
@@ -9015,7 +9057,11 @@ export default function App() {
                     return;
                   }
                   const novo = engineRef.current?.alternarFogueira(acesa, fogueiraAtivaIdRef.current);
-                  if (novo) setEstadoFogueira(novo);
+                  if (novo) {
+                    setEstadoFogueira(novo);
+                    fogueirasAcesasMapRef.current.set(fogueiraAtivaIdRef.current, novo.acesa);
+                    setVersaoEstacoesVila((v) => v + 1);
+                  }
                   tocarSfxUi('click');
                   mostrarAvisoHud(acesa ? 'Fogueira acesa por 12h!' : 'Fogueira apagada.');
                 }}

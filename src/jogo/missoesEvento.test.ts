@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import { PARAMETROS_PADRAO } from '../tipos';
 import { CATALOGO_CRIATURAS } from '../render/criaturas/catalogo';
 import {
+  ITENS_POSICIONAVEIS_CONSTRUCAO,
   adicionarItemNaMochila,
   contarItemNaMochila,
   criarEstadoInventarioInicial,
+  ehItemPosicionavelConstrucao,
 } from './inventarioLogica';
 import {
   BUFF_CHEFE_NIVEL_3,
@@ -18,6 +20,7 @@ import {
   atualizarPosicaoEscoltaMissao,
   avancarTempoMissoesEvento,
   calcularFaltantesRespawnMissao,
+  contarPosseParaRequisitoTutorial,
   criarEstadoMissoesInicial,
   desistirMissaoEvento,
   deveMostrarExclamacaoNpc,
@@ -343,3 +346,101 @@ test('ciclo completo construir_estacao, combate, venda, caça, item perdido e me
   assert.equal(san?.diaAtual, 3);
   assert.ok(Array.isArray(san?.ultimosModelos));
 });
+
+test('missão da fogueira (tut_04_fogueira) exige fogueira acesa na vila e não apenas no inventário', () => {
+  let est = criarEstadoMissoesInicial('seed-fog', 0, 0, undefined, 1, true);
+  while ((est.missao?.tutorialPasso ?? 0) < 4) {
+    est = pularTutorialMissaoEvento(est, 'seed-fog', 0, 0);
+  }
+  assert.equal(est.missao?.modeloId, 'tut_04_fogueira');
+  est = aceitarMissaoEvento(est);
+
+  // Ter fogueira e pederneira apenas na mochila/barra NÃO conclui a missão
+  let inv = adicionarItemNaMochila(criarEstadoInventarioInicial(), 'fogueira', 1).inv;
+  inv = adicionarItemNaMochila(inv, 'pederneira_pedra', 1).inv;
+  inv = { ...inv, construcaoBarra: ['fogueira', null, null, null, null] };
+  assert.equal(missaoProntaParaEntrega(est, inv), false);
+  assert.equal(missaoProntaParaEntrega(est, inv, new Set()), false);
+  assert.equal(resgatarRecompensaMissaoEvento(est, inv, new Set()).ok, false);
+
+  // Fogueira posicionada e acesa na vila + pederneira na mochila conclui e permite entregar
+  const estacoesComFogueiraAcesa = new Set(['fogueira'] as const);
+  assert.equal(missaoProntaParaEntrega(est, inv, estacoesComFogueiraAcesa), true);
+  assert.equal(deveMostrarExclamacaoNpc(est, inv, estacoesComFogueiraAcesa), true);
+  const res = resgatarRecompensaMissaoEvento(est, inv, estacoesComFogueiraAcesa);
+  assert.equal(res.ok, true);
+  assert.equal(res.estado.missao?.tutorialPasso, 5);
+});
+
+test('todas as missões de vila com item de construção exigem construção na vila (nunca apenas no inventário)', () => {
+  const passosConstrucao = [4, 6, 7, 9, 10] as const;
+
+  for (const passoAlvo of passosConstrucao) {
+    let est = criarEstadoMissoesInicial('seed-constr-' + passoAlvo, 0, 0, undefined, 1, true);
+    while ((est.missao?.tutorialPasso ?? 0) < passoAlvo) {
+      est = pularTutorialMissaoEvento(est, 'seed-constr-' + passoAlvo, 0, 0);
+    }
+    est = aceitarMissaoEvento(est);
+    const reqs = est.missao?.requisitosTutorial ?? [];
+    const reqsConstrucao = reqs.filter((r) => ehItemPosicionavelConstrucao(r.itemId));
+    assert.ok(reqsConstrucao.length > 0, `Passo ${passoAlvo} deve possuir item de construção`);
+
+    let invApenasBolsa = criarEstadoInventarioInicial();
+    let invSemConstrucao = criarEstadoInventarioInicial();
+    for (const req of reqs) {
+      invApenasBolsa = adicionarItemNaMochila(invApenasBolsa, req.itemId, req.qtd).inv;
+      if (ehItemPosicionavelConstrucao(req.itemId)) {
+        assert.equal(req.somenteNaVila, true, `Passo ${passoAlvo} (${req.itemId}) deve ter somenteNaVila`);
+        invApenasBolsa = {
+          ...invApenasBolsa,
+          construcaoBarra: [req.itemId, null, null, null, null],
+        };
+      } else {
+        invSemConstrucao = adicionarItemNaMochila(invSemConstrucao, req.itemId, req.qtd).inv;
+      }
+    }
+
+    // Apenas ter o item de construção na mochila/barra NÃO conclui
+    assert.equal(missaoProntaParaEntrega(est, invApenasBolsa), false);
+    assert.equal(missaoProntaParaEntrega(est, invApenasBolsa, new Set()), false);
+    assert.equal(deveMostrarExclamacaoNpc(est, invApenasBolsa, new Set()), false);
+    assert.equal(resgatarRecompensaMissaoEvento(est, invApenasBolsa, new Set()).ok, false);
+
+    // Construído na vila (presente em estacoesPresentes) + demais itens não-construção conclui
+    const estacoesVila = new Set(reqsConstrucao.map((r) => r.itemId));
+    assert.equal(missaoProntaParaEntrega(est, invSemConstrucao, estacoesVila), true);
+    assert.equal(deveMostrarExclamacaoNpc(est, invSemConstrucao, estacoesVila), true);
+    const entregue = resgatarRecompensaMissaoEvento(est, invSemConstrucao, estacoesVila, {
+      seed: 'seed-constr-' + passoAlvo,
+      vilaMundoX: 0,
+      vilaMundoZ: 0,
+    });
+    assert.equal(entregue.ok, true);
+  }
+
+  // Qualquer item de construção em contarPosseParaRequisitoTutorial ignora mochila/barra mesmo sem flag manual
+  for (const itemConstrucao of ITENS_POSICIONAVEIS_CONSTRUCAO) {
+    let invItem = adicionarItemNaMochila(criarEstadoInventarioInicial(), itemConstrucao, 2).inv;
+    invItem = { ...invItem, construcaoBarra: [itemConstrucao, null, null, null, null] };
+    const req = { itemId: itemConstrucao, nome: itemConstrucao, qtd: 1, consumir: false };
+    assert.equal(contarPosseParaRequisitoTutorial(req, invItem, new Set()), 0);
+    assert.equal(contarPosseParaRequisitoTutorial(req, invItem, new Set([itemConstrucao])), 1);
+  }
+
+  // Missão normal construir_estacao também não conclui apenas tendo o item na mochila/barra
+  const { missao: mEst } = gerarMissaoEventoParaDia(2, 's-est-inv', 50, 50, undefined, undefined, null, 'construir_estacao');
+  const estNormal = aceitarMissaoEvento({
+    diaAtual: 2,
+    horasAcumuladas: 0,
+    status: 'disponivel',
+    missao: mEst,
+  });
+  let invEst = adicionarItemNaMochila(criarEstadoInventarioInicial(), mEst.itemAlvo!, 1).inv;
+  if (ehItemPosicionavelConstrucao(mEst.itemAlvo)) {
+    invEst = { ...invEst, construcaoBarra: [mEst.itemAlvo, null, null, null, null] };
+  }
+  assert.equal(missaoProntaParaEntrega(estNormal, invEst), false);
+  assert.equal(resgatarRecompensaMissaoEvento(estNormal, invEst).ok, false);
+});
+
+

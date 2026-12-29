@@ -201,6 +201,53 @@ export function obterPeriodoDiaAjudante(hora: number): PeriodoRotinaAjudante {
   return 'noite';
 }
 
+export const RAIO_MIN_EXPLORACAO_AJUDANTE = 18;
+export const RAIO_MAX_EXPLORACAO_AJUDANTE = 100;
+
+export type ModoRotinaAjudanteColeta =
+  | 'noite'
+  | 'parado_vila'
+  | 'horta'
+  | 'beira_rio'
+  | 'explorar_100';
+
+/**
+ * Define o comportamento visual do Ajudante de Coleta ('versatil') por período do dia:
+ * - Manhã (06:00–11:59): fica parado na vila.
+ * - Tarde (12:00–18:29): trabalha na horta/beira-rio ou anda pelo cenário ao redor da vila até 100 tiles em raio.
+ */
+export function obterModoRotinaAjudanteColeta(
+  hora: number,
+  tarefa: TarefaAjudanteVila | null,
+): ModoRotinaAjudanteColeta {
+  const periodo = obterPeriodoDiaAjudante(hora);
+  if (periodo === 'noite') return 'noite';
+  if (periodo === 'manha') return 'parado_vila';
+  if (tarefa === 'fazenda') return 'horta';
+  if (tarefa === 'terra_seca') return 'beira_rio';
+  return 'explorar_100';
+}
+
+/** Calcula um ponto de exploração ao redor da vila dentro do raio [18, 100] tiles. */
+export function calcularPontoExploracaoAjudante(
+  vilaCentroX: number,
+  vilaCentroZ: number,
+  anguloRad: number,
+  fatorRaio01: number,
+  raioMin = RAIO_MIN_EXPLORACAO_AJUDANTE,
+  raioMax = RAIO_MAX_EXPLORACAO_AJUDANTE,
+): { x: number; z: number; raio: number } {
+  const t = Math.max(0, Math.min(1, Number.isFinite(fatorRaio01) ? fatorRaio01 : 0.5));
+  const rMin = Math.max(0, Math.min(raioMin, raioMax));
+  const rMax = Math.max(rMin, raioMax);
+  const raio = rMin + t * (rMax - rMin);
+  return {
+    x: vilaCentroX + Math.cos(anguloRad) * raio,
+    z: vilaCentroZ + Math.sin(anguloRad) * raio,
+    raio,
+  };
+}
+
 export function ajudantePrecisaEscolherTarefa(ajudante: EstadoAjudanteVila): boolean {
   return ajudante.especialidade === 'versatil';
 }

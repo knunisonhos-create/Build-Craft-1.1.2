@@ -108,9 +108,13 @@ import {
 } from '../jogo/zonasPerigoLogica';
 import {
   NOMES_ESPECIALIDADE_AJUDANTE,
+  RAIO_MAX_EXPLORACAO_AJUDANTE,
+  RAIO_MIN_EXPLORACAO_AJUDANTE,
+  calcularPontoExploracaoAjudante,
   chaveNpcAjudante,
   contarGuardasEsperadosPorNivel,
   deveMostrarTrianguloVerdeAjudante,
+  obterModoRotinaAjudanteColeta,
   obterPeriodoDiaAjudante,
   type EspecialidadeAjudanteVila,
   type EstadoAjudanteVila,
@@ -404,6 +408,10 @@ interface EntidadeAtiva {
   /** Alvo apenas visual para animação de coleta do ajudante quando o jogador está por perto. */
   alvoVisualColetaId?: number;
   alvoVisualColetaTipo?: 'pedra' | 'madeira' | 'fibra_grama';
+  /** Detecção de travamento durante caminhada/retorno dos ajudantes. */
+  ajudanteUltX?: number;
+  ajudanteUltZ?: number;
+  ajudanteTravadoPor?: number;
   /** Marcador vermelho de raiva acima da cabeça após furto na horta. */
   marcadorBravo?: THREE.Group;
   /** Quando true, o aldeão corre até o jogador, acerta 1 golpe e volta à rotina. */
@@ -6083,8 +6091,16 @@ export class GerenciadorCriaturas {
         return;
       }
 
-      // Manhã (ou parado aguardando ordem / forno na vila): Construtor de tijolos anda nos fornos do jogador; demais na praça
-      if (periodo === 'manha' || !temTrabalho) {
+      const espAjudante = esp;
+      const modoRotinaVersatil =
+        espAjudante === 'versatil'
+          ? obterModoRotinaAjudanteColeta(ctx.hora, e.tarefaAjudante ?? null)
+          : null;
+      const deveFicarNaVilaAgora =
+        periodo === 'manha' || (espAjudante === 'construtor_tijolos' && !temForno);
+
+      // Manhã (ou Construtor sem forno): Construtor de tijolos trabalha nos fornos; demais ficam parados na vila
+      if (deveFicarNaVilaAgora) {
         if (esp === 'construtor_tijolos' && temForno && vilaAlvo.fornosVila.length > 0) {
           const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
           if (dJog < 4.5) {
@@ -6118,11 +6134,49 @@ export class GerenciadorCriaturas {
           return;
         }
 
+        // Limpa qualquer alvo pendente da tarde ao entrar/permanecer no período da manhã
+        e.alvoVisualColetaId = undefined;
+        e.alvoVisualColetaTipo = undefined;
+        e.tempoTrabalhoVila = 0;
+        e.tempoDecisao = 0;
+        e.alvoAguaX = undefined;
+        e.alvoAguaZ = undefined;
+        e.alvoX = e.origemX;
+        e.alvoZ = e.origemZ;
+
         const dCasa = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
         if (dCasa > 0.75) {
-          this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 0.95, dt, ctx);
+          const distJogManha = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          if (distJogManha > 55 && dCasa > 16) {
+            // Se voltou para a manhã estando longe da câmera e fora da vila, reposiciona direto na praça
+            e.x = e.origemX;
+            e.z = e.origemZ;
+            const amOrig = ctx.amostrarMundo(e.x, e.z);
+            if (amOrig) e.y = amOrig.altura;
+            e.ajudanteTravadoPor = 0;
+            e.modoAnim = 'idle';
+            return;
+          }
+          const prevX = e.x;
+          const prevZ = e.z;
+          this.moverEmDirecao(e, e.origemX, e.origemZ, e.def.velocidade * 1.15, dt, ctx);
           e.modoAnim = 'walk';
+          const andouManha = Math.hypot(e.x - prevX, e.z - prevZ);
+          if (andouManha < e.def.velocidade * dt * 0.25) {
+            e.ajudanteTravadoPor = (e.ajudanteTravadoPor ?? 0) + dt;
+            if (e.ajudanteTravadoPor > 2.5) {
+              e.x = e.origemX;
+              e.z = e.origemZ;
+              const amOrig = ctx.amostrarMundo(e.x, e.z);
+              if (amOrig) e.y = amOrig.altura;
+              e.ajudanteTravadoPor = 0;
+              e.modoAnim = 'idle';
+            }
+          } else {
+            e.ajudanteTravadoPor = Math.max(0, (e.ajudanteTravadoPor ?? 0) - dt * 0.5);
+          }
         } else {
+          e.ajudanteTravadoPor = 0;
           const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
           if (dJog < 8.5) {
             const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
@@ -6135,7 +6189,11 @@ export class GerenciadorCriaturas {
 
       // Rotina da tarde:
       // 1. Fazenda (apenas ajudante versátil quando configurado)
-      if (!ehEspecialistaAuto && e.tarefaAjudante === 'fazenda' && vilaAlvo.celulasHorta.length > 0) {
+      if (
+        !ehEspecialistaAuto &&
+        modoRotinaVersatil === 'horta' &&
+        vilaAlvo.celulasHorta.length > 0
+      ) {
         const celulas = vilaAlvo.celulasHorta;
         const cel = celulas[e.hortaCelulaIdx % celulas.length];
         if (e.tempoTrabalhoVila > 0) {
@@ -6158,7 +6216,7 @@ export class GerenciadorCriaturas {
       }
 
       // 2. Beira de rio com a pá (terra seca ou Construtor de Tijolos pegando argila à tarde)
-      if (e.tarefaAjudante === 'terra_seca' || esp === 'construtor_tijolos') {
+      if (modoRotinaVersatil === 'beira_rio' || esp === 'construtor_tijolos') {
         e.tempoBuscaAgua = (e.tempoBuscaAgua ?? 0) - dt;
         if (e.alvoAguaX === undefined || e.alvoAguaZ === undefined) {
           if (e.tempoBuscaAgua <= 0) {
@@ -6167,7 +6225,7 @@ export class GerenciadorCriaturas {
               vilaAlvo.centroX,
               vilaAlvo.centroZ,
               ctx.amostrarMundo,
-              96,
+              RAIO_MAX_EXPLORACAO_AJUDANTE,
             );
             if (ponto) {
               e.alvoAguaX = ponto.x;
@@ -6187,8 +6245,8 @@ export class GerenciadorCriaturas {
         }
       }
 
-      // 3. Ajudantes que exploram até 100 blocos de distância da vila à tarde:
-      //    versátil (pedra, madeira, fibra), caçador, coletor de frutas e minerador.
+      // 3. Ajudantes que exploram pelo cenário ao redor da vila até 100 tiles em raio à tarde:
+      //    ajudante de coleta ('versatil'), caçador, coletor de frutas e minerador.
       //    Buscas pesadas de cena só ocorrem perto do jogador (<= 45m).
       const distJogAj = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
       if (distJogAj > 125) {
@@ -6198,80 +6256,148 @@ export class GerenciadorCriaturas {
         return;
       }
 
+      const temTarefaColetaAtiva = ehEspecialistaAuto || Boolean(e.tarefaAjudante);
       if (e.tempoTrabalhoVila > 0) {
         e.tempoTrabalhoVila -= dt;
-        e.modoAnim = 'enxada';
-        if (e.tempoTrabalhoVila <= 0 && e.alvoVisualColetaId !== undefined) {
-          if (e.alvoVisualColetaTipo === 'fibra_grama') {
-            ctx.arrancarGramaNaVila?.(e.alvoVisualColetaId);
-          } else {
-            ctx.ocultarRecursoChaoVisual?.(e.alvoVisualColetaId);
+        e.modoAnim = temTarefaColetaAtiva ? 'enxada' : 'idle';
+        if (e.tempoTrabalhoVila <= 0) {
+          if (e.alvoVisualColetaId !== undefined) {
+            if (e.alvoVisualColetaTipo === 'fibra_grama') {
+              ctx.arrancarGramaNaVila?.(e.alvoVisualColetaId);
+            } else {
+              ctx.ocultarRecursoChaoVisual?.(e.alvoVisualColetaId);
+            }
+            e.alvoVisualColetaId = undefined;
+            e.alvoVisualColetaTipo = undefined;
           }
-          e.alvoVisualColetaId = undefined;
-          e.alvoVisualColetaTipo = undefined;
           e.tempoDecisao = 0;
+          e.alvoX = e.x;
+          e.alvoZ = e.z;
+          e.ajudanteTravadoPor = 0;
         }
         return;
       }
 
       const dAlvo = Math.hypot(e.alvoX - e.x, e.alvoZ - e.z);
       const temAlvoVisual = e.alvoVisualColetaId !== undefined;
-      if (
-        dAlvo > (temAlvoVisual ? 0.85 : 1.0) &&
-        (temAlvoVisual || Math.hypot(e.alvoX - vilaAlvo.centroX, e.alvoZ - vilaAlvo.centroZ) > 14)
-      ) {
+      const distAlvoCentro = Math.hypot(e.alvoX - vilaAlvo.centroX, e.alvoZ - vilaAlvo.centroZ);
+      const alvoExploracaoValido =
+        temAlvoVisual ||
+        (distAlvoCentro >= RAIO_MIN_EXPLORACAO_AJUDANTE - 2 &&
+          distAlvoCentro <= RAIO_MAX_EXPLORACAO_AJUDANTE + 0.5);
+      const raioChegada = temAlvoVisual ? 0.85 : 1.15;
+
+      if (alvoExploracaoValido && dAlvo > raioChegada) {
+        const prevX = e.x;
+        const prevZ = e.z;
         this.moverEmDirecao(e, e.alvoX, e.alvoZ, e.def.velocidade * 1.35, dt, ctx);
         e.modoAnim = 'walk';
-      } else {
-        if (dAlvo <= 1.05 && (temAlvoVisual || e.tempoDecisao > 0)) {
-          e.tempoTrabalhoVila = 1.9 + Math.random() * 1.1;
-          e.modoAnim = 'enxada';
+        e.tempoDecisao = Math.max(0, e.tempoDecisao - dt);
+        const andou = Math.hypot(e.x - (e.ajudanteUltX ?? prevX), e.z - (e.ajudanteUltZ ?? prevZ));
+        if (andou < e.def.velocidade * dt * 0.25) {
+          e.ajudanteTravadoPor = (e.ajudanteTravadoPor ?? 0) + dt;
+          if (e.ajudanteTravadoPor > 2.2) {
+            e.alvoVisualColetaId = undefined;
+            e.alvoVisualColetaTipo = undefined;
+            e.alvoX = e.x;
+            e.alvoZ = e.z;
+            e.tempoDecisao = 0;
+            e.ajudanteTravadoPor = 0;
+          }
+        } else {
+          e.ajudanteTravadoPor = Math.max(0, (e.ajudanteTravadoPor ?? 0) - dt * 0.5);
+        }
+        e.ajudanteUltX = e.x;
+        e.ajudanteUltZ = e.z;
+        return;
+      }
+
+      if (alvoExploracaoValido && dAlvo <= raioChegada) {
+        e.yaw = Math.atan2(e.alvoX - e.x, e.alvoZ - e.z);
+        e.tempoTrabalhoVila = temAlvoVisual
+          ? 1.9 + Math.random() * 1.1
+          : temTarefaColetaAtiva
+            ? 1.6 + Math.random() * 1.0
+            : 1.1 + Math.random() * 0.9;
+        e.modoAnim = temTarefaColetaAtiva ? 'enxada' : 'idle';
+        e.ajudanteTravadoPor = 0;
+        return;
+      }
+
+      // Sorteia novo ponto no cenário ao redor da vila (18 a 100 tiles em raio)
+      let achouVisual = false;
+      const distAtualCentro = Math.hypot(e.x - vilaAlvo.centroX, e.z - vilaAlvo.centroZ);
+      if (
+        distJogAj <= 45 &&
+        !ehEspecialistaAuto &&
+        distAtualCentro >= RAIO_MIN_EXPLORACAO_AJUDANTE - 2 &&
+        Math.random() < 0.55
+      ) {
+        if (e.tarefaAjudante === 'pedra' || e.tarefaAjudante === 'madeira') {
+          const item = ctx.buscarRecursoChaoProximo?.(
+            e.x,
+            e.z,
+            20,
+            e.tarefaAjudante,
+          );
+          if (
+            item &&
+            Math.hypot(item.x - vilaAlvo.centroX, item.z - vilaAlvo.centroZ) <=
+              RAIO_MAX_EXPLORACAO_AJUDANTE
+          ) {
+            e.alvoVisualColetaId = item.id;
+            e.alvoVisualColetaTipo = e.tarefaAjudante;
+            e.alvoX = item.x;
+            e.alvoZ = item.z;
+            achouVisual = true;
+          }
+        } else if (e.tarefaAjudante === 'fibra_grama') {
+          const tufo = ctx.buscarGramaNaVila?.(e.x, e.z, 20);
+          if (
+            tufo &&
+            Math.hypot(tufo.x - vilaAlvo.centroX, tufo.z - vilaAlvo.centroZ) <=
+              RAIO_MAX_EXPLORACAO_AJUDANTE
+          ) {
+            e.alvoVisualColetaId = tufo.id;
+            e.alvoVisualColetaTipo = 'fibra_grama';
+            e.alvoX = tufo.x;
+            e.alvoZ = tufo.z;
+            achouVisual = true;
+          }
+        }
+      }
+
+      if (!achouVisual) {
+        e.alvoVisualColetaId = undefined;
+        e.alvoVisualColetaTipo = undefined;
+        let encontrouPonto = false;
+        for (let tent = 0; tent < 12; tent++) {
+          const pt = calcularPontoExploracaoAjudante(
+            vilaAlvo.centroX,
+            vilaAlvo.centroZ,
+            Math.random() * Math.PI * 2,
+            Math.random(),
+          );
+          const am = ctx.amostrarMundo(pt.x, pt.z);
+          if (am && !am.ehAgua && Number.isFinite(am.altura)) {
+            e.alvoX = pt.x;
+            e.alvoZ = pt.z;
+            encontrouPonto = true;
+            break;
+          }
+        }
+        if (!encontrouPonto) {
+          e.tempoTrabalhoVila = 1.2;
+          e.modoAnim = 'idle';
           return;
         }
-        let achouVisual = false;
-        if (distJogAj <= 45 && !ehEspecialistaAuto) {
-          if (e.tarefaAjudante === 'pedra' || e.tarefaAjudante === 'madeira') {
-            const item = ctx.buscarRecursoChaoProximo?.(
-              e.x,
-              e.z,
-              22,
-              e.tarefaAjudante,
-            );
-            if (item && Math.hypot(item.x - vilaAlvo.centroX, item.z - vilaAlvo.centroZ) <= 98) {
-              e.alvoVisualColetaId = item.id;
-              e.alvoVisualColetaTipo = e.tarefaAjudante;
-              e.alvoX = item.x;
-              e.alvoZ = item.z;
-              achouVisual = true;
-            }
-          } else if (e.tarefaAjudante === 'fibra_grama') {
-            const tufo = ctx.buscarGramaNaVila?.(e.x, e.z, 22);
-            if (tufo && Math.hypot(tufo.x - vilaAlvo.centroX, tufo.z - vilaAlvo.centroZ) <= 98) {
-              e.alvoVisualColetaId = tufo.id;
-              e.alvoVisualColetaTipo = 'fibra_grama';
-              e.alvoX = tufo.x;
-              e.alvoZ = tufo.z;
-              achouVisual = true;
-            }
-          }
-        }
-        if (!achouVisual) {
-          e.alvoVisualColetaId = undefined;
-          e.alvoVisualColetaTipo = undefined;
-          // Caminham entre 22 e 96 blocos de distância da vila
-          const ang = Math.random() * Math.PI * 2;
-          const raio = 22 + Math.random() * 74;
-          const nx = vilaAlvo.centroX + Math.cos(ang) * raio;
-          const nz = vilaAlvo.centroZ + Math.sin(ang) * raio;
-          const am = ctx.amostrarMundo(nx, nz);
-          if (am && !am.ehAgua) {
-            e.alvoX = nx;
-            e.alvoZ = nz;
-          }
-        }
-        e.tempoDecisao = 4 + Math.random() * 3;
-        e.modoAnim = 'idle';
       }
+
+      e.tempoDecisao = 12;
+      e.ajudanteTravadoPor = 0;
+      e.ajudanteUltX = e.x;
+      e.ajudanteUltZ = e.z;
+      e.modoAnim = 'walk';
       return;
     }
 

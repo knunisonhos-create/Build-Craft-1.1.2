@@ -247,8 +247,8 @@ function criarTexturasEMateriaisRachadura(): {
 }
 
 /**
- * Gera 3 texturas e materiais progressivos (32×32 px, pixel art) de cortes laterais
- * de machado para troncos de árvores sendo lenhadas, seguindo as mesmas regras de
+ * Gera 3 texturas e materiais progressivos (128×128 px, pixel art fina) de cortes laterais
+ * em cor preta para troncos de árvores sendo lenhadas, seguindo as mesmas regras de
  * overlay lazy e 3 estágios das rachaduras em pedras.
  */
 function criarTexturasEMateriaisCorteArvore(): {
@@ -259,46 +259,129 @@ function criarTexturasEMateriaisCorteArvore(): {
     return { texturas: [], materiais: [] };
   }
 
+  const TAM = 128;
   const texturas: THREE.CanvasTexture[] = [];
   const materiais: THREE.MeshStandardMaterial[] = [];
 
+  // PRNG determinístico para lascas e serrilhado fino idêntico em qualquer sessão
+  const hash = (a: number, b: number) => {
+    const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  };
+
   for (let i = 0; i < 3; i++) {
     const c = document.createElement('canvas');
-    c.width = 32;
-    c.height = 32;
+    c.width = TAM;
+    c.height = TAM;
     const ctx = c.getContext('2d');
     if (ctx) {
-      ctx.clearRect(0, 0, 32, 32);
+      ctx.clearRect(0, 0, TAM, TAM);
 
-      // Helper para desenhar um talho lateral em V/horizontal (borda clara de madeira fresca + miolo escuro)
-      const desenharTalho = (yCentro: number, xIni: number, largura: number, altura: number) => {
-        // Sombra/corte escuro da fenda
-        ctx.fillStyle = 'rgba(26, 14, 6, 0.96)';
-        ctx.fillRect(xIni, yCentro, largura, altura);
-        // Lábio superior e inferior de madeira exposta
-        ctx.fillStyle = 'rgba(214, 174, 120, 0.88)';
-        ctx.fillRect(xIni + 1, yCentro - 1, Math.max(2, largura - 2), 1);
-        ctx.fillRect(xIni + 1, yCentro + altura, Math.max(2, largura - 2), 1);
-        // Lascas diagonais nas extremidades
-        ctx.fillStyle = 'rgba(168, 124, 74, 0.82)';
-        ctx.fillRect(Math.max(0, xIni - 1), yCentro, 1, 1);
-        ctx.fillRect(Math.min(31, xIni + largura), yCentro + altura - 1, 1, 1);
+      // Helper para desenhar uma rachadura/lasca fina em pixel art preta
+      const desenharTracoFino = (
+        pts: Array<[number, number]>,
+        esp: number,
+        cor: string,
+      ) => {
+        ctx.fillStyle = cor;
+        for (let k = 0; k < pts.length - 1; k++) {
+          const [x0, y0] = pts[k];
+          const [x1, y1] = pts[k + 1];
+          const passos = Math.max(Math.abs(x1 - x0), Math.abs(y1 - y0), 1);
+          for (let p = 0; p <= passos; p++) {
+            const px = Math.round(x0 + ((x1 - x0) * p) / passos);
+            const py = Math.round(y0 + ((y1 - y0) * p) / passos);
+            if (px >= 0 && px < TAM && py >= 0 && py < TAM) {
+              ctx.fillRect(px, py, esp, esp);
+            }
+          }
+        }
       };
 
-      // Nível 1: primeiro corte lateral
-      desenharTalho(14, 8, 16, 2);
+      // Helper para desenhar um corte lateral de machado afilado nas pontas, em preto puro
+      const desenharCortePreto = (
+        yCentro: number,
+        xIni: number,
+        largura: number,
+        alturaMax: number,
+        seed: number,
+      ) => {
+        for (let dx = 0; dx < largura; dx++) {
+          const px = (xIni + dx + TAM) % TAM;
+          const u = dx / Math.max(1, largura - 1);
+          // Perfil em cunha (mais fundo no meio, fino nas extremidades)
+          const perfil = Math.sin(u * Math.PI);
+          const serrilhado = (hash(dx, seed) - 0.5) * 1.4;
+          const altLocal = Math.max(1, Math.round(perfil * alturaMax + serrilhado * 0.45));
+          const deslocY = Math.round((hash(dx + 19, seed) - 0.5) * 1.6);
+          const yTop = Math.max(0, yCentro - Math.floor(altLocal / 2) + deslocY);
+
+          // Borda cinza-preto sutil de 1 px para nitidez
+          ctx.fillStyle = 'rgba(20, 20, 22, 0.72)';
+          ctx.fillRect(px, Math.max(0, yTop - 1), 1, altLocal + 2);
+
+          // Miolo preto sólido
+          ctx.fillStyle = 'rgba(5, 5, 6, 0.98)';
+          ctx.fillRect(px, yTop, 1, altLocal);
+
+          // Centro absoluto em preto puro nos cortes mais fundos
+          if (altLocal >= 3) {
+            ctx.fillStyle = '#000000';
+            ctx.fillRect(px, yTop + 1, 1, Math.max(1, altLocal - 2));
+          }
+
+          // Pequenas farpas/fissuras verticais saindo do corte
+          if (perfil > 0.25 && hash(dx, seed + 7) > 0.84) {
+            const comp = 2 + Math.floor(hash(dx, seed + 13) * 5);
+            const cima = hash(dx, seed + 23) > 0.5;
+            ctx.fillStyle = 'rgba(8, 8, 10, 0.92)';
+            for (let f = 1; f <= comp; f++) {
+              const fy = cima ? yTop - f : yTop + altLocal - 1 + f;
+              if (fy >= 0 && fy < TAM) {
+                ctx.fillRect(px, fy, 1, 1);
+              }
+            }
+          }
+        }
+      };
+
+      // Nível 1: marcas finas iniciais de machado em preto
+      desenharCortePreto(62, 18, 36, 4, 1);
+      desenharCortePreto(66, 82, 26, 3, 2);
+      desenharTracoFino([[34, 60], [32, 54], [35, 49]], 1, 'rgba(6, 6, 8, 0.92)');
+      desenharTracoFino([[42, 65], [44, 71]], 1, 'rgba(6, 6, 8, 0.92)');
+
       if (i >= 1) {
-        // Nível 2: cortes mais profundos e duplos
-        desenharTalho(13, 5, 22, 4);
-        desenharTalho(21, 10, 12, 2);
+        // Nível 2: cortes pretos mais fundos, duplos e com fissuras ramificadas
+        desenharCortePreto(61, 8, 56, 6, 3);
+        desenharCortePreto(72, 24, 34, 4, 4);
+        desenharCortePreto(64, 72, 42, 5, 5);
+        desenharCortePreto(52, 90, 22, 3, 6);
+        desenharTracoFino([[24, 59], [21, 50], [17, 45]], 1, 'rgba(4, 4, 5, 0.95)');
+        desenharTracoFino([[50, 64], [52, 74], [49, 82]], 1, 'rgba(4, 4, 5, 0.95)');
+        desenharTracoFino([[88, 61], [91, 53], [95, 47]], 1, 'rgba(4, 4, 5, 0.95)');
+        desenharTracoFino([[104, 67], [106, 76]], 1, 'rgba(4, 4, 5, 0.95)');
       }
+
       if (i >= 2) {
-        // Nível 3: tronco quase partido em toda a volta
-        desenharTalho(12, 2, 28, 6);
-        ctx.fillStyle = '#0e0703';
-        ctx.fillRect(4, 14, 24, 2);
-        desenharTalho(7, 7, 15, 2);
-        desenharTalho(21, 6, 20, 3);
+        // Nível 3: talhos pretos profundos envolvendo todo o tronco com trincas finas
+        desenharCortePreto(60, 0, 128, 9, 7);
+        desenharCortePreto(46, 12, 46, 4, 8);
+        desenharCortePreto(48, 70, 44, 4, 9);
+        desenharCortePreto(78, 6, 48, 5, 10);
+        desenharCortePreto(76, 64, 54, 5, 11);
+        const trincasExtras: Array<Array<[number, number]>> = [
+          [[14, 56], [11, 46], [14, 35]],
+          [[28, 65], [30, 77], [26, 89]],
+          [[46, 55], [44, 43], [48, 32]],
+          [[60, 66], [58, 79], [62, 92]],
+          [[78, 56], [81, 44], [77, 33]],
+          [[96, 65], [99, 78], [94, 90]],
+          [[114, 57], [117, 46], [112, 37]],
+        ];
+        for (const tr of trincasExtras) {
+          desenharTracoFino(tr, 1, 'rgba(0, 0, 0, 0.98)');
+        }
       }
     }
 
@@ -312,7 +395,7 @@ function criarTexturasEMateriaisCorteArvore(): {
     tex.needsUpdate = true;
     texturas.push(tex);
 
-    const opacidade = i === 0 ? 0.88 : i === 1 ? 0.95 : 1.0;
+    const opacidade = i === 0 ? 0.92 : i === 1 ? 0.97 : 1.0;
     const mat = new THREE.MeshStandardMaterial({
       color: '#ffffff',
       map: tex,
@@ -334,7 +417,7 @@ function criarTexturasEMateriaisCorteArvore(): {
           /* glsl */ `
           #include <begin_vertex>
           // Desloca levemente ao longo da normal para o corte lateral ficar acima da casca do tronco
-          transformed += normalize(normal) * 0.022;
+          transformed += normalize(normal) * 0.02;
           vPosCorte = position;
           vNormCorte = normal;
           `,
@@ -347,9 +430,11 @@ function criarTexturasEMateriaisCorteArvore(): {
           #ifdef USE_MAP
             vec3 nC = abs(normalize(vNormCorte));
             // Apenas laterais do tronco na altura do golpe de machado
-            if (nC.y > 0.55 || vPosCorte.y < 0.45 || vPosCorte.y > 2.35 || dot(vPosCorte.xz, vPosCorte.xz) > 0.82) discard;
-            float uC = (nC.x >= nC.z ? vPosCorte.z : vPosCorte.x) * 1.15 + 0.5;
-            float vC = (vPosCorte.y - 0.55) / 1.75;
+            if (nC.y > 0.55 || vPosCorte.y < 0.42 || vPosCorte.y > 2.40 || dot(vPosCorte.xz, vPosCorte.xz) > 0.82) discard;
+            // Projeção cilíndrica envolve todas as faces hexagonais sem esticar os pixels
+            float angC = atan(vPosCorte.z, vPosCorte.x);
+            float uC = fract(angC / 6.2831853 + 0.5);
+            float vC = (vPosCorte.y - 0.50) / 1.85;
             vec4 sampledDiffuseColor = texture2D(map, vec2(uC, vC));
             if (sampledDiffuseColor.a < 0.15) discard;
             diffuseColor *= sampledDiffuseColor;
@@ -357,7 +442,7 @@ function criarTexturasEMateriaisCorteArvore(): {
           `,
         );
     };
-    mat.customProgramCacheKey = () => `arvore-corte-lateral-v1-lvl${i + 1}`;
+    mat.customProgramCacheKey = () => `arvore-corte-lateral-v2-lvl${i + 1}`;
     materiais.push(mat);
   }
 

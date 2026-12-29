@@ -41,6 +41,7 @@ import { alturaNaLaje } from './iaVilaLogica';
 import {
   adicionarItemNaMochila,
   contarItemNaMochila,
+  ehItemPosicionavelConstrucao,
   removerItemDaMochila,
   type EstadoInventario,
   type TipoItemId,
@@ -1145,6 +1146,9 @@ export function contarPosseParaRequisitoTutorial(
   inventario: EstadoInventario,
   estacoesPresentes?: ReadonlySet<TipoItemId>,
 ): number {
+  if (req.somenteNaVila || ehItemPosicionavelConstrucao(req.itemId)) {
+    return estacoesPresentes?.has(req.itemId) ? req.qtd : 0;
+  }
   let total = contarItemNaMochila(inventario, req.itemId);
   if (estacoesPresentes?.has(req.itemId)) {
     total = Math.max(total, req.qtd);
@@ -1155,9 +1159,6 @@ export function contarPosseParaRequisitoTutorial(
   }
   for (const ab of inventario.armasAB) {
     if (ab === req.itemId) total = Math.max(total, 1);
-  }
-  for (const cb of inventario.construcaoBarra) {
-    if (cb === req.itemId) total = Math.max(total, 1);
   }
   return total;
 }

@@ -16,6 +16,8 @@ export interface RequisitoItemTutorial {
   qtd: number;
   /** Se true, o item é consumido na entrega ao NPC; se false, basta possuir na mochila/equipado/estação. */
   consumir: boolean;
+  /** Se true, o item não conta no inventário/barra — precisa estar colocado (e aceso, no caso de fogueira) na vila. */
+  somenteNaVila?: boolean;
 }
 
 export interface PassoTutorialVila {
@@ -96,12 +98,18 @@ export const PASSOS_TUTORIAL_VILA: readonly PassoTutorialVila[] = [
     modeloId: 'tut_04_fogueira',
     titulo: 'Noite sem frio',
     solicitante: 'Anciã da Vila',
-    ensina: 'Fogueira e pederneira',
+    ensina: 'Fogueira acesa na vila e pederneira',
     historia:
-      'As crianças pedem histórias ao redor do fogo quando a noite cai. Prepare uma Fogueira e uma Pederneira de Pedra para manter a praça aquecida.',
-    pedidoResumo: 'Tenha 1 Fogueira e 1 Pederneira de Pedra',
+      'As crianças pedem histórias ao redor do fogo quando a noite cai. Posicione e acenda uma Fogueira dentro da vila usando uma Pederneira de Pedra para manter a praça aquecida.',
+    pedidoResumo: 'Acenda 1 Fogueira na vila e tenha 1 Pederneira de Pedra',
     requisitos: [
-      { itemId: 'fogueira', nome: 'Fogueira', qtd: 1, consumir: false },
+      {
+        itemId: 'fogueira',
+        nome: 'Fogueira acesa na vila',
+        qtd: 1,
+        consumir: false,
+        somenteNaVila: true,
+      },
       { itemId: 'pederneira_pedra', nome: 'Pederneira de Pedra', qtd: 1, consumir: false },
     ],
     recompensaMoedas: 18,
@@ -131,12 +139,18 @@ export const PASSOS_TUTORIAL_VILA: readonly PassoTutorialVila[] = [
     modeloId: 'tut_06_sopa',
     titulo: 'Sopa para todos',
     solicitante: 'Cozinheira',
-    ensina: 'Bancada culinária e tigela',
+    ensina: 'Bancada culinária na vila e tigela',
     historia:
-      'A cozinheira promete sua receita secreta a quem ajudar a equipar a cozinha. Construa uma Bancada Culinária e uma Tigela de Madeira para servir a vila.',
-    pedidoResumo: 'Tenha 1 Bancada Culinária e 1 Tigela de Madeira',
+      'A cozinheira promete sua receita secreta a quem ajudar a equipar a cozinha. Construa uma Bancada Culinária na vila e faça uma Tigela de Madeira para servir a aldeia.',
+    pedidoResumo: 'Construa 1 Bancada Culinária na vila e tenha 1 Tigela de Madeira',
     requisitos: [
-      { itemId: 'bancada_culinaria', nome: 'Bancada Culinária', qtd: 1, consumir: false },
+      {
+        itemId: 'bancada_culinaria',
+        nome: 'Bancada Culinária na vila',
+        qtd: 1,
+        consumir: false,
+        somenteNaVila: true,
+      },
       { itemId: 'tigela_madeira', nome: 'Tigela de Madeira', qtd: 1, consumir: false },
     ],
     recompensaMoedas: 20,
@@ -151,11 +165,19 @@ export const PASSOS_TUTORIAL_VILA: readonly PassoTutorialVila[] = [
     modeloId: 'tut_07_artesao',
     titulo: 'O canto do artesão',
     solicitante: 'Velho Artesão',
-    ensina: 'Mesa de artesanato',
+    ensina: 'Mesa de artesanato na vila',
     historia:
-      'Um velho artesão quer voltar a trabalhar, mas a antiga bancada quebrou. Monte uma Mesa de Artesanato para liberar receitas melhores para toda a vila.',
-    pedidoResumo: 'Fabrique ou posicione 1 Mesa de Artesanato',
-    requisitos: [{ itemId: 'mesa_artesanato', nome: 'Mesa de Artesanato', qtd: 1, consumir: false }],
+      'Um velho artesão quer voltar a trabalhar, mas a antiga bancada quebrou. Construa uma Mesa de Artesanato na vila para liberar receitas melhores para toda a aldeia.',
+    pedidoResumo: 'Construa 1 Mesa de Artesanato na vila',
+    requisitos: [
+      {
+        itemId: 'mesa_artesanato',
+        nome: 'Mesa de Artesanato na vila',
+        qtd: 1,
+        consumir: false,
+        somenteNaVila: true,
+      },
+    ],
     recompensaMoedas: 20,
     apoioBiomaEscasso: {
       tipo: 'madeira',
@@ -189,12 +211,18 @@ export const PASSOS_TUTORIAL_VILA: readonly PassoTutorialVila[] = [
     modeloId: 'tut_09_forno',
     titulo: 'Barro vira parede',
     solicitante: 'Pedreiro',
-    ensina: 'Forno de tijolos e argila',
+    ensina: 'Forno de tijolos na vila e argila',
     historia:
-      'A casa dos recém-casados ainda está sem paredes! Construa um Forno de Tijolos Simples e junte 4 unidades de Terra Seca (argila) para começar a queima.',
-    pedidoResumo: 'Tenha 1 Forno de Tijolos e traga 4 Terra Seca',
+      'A casa dos recém-casados ainda está sem paredes! Construa um Forno de Tijolos Simples na vila e junte 4 unidades de Terra Seca (argila) para começar a queima.',
+    pedidoResumo: 'Construa 1 Forno de Tijolos na vila e traga 4 Terra Seca',
     requisitos: [
-      { itemId: 'forno_tijolos', nome: 'Forno de Tijolos Simples', qtd: 1, consumir: false },
+      {
+        itemId: 'forno_tijolos',
+        nome: 'Forno de Tijolos na vila',
+        qtd: 1,
+        consumir: false,
+        somenteNaVila: true,
+      },
       { itemId: 'terra_seca', nome: 'Terra Seca', qtd: 4, consumir: true },
     ],
     recompensaMoedas: 24,
@@ -209,11 +237,19 @@ export const PASSOS_TUTORIAL_VILA: readonly PassoTutorialVila[] = [
     modeloId: 'tut_10_forja',
     titulo: 'O calor do cobre',
     solicitante: 'Ferreiro Aprendiz',
-    ensina: 'Forja de cobre',
+    ensina: 'Forja de cobre na vila',
     historia:
-      'A vila precisa de um ferreiro antes que os perigos maiores cheguem além da cerca! Construa uma Forja de Cobre para inaugurar a metalurgia da aldeia.',
-    pedidoResumo: 'Fabrique ou posicione 1 Forja de Cobre',
-    requisitos: [{ itemId: 'forja_cobre', nome: 'Forja de Cobre', qtd: 1, consumir: false }],
+      'A vila precisa de um ferreiro antes que os perigos maiores cheguem além da cerca! Construa uma Forja de Cobre na vila para inaugurar a metalurgia da aldeia.',
+    pedidoResumo: 'Construa 1 Forja de Cobre na vila',
+    requisitos: [
+      {
+        itemId: 'forja_cobre',
+        nome: 'Forja de Cobre na vila',
+        qtd: 1,
+        consumir: false,
+        somenteNaVila: true,
+      },
+    ],
     recompensaMoedas: 25,
   },
 ];
