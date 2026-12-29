@@ -8,14 +8,18 @@ import type { TipoProp } from '../tipos';
 import {
   CATALOGO_ITENS,
   adicionarItemNaMochila,
-  contarItemNaMochila,
-  jogadorPossuiItem,
-  removerItemDaMochila,
   type EstadoInventario,
   type IngredienteReceita,
+  type SlotInventario,
   type TipoFerramentaColeta,
   type TipoItemId,
 } from './inventarioLogica';
+import {
+  consumirIngredientesComBaus,
+  contarItemComBaus,
+  jogadorPossuiItemComBaus,
+  type BauProximoDados,
+} from './bausProximosLogica';
 
 export type TipoForja =
   | 'forja_cobre'
@@ -232,16 +236,22 @@ export function ehMartelo(itemId: TipoItemId | null): boolean {
   return itemId !== null && MARTELOS_VALIDOS.includes(itemId);
 }
 
-/** Verifica se o jogador tem um martelo equipado (mão A/B ou slot arma) ou guardado na mochila. */
-export function obterMarteloDoJogador(inv: EstadoInventario): TipoItemId | null {
+/** Verifica se o jogador tem um martelo equipado (mão A/B ou slot arma), na mochila ou em baús próximos. */
+export function obterMarteloDoJogador(
+  inv: EstadoInventario,
+  bausProximos?: ReadonlyArray<BauProximoDados>,
+): TipoItemId | null {
   for (const m of MARTELOS_VALIDOS) {
-    if (jogadorPossuiItem(inv, m)) return m;
+    if (jogadorPossuiItemComBaus(inv, bausProximos, m)) return m;
   }
   return null;
 }
 
-export function jogadorPossuiMartelo(inv: EstadoInventario): boolean {
-  return obterMarteloDoJogador(inv) !== null;
+export function jogadorPossuiMartelo(
+  inv: EstadoInventario,
+  bausProximos?: ReadonlyArray<BauProximoDados>,
+): boolean {
+  return obterMarteloDoJogador(inv, bausProximos) !== null;
 }
 
 /** Nenhum nodo reaparece após ser coletado (libera memória e evita acúmulo de cálculos). */
@@ -3216,17 +3226,17 @@ export function obterReceitasForja(tipo: TipoForja): ReceitaForja[] {
 export function podeFabricarNaForja(
   inv: EstadoInventario,
   receita: ReceitaForja,
-  opcoes?: { custoZero?: boolean },
+  opcoes?: { custoZero?: boolean; bausProximos?: ReadonlyArray<BauProximoDados> },
 ): { ok: boolean; motivo?: string } {
   if (opcoes?.custoZero) return { ok: true };
-  if (receita.requerMartelo && !jogadorPossuiMartelo(inv)) {
+  if (receita.requerMartelo && !jogadorPossuiMartelo(inv, opcoes?.bausProximos)) {
     return {
       ok: false,
-      motivo: 'Requer um martelo (pedra, cobre ou ferro) equipado ou na mochila.',
+      motivo: 'Requer um martelo (pedra, cobre ou ferro) na mochila ou em baú próximo.',
     };
   }
   for (const ing of receita.ingredientes) {
-    const tem = contarItemNaMochila(inv, ing.itemId);
+    const tem = contarItemComBaus(inv, opcoes?.bausProximos, ing.itemId);
     if (tem < ing.quantidade) {
       const def = CATALOGO_ITENS[ing.itemId];
       return {
@@ -3241,18 +3251,29 @@ export function podeFabricarNaForja(
 export function fabricarNaForja(
   inv: EstadoInventario,
   receita: ReceitaForja,
-  opcoes?: { custoZero?: boolean; forjaQualidadeChance?: number; rng?: () => number },
-): { inv: EstadoInventario; ok: boolean; erro?: string; qualidadeMelhorada?: boolean } {
+  opcoes?: {
+    custoZero?: boolean;
+    forjaQualidadeChance?: number;
+    rng?: () => number;
+    bausProximos?: ReadonlyArray<BauProximoDados>;
+  },
+): {
+  inv: EstadoInventario;
+  bausAtualizados?: Record<string, Array<SlotInventario | null>>;
+  ok: boolean;
+  erro?: string;
+  qualidadeMelhorada?: boolean;
+} {
   const check = podeFabricarNaForja(inv, receita, opcoes);
   if (!check.ok) return { inv, ok: false, erro: check.motivo };
 
   let atual = inv;
+  let bausAtualizados: Record<string, Array<SlotInventario | null>> = {};
   if (!opcoes?.custoZero) {
-    for (const ing of receita.ingredientes) {
-      const r = removerItemDaMochila(atual, ing.itemId, ing.quantidade);
-      if (!r.ok) return { inv, ok: false, erro: 'Ingredientes insuficientes.' };
-      atual = r.inv;
-    }
+    const consumo = consumirIngredientesComBaus(atual, opcoes?.bausProximos, receita.ingredientes);
+    if (!consumo.ok) return { inv, ok: false, erro: 'Ingredientes insuficientes.' };
+    atual = consumo.inv;
+    bausAtualizados = consumo.bausAtualizados;
   }
 
   const defRes = CATALOGO_ITENS[receita.resultadoId];
@@ -3272,7 +3293,7 @@ export function fabricarNaForja(
   if (add.adicionados < receita.resultadoQtd) {
     return { inv, ok: false, erro: 'Mochila cheia ou sem espaço para o item forjado.' };
   }
-  return { inv: add.inv, ok: true, qualidadeMelhorada };
+  return { inv: add.inv, bausAtualizados, ok: true, qualidadeMelhorada };
 }
 
 export const TEMPO_PRODUCAO_ESTACAO_MS = 2000;
@@ -3305,14 +3326,14 @@ export function encontrarReceitaEstacaoPorId(receitaId?: string): ReceitaForja |
 export function maxFabricavelNaForja(
   inv: EstadoInventario,
   receita: ReceitaForja,
-  opcoes?: { custoZero?: boolean },
+  opcoes?: { custoZero?: boolean; bausProximos?: ReadonlyArray<BauProximoDados> },
 ): number {
   if (opcoes?.custoZero) return 99;
-  if (receita.requerMartelo && !jogadorPossuiMartelo(inv)) return 0;
+  if (receita.requerMartelo && !jogadorPossuiMartelo(inv, opcoes?.bausProximos)) return 0;
   if (receita.ingredientes.length === 0) return 0;
   let max = Infinity;
   for (const ing of receita.ingredientes) {
-    const tem = contarItemNaMochila(inv, ing.itemId);
+    const tem = contarItemComBaus(inv, opcoes?.bausProximos, ing.itemId);
     max = Math.min(max, Math.floor(tem / Math.max(1, ing.quantidade)));
   }
   return Number.isFinite(max) ? Math.max(0, max) : 0;
@@ -3349,8 +3370,14 @@ export function iniciarFilaEstacao<T extends EstadoFilaEstacao>(
   estacao: T,
   receita: ReceitaForja,
   quantidade: number,
-  opcoes?: { custoZero?: boolean },
-): { inv: EstadoInventario; estacao: T; ok: boolean; erro?: string } {
+  opcoes?: { custoZero?: boolean; bausProximos?: ReadonlyArray<BauProximoDados> },
+): {
+  inv: EstadoInventario;
+  bausAtualizados?: Record<string, Array<SlotInventario | null>>;
+  estacao: T;
+  ok: boolean;
+  erro?: string;
+} {
   const qtd = Math.max(0, Math.floor(quantidade));
   if (qtd <= 0) {
     return { inv, estacao, ok: false, erro: 'Quantidade inválida.' };
@@ -3375,18 +3402,26 @@ export function iniciarFilaEstacao<T extends EstadoFilaEstacao>(
   }
   const max = maxFabricavelNaForja(inv, receita, opcoes);
   if (qtd > max) {
-    return { inv, estacao, ok: false, erro: 'Recursos insuficientes na mochila.' };
+    return { inv, estacao, ok: false, erro: 'Recursos insuficientes.' };
   }
   let atual = inv;
+  let bausAtualizados: Record<string, Array<SlotInventario | null>> = {};
   if (!opcoes?.custoZero) {
-    for (const ing of receita.ingredientes) {
-      const r = removerItemDaMochila(atual, ing.itemId, ing.quantidade * qtd);
-      if (!r.ok) return { inv, estacao, ok: false, erro: 'Ingredientes insuficientes.' };
-      atual = r.inv;
-    }
+    const consumo = consumirIngredientesComBaus(
+      atual,
+      opcoes?.bausProximos,
+      receita.ingredientes.map((ing) => ({
+        itemId: ing.itemId,
+        quantidade: ing.quantidade * qtd,
+      })),
+    );
+    if (!consumo.ok) return { inv, estacao, ok: false, erro: 'Ingredientes insuficientes.' };
+    atual = consumo.inv;
+    bausAtualizados = consumo.bausAtualizados;
   }
   return {
     inv: atual,
+    bausAtualizados,
     estacao: {
       ...estacao,
       receitaId: receita.id,

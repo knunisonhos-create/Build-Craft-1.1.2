@@ -7,13 +7,17 @@
 import {
   CATALOGO_ITENS,
   adicionarItemNaMochila,
-  contarItemNaMochila,
   normalizarConsumiveisBarraQtd,
   obterQtdConsumivelBarra,
-  removerItemDaMochila,
   type EstadoInventario,
+  type SlotInventario,
   type TipoItemId,
 } from './inventarioLogica';
+import {
+  consumirIngredientesComBaus,
+  contarItemComBaus,
+  type BauProximoDados,
+} from './bausProximosLogica';
 import type { TipoProp } from '../tipos';
 
 export type IndiceConsumivel = 0 | 1 | 2 | 3;
@@ -425,11 +429,13 @@ export function podeAssarNaFogueira(
   inv: EstadoInventario,
   receita: ReceitaFogueira,
   fogueiraAcesa: boolean,
+  opcoes?: { bausProximos?: ReadonlyArray<BauProximoDados> },
 ): { ok: boolean; motivo?: string } {
   if (!fogueiraAcesa) {
     return { ok: false, motivo: 'A fogueira está apagada. Acenda-a para assar.' };
   }
-  const tem = contarItemNaMochila(inv, receita.ingredienteId);
+  const baus = opcoes?.bausProximos;
+  const tem = contarItemComBaus(inv, baus, receita.ingredienteId);
   if (tem < receita.ingredienteQtd) {
     const def = CATALOGO_ITENS[receita.ingredienteId];
     return {
@@ -438,7 +444,7 @@ export function podeAssarNaFogueira(
     };
   }
   for (const extra of receita.ingredientesExtras ?? []) {
-    const temEx = contarItemNaMochila(inv, extra.itemId);
+    const temEx = contarItemComBaus(inv, baus, extra.itemId);
     if (temEx < extra.qtd) {
       const def = CATALOGO_ITENS[extra.itemId];
       return {
@@ -454,23 +460,30 @@ export function assarNaFogueira(
   inv: EstadoInventario,
   receita: ReceitaFogueira,
   fogueiraAcesa: boolean,
-): { inv: EstadoInventario; ok: boolean; erro?: string } {
-  const check = podeAssarNaFogueira(inv, receita, fogueiraAcesa);
+  opcoes?: { bausProximos?: ReadonlyArray<BauProximoDados> },
+): {
+  inv: EstadoInventario;
+  bausAtualizados?: Record<string, Array<SlotInventario | null>>;
+  ok: boolean;
+  erro?: string;
+} {
+  const check = podeAssarNaFogueira(inv, receita, fogueiraAcesa, opcoes);
   if (!check.ok) return { inv, ok: false, erro: check.motivo };
-  let atual = inv;
-  const rem = removerItemDaMochila(atual, receita.ingredienteId, receita.ingredienteQtd);
-  if (!rem.ok) return { inv, ok: false, erro: 'Ingredientes insuficientes.' };
-  atual = rem.inv;
-  for (const extra of receita.ingredientesExtras ?? []) {
-    const rx = removerItemDaMochila(atual, extra.itemId, extra.qtd);
-    if (!rx.ok) return { inv, ok: false, erro: 'Ingredientes insuficientes.' };
-    atual = rx.inv;
-  }
-  const add = adicionarItemNaMochila(atual, receita.resultadoId, receita.resultadoQtd);
+  const ingredientes: Array<{ itemId: TipoItemId; quantidade: number }> = [
+    { itemId: receita.ingredienteId, quantidade: receita.ingredienteQtd },
+    ...(receita.ingredientesExtras ?? []).map((ex) => ({
+      itemId: ex.itemId,
+      quantidade: ex.qtd,
+    })),
+  ];
+  const consumo = consumirIngredientesComBaus(inv, opcoes?.bausProximos, ingredientes);
+  if (!consumo.ok) return { inv, ok: false, erro: 'Ingredientes insuficientes.' };
+
+  const add = adicionarItemNaMochila(consumo.inv, receita.resultadoId, receita.resultadoQtd);
   if (add.adicionados < receita.resultadoQtd) {
     return { inv, ok: false, erro: 'Mochila cheia para guardar o prato preparado.' };
   }
-  return { inv: add.inv, ok: true };
+  return { inv: add.inv, bausAtualizados: consumo.bausAtualizados, ok: true };
 }
 
 export const RAIO_AQUECIMENTO_FOGUEIRA = 8.0;

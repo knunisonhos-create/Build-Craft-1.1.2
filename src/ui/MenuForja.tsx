@@ -3,10 +3,14 @@ import { Flame, Hammer, CheckCircle2, AlertTriangle, Minus, Plus, X } from 'luci
 import {
   CATALOGO_ITENS,
   LABEL_CATEGORIA_ECONOMIA,
-  contarItemNaMochila,
   type EstadoInventario,
   type TipoItemId,
 } from '../jogo/inventarioLogica';
+import {
+  contarItemComBaus,
+  jogadorPossuiItemComBaus,
+  type BauProximoDados,
+} from '../jogo/bausProximosLogica';
 import {
   TEMPO_PRODUCAO_ESTACAO_MS,
   contarProntosEstacao,
@@ -43,6 +47,7 @@ export interface EstadoForjaDados {
 interface MenuForjaProps {
   forja: EstadoForjaDados;
   inventario: EstadoInventario;
+  bausProximos?: ReadonlyArray<BauProximoDados>;
   onForjar: (receita: ReceitaForja) => { ok: boolean; erro?: string };
   onIniciarMesa?: (
     forjaId: string,
@@ -57,6 +62,7 @@ interface MenuForjaProps {
 export function MenuForja({
   forja,
   inventario,
+  bausProximos = [],
   onForjar,
   onIniciarMesa,
   onColetarProntosMesa,
@@ -85,8 +91,8 @@ export function MenuForja({
   const [qtdFila, setQtdFila] = useState(1);
   const [mensagem, setMensagem] = useState<{ texto: string; erro: boolean } | null>(null);
 
-  const temBarrilFermentacao = contarItemNaMochila(inventario, 'barril_fermentacao') > 0;
-  const temBancadaMagia = contarItemNaMochila(inventario, 'bancada_magia') > 0;
+  const temBarrilFermentacao = jogadorPossuiItemComBaus(inventario, bausProximos, 'barril_fermentacao');
+  const temBancadaMagia = jogadorPossuiItemComBaus(inventario, bausProximos, 'bancada_magia');
   const ehFerro = forja.tipo === 'forja_ferro';
   const receitas = ehCulinaria
     ? obterReceitasForja(
@@ -100,7 +106,7 @@ export function MenuForja({
       ? obterReceitasForja(forja.tipo)
       : obterReceitasForja(forja.tipo).filter((r) => r.categoriaForja === aba);
   const receitaAtiva = receitas.find((r) => r.id === receitaSelId) ?? receitas[0] ?? null;
-  const martelo = obterMarteloDoJogador(inventario);
+  const martelo = obterMarteloDoJogador(inventario, bausProximos);
   const defMartelo = martelo ? CATALOGO_ITENS[martelo] : null;
 
   const filaRestante = forja.filaRestante ?? 0;
@@ -119,7 +125,7 @@ export function MenuForja({
   const totalSlots = Math.max(12, Math.ceil(totalCelulas / 6) * 6);
   const slotsVazios = Math.max(0, totalSlots - totalCelulas);
 
-  const maxQtd = receitaAtiva ? maxFabricavelNaForja(inventario, receitaAtiva, { custoZero }) : 0;
+  const maxQtd = receitaAtiva ? maxFabricavelNaForja(inventario, receitaAtiva, { custoZero, bausProximos }) : 0;
   const qtdEfetiva = maxQtd > 0 ? Math.min(Math.max(1, qtdFila), maxQtd) : 1;
   const filaComOutraReceita =
     filaRestante > 0 &&
@@ -182,6 +188,9 @@ export function MenuForja({
                             : ehFerro
                               ? 'Funde e forja equipamentos Tier 3 · 2s por produção'
                               : 'Funde e forja ferramentas Tier 2 · 2s por produção'}
+                  {bausProximos.length > 0
+                    ? ` · Usando ${bausProximos.length} ${bausProximos.length === 1 ? 'baú próximo' : 'baús próximos'}`
+                    : ''}
                 </p>
               </div>
             </div>
@@ -331,12 +340,12 @@ export function MenuForja({
           <div className="scroll-fino min-h-0 flex-1 overflow-y-auto rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
             <GradeItensPadrao colunas={6}>
               {receitas.map((rec) => {
-                const check = podeFabricarNaForja(inventario, rec, { custoZero });
+                const check = podeFabricarNaForja(inventario, rec, { custoZero, bausProximos });
                 return (
                   <SlotItemPadrao
                     key={rec.id}
                     itemId={rec.resultadoId}
-                    quantidade={contarItemNaMochila(inventario, rec.resultadoId)}
+                    quantidade={contarItemComBaus(inventario, bausProximos, rec.resultadoId)}
                     selecionado={!saidaSelecionada && receitaAtiva?.id === rec.id}
                     semRecursos={!check.ok}
                     tamanhoIconeClassName="h-10 w-10"
@@ -393,7 +402,7 @@ export function MenuForja({
               );
             })() : receitaAtiva ? (() => {
               const defRes = CATALOGO_ITENS[receitaAtiva.resultadoId];
-              const check = podeFabricarNaForja(inventario, receitaAtiva, { custoZero });
+              const check = podeFabricarNaForja(inventario, receitaAtiva, { custoZero, bausProximos });
               return (
                 <div className="flex flex-col gap-2.5">
                   <div className="flex items-start gap-3">
@@ -419,7 +428,7 @@ export function MenuForja({
 
                   <div className="flex flex-wrap gap-2">
                     {receitaAtiva.ingredientes.map((ing) => {
-                      const tem = contarItemNaMochila(inventario, ing.itemId);
+                      const tem = contarItemComBaus(inventario, bausProximos, ing.itemId);
                       const req = ing.quantidade * qtdEfetiva;
                       const okIng = custoZero || tem >= req;
                       return (

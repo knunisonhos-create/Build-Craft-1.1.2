@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Hammer, Lock, Shield, Sparkles, X } from 'lucide-react';
 import {
   CATALOGO_ITENS,
@@ -43,6 +43,7 @@ import {
 } from './GradeItensPadrao';
 import { IconeItem } from './IconeItem';
 import { PreviaPersonagem3D } from './PreviaPersonagem3D';
+import type { BauProximoDados } from '../jogo/bausProximosLogica';
 
 interface MenuInventarioProps {
   inventario: EstadoInventario;
@@ -72,6 +73,11 @@ interface MenuInventarioProps {
   pontosHabilidades?: number;
   abaEsquerda?: 'equipamentos' | 'criar';
   onMudarAbaEsquerda?: (aba: 'equipamentos' | 'criar') => void;
+  bausProximos?: ReadonlyArray<BauProximoDados>;
+  onPegarDoBauProximo?: (bauId: string, bauIdx: number) => void;
+  onPegarTodosBauProximo?: (bauId: string) => void;
+  onGuardarNoBauProximo?: (bauId: string, mochilaIdx: number) => void;
+  onBauProximoAtivoChange?: (bauId: string | null) => void;
 }
 
 interface SlotEquipCardProps {
@@ -183,6 +189,11 @@ export function MenuInventario({
   pontosHabilidades = 0,
   abaEsquerda: abaEsquerdaProp,
   onMudarAbaEsquerda,
+  bausProximos = [],
+  onPegarDoBauProximo,
+  onPegarTodosBauProximo,
+  onGuardarNoBauProximo,
+  onBauProximoAtivoChange,
 }: MenuInventarioProps) {
   const [slotSel, setSlotSel] = useState<number>(0);
   const [slotHover, setSlotHover] = useState<number | null>(null);
@@ -199,6 +210,45 @@ export function MenuInventario({
   const [subAbaCriacao, setSubAbaCriacao] = useState<SubAbaCriacao>('equipamentos');
   const [receitaSelId, setReceitaSelId] = useState<string | null>(null);
   const [msgCraft, setMsgCraft] = useState<{ texto: string; erro: boolean } | null>(null);
+  const [bauProximoAbertoId, setBauProximoAbertoId] = useState<string | null>(
+    () => bausProximos[0]?.id ?? null,
+  );
+  const [bauSlotSel, setBauSlotSel] = useState<number>(0);
+  const [bauSlotHover, setBauSlotHover] = useState<number | null>(null);
+  const jaAutoAbriuBauRef = useRef<boolean>(bausProximos.length > 0);
+
+  useEffect(() => {
+    if (bausProximos.length === 0) {
+      jaAutoAbriuBauRef.current = false;
+      if (bauProximoAbertoId !== null) setBauProximoAbertoId(null);
+      return;
+    }
+    if (!jaAutoAbriuBauRef.current) {
+      jaAutoAbriuBauRef.current = true;
+      setBauProximoAbertoId(bausProximos[0].id);
+      setBauSlotSel(0);
+      return;
+    }
+    if (bauProximoAbertoId !== null && !bausProximos.some((b) => b.id === bauProximoAbertoId)) {
+      setBauProximoAbertoId(bausProximos[0].id);
+      setBauSlotSel(0);
+    }
+  }, [bausProximos, bauProximoAbertoId]);
+
+  const bauAtivoProximo = bauProximoAbertoId
+    ? (bausProximos.find((b) => b.id === bauProximoAbertoId) ?? null)
+    : null;
+
+  useEffect(() => {
+    onBauProximoAtivoChange?.(bauAtivoProximo?.id ?? null);
+  }, [bauAtivoProximo?.id, onBauProximoAtivoChange]);
+
+  useEffect(
+    () => () => {
+      onBauProximoAtivoChange?.(null);
+    },
+    [onBauProximoAtivoChange],
+  );
 
   const atalhoSel = onSelecionarAtalho ? (atalhoSelProp ?? null) : atalhoSelLocal;
   const definirAtalhoSel = (sel: SelecaoAtalhoEquipado | null) => {
@@ -420,18 +470,30 @@ export function MenuInventario({
           </div>
         </div>
 
-        <div className="scroll-fino grid min-h-0 flex-1 grid-cols-1 gap-4 overflow-y-auto md:grid-cols-[1.15fr_1fr] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden">
+        <div
+          className={`scroll-fino grid min-h-0 flex-1 grid-cols-1 overflow-y-auto ${
+            bauAtivoProximo
+              ? 'gap-3 md:grid-cols-[1.15fr_1fr] xl:grid-cols-[1.15fr_1fr_0.76fr] xl:grid-rows-[minmax(0,1fr)] xl:overflow-hidden'
+              : 'gap-4 md:grid-cols-[1.15fr_1fr] md:grid-rows-[minmax(0,1fr)] md:overflow-hidden'
+          }`}
+        >
           {/* LADO ESQUERDO: Equipamentos ou Criação */}
           <div
             data-painel-esquerdo={abaEsquerda}
-            className="flex min-h-0 flex-col gap-3 overflow-hidden rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5 max-md:overflow-y-auto"
+            className={`flex min-h-0 flex-col gap-3 overflow-hidden rounded-lg border border-white/10 bg-[#121c26]/90 ${
+              bauAtivoProximo ? 'p-3 max-xl:overflow-y-auto' : 'p-3.5 max-md:overflow-y-auto'
+            }`}
           >
             {abaEsquerda === 'equipamentos' ? (
               <div
                 data-aba-equipamentos="sem-rolagem"
                 className="flex h-full min-h-0 flex-col justify-between gap-3"
               >
-                <div className="relative flex min-h-0 flex-1 items-center justify-center gap-6 rounded-lg border border-white/10 bg-[radial-gradient(circle_at_50%_50%,#24374a_0%,#0f1821_75%)] px-4 py-4">
+                <div
+                  className={`relative flex min-h-0 flex-1 items-center justify-center rounded-lg border border-white/10 bg-[radial-gradient(circle_at_50%_50%,#24374a_0%,#0f1821_75%)] py-4 ${
+                    bauAtivoProximo ? 'gap-2.5 px-2.5' : 'gap-6 px-4'
+                  }`}
+                >
                   {/* Lado esquerdo do modelo 3D: Mochila, Braço esquerdo, Arma 1 e Arma 2 */}
                   <div className="flex flex-col items-center justify-center gap-3.5" data-slots-esquerda-modelo="4">
                     <SlotEquipCard
@@ -785,13 +847,49 @@ export function MenuInventario({
             )}
           </div>
 
-          {/* LADO DIREITO: Grade 7×4 (28 slots máx; sem mochila apenas 10 disponíveis) */}
-          <div className="flex min-h-0 flex-col justify-between gap-2.5 rounded-lg border border-white/10 bg-[#121c26]/90 p-3.5">
-            <div className="min-h-0 md:flex-1 md:overflow-hidden">
-              <div className="mb-2.5 flex items-center justify-between text-sm">
-                <span className="font-bold uppercase tracking-wide text-slate-100">
-                  Mochila ({atributos.slotsUsados}/{atributos.slotsMax})
-                </span>
+          {/* MOCHILA: Grade 7×4 (28 slots máx; sem mochila apenas 10 disponíveis) */}
+          <div
+            className={`flex min-h-0 flex-col justify-between gap-2.5 rounded-lg border border-white/10 bg-[#121c26]/90 ${
+              bauAtivoProximo ? 'p-3' : 'p-3.5'
+            }`}
+          >
+            <div className={`min-h-0 ${bauAtivoProximo ? 'xl:flex-1 xl:overflow-hidden' : 'md:flex-1 md:overflow-hidden'}`}>
+              <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-bold uppercase tracking-wide text-slate-100">
+                    Mochila ({atributos.slotsUsados}/{atributos.slotsMax})
+                  </span>
+                  {bausProximos.length > 0 && (
+                    <div
+                      data-baus-proximos="lista"
+                      className="flex flex-wrap items-center gap-1.5"
+                    >
+                      {bausProximos.map((b) => {
+                        const ativo = bauAtivoProximo?.id === b.id;
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            aria-pressed={ativo}
+                            title={`${ativo ? 'Fechar' : 'Abrir'} ${b.titulo}`}
+                            onClick={() => {
+                              setBauSlotHover(null);
+                              setBauSlotSel(0);
+                              setBauProximoAbertoId((atual) => (atual === b.id ? null : b.id));
+                            }}
+                            className={`rounded-md border px-2 py-0.5 text-[11px] font-semibold transition whitespace-nowrap ${
+                              ativo
+                                ? 'border-[#f4c668] bg-[#f4c668]/25 text-[#f4c668]'
+                                : 'border-[#f4c668]/40 bg-[#f4c668]/10 text-amber-200 hover:bg-[#f4c668]/20'
+                            }`}
+                          >
+                            {b.rotulo}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
                 <span className="font-semibold text-slate-300 tabular-nums">
                   {atributos.slotsMax - atributos.slotsUsados} liv.
                 </span>
@@ -1161,6 +1259,15 @@ export function MenuInventario({
                           : 'Equipar na construção'}
                       </button>
                     )}
+                    {bauAtivoProximo && onGuardarNoBauProximo && (
+                      <button
+                        type="button"
+                        onClick={() => onGuardarNoBauProximo(bauAtivoProximo.id, idxDetalhe)}
+                        className="rounded-md border border-sky-300/45 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/30"
+                      >
+                        Guardar no baú
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={() => onDescartarSlot(slotSel)}
@@ -1177,6 +1284,146 @@ export function MenuInventario({
               )}
             </div>
           </div>
+
+          {/* BAÚ PRÓXIMO ABERTO AUTOMATICAMENTE (raio de 4 tiles) */}
+          {bauAtivoProximo && (() => {
+            const bauHoverValido =
+              bauSlotHover !== null &&
+              bauSlotHover < bauAtivoProximo.slots.length &&
+              !!bauAtivoProximo.slots[bauSlotHover];
+            const idxBauDetalhe = bauHoverValido ? bauSlotHover! : bauSlotSel;
+            const slotBauAtivo =
+              idxBauDetalhe >= 0 && idxBauDetalhe < bauAtivoProximo.slots.length
+                ? (bauAtivoProximo.slots[idxBauDetalhe] ?? null)
+                : null;
+            const defBauAtiva = slotBauAtivo ? CATALOGO_ITENS[slotBauAtivo.itemId] : null;
+            const durBauAtual = slotBauAtivo?.durabilidade ?? defBauAtiva?.durabilidadeMax ?? null;
+            const durBauMax = defBauAtiva?.durabilidadeMax ?? null;
+            const ocupadosBau = bauAtivoProximo.slots.filter(Boolean).length;
+
+            return (
+              <div
+                data-painel-bau-proximo={bauAtivoProximo.id}
+                className="flex min-h-0 flex-col justify-between gap-2.5 rounded-lg border border-amber-300/25 bg-[#121c26]/90 p-3 md:col-span-2 xl:col-span-1"
+              >
+                <div className="min-h-0 xl:flex-1 xl:overflow-hidden">
+                  <div className="mb-2.5 flex items-center justify-between gap-2 text-sm">
+                    <div className="min-w-0">
+                      <span className="font-bold uppercase tracking-wide text-[#f4c668]">
+                        {bauAtivoProximo.rotulo}
+                      </span>
+                      <span className="ml-2 text-xs font-semibold text-slate-300 tabular-nums">
+                        {ocupadosBau}/{bauAtivoProximo.slots.length}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {onPegarTodosBauProximo && (
+                        <button
+                          type="button"
+                          onClick={() => onPegarTodosBauProximo(bauAtivoProximo.id)}
+                          className="rounded-md border border-[#f4c668]/45 bg-[#f4c668]/15 px-2.5 py-1 text-[11px] font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/25 whitespace-nowrap"
+                        >
+                          Pegar todos
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => setBauProximoAbertoId(null)}
+                        aria-label={`Fechar ${bauAtivoProximo.rotulo}`}
+                        className="rounded-md border border-white/15 bg-white/5 p-1 text-slate-300 transition hover:border-[#f4c668]/50 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+
+                  <GradeItensPadrao colunas={4}>
+                    {bauAtivoProximo.slots.map((slot, idx) => (
+                      <SlotItemPadrao
+                        key={idx}
+                        itemId={slot?.itemId ?? null}
+                        quantidade={slot?.quantidade ?? null}
+                        selecionado={bauSlotSel === idx}
+                        tamanhoIconeClassName="h-9 w-9"
+                        onClick={() => setBauSlotSel(idx)}
+                        onMouseEnter={() => setBauSlotHover(idx)}
+                        onMouseLeave={() => setBauSlotHover(null)}
+                        onDoubleClick={() => {
+                          if (slot) onPegarDoBauProximo?.(bauAtivoProximo.id, idx);
+                        }}
+                      />
+                    ))}
+                  </GradeItensPadrao>
+                </div>
+
+                <PainelDetalhesItemPadrao alturaClassName="h-[210px] shrink-0">
+                  {slotBauAtivo && defBauAtiva ? (
+                    <div className="flex flex-col gap-2">
+                      <div className="flex items-start gap-2.5">
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl border border-[#f4c668]/30 bg-[#16222e]">
+                          <IconeItem itemId={defBauAtiva.id} className="h-10 w-10" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="text-base font-semibold leading-tight text-slate-100">
+                              {defBauAtiva.nome}
+                            </span>
+                            <span className="rounded border border-emerald-400/30 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                              {LABEL_CATEGORIA_ECONOMIA[defBauAtiva.categoriaEconomia]}
+                            </span>
+                            <span className="rounded border border-amber-400/30 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                              {defBauAtiva.valorBase}
+                            </span>
+                          </div>
+                          <div className="mt-0.5 text-xs text-slate-300 tabular-nums">
+                            {slotBauAtivo.quantidade}/{defBauAtiva.maxStack} un.
+                            {durBauAtual !== null && durBauMax !== null && (
+                              <>
+                                {' · '}Dur.{' '}
+                                <span className="font-semibold text-emerald-300">
+                                  {durBauAtual}/{durBauMax}
+                                </span>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                      <p className="text-xs leading-relaxed text-slate-300">
+                        {defBauAtiva.descricao}
+                      </p>
+                      {defBauAtiva.aplicacoes && defBauAtiva.aplicacoes.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {defBauAtiva.aplicacoes.map((ap) => (
+                            <span
+                              key={ap.tipo}
+                              className="rounded border border-[#f4c668]/35 bg-[#f4c668]/10 px-1.5 py-0.5 text-[9px] font-medium text-[#f4c668]"
+                            >
+                              {LABEL_APLICACAO[ap.tipo]}: nv. {ap.nivel}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      {onPegarDoBauProximo && (
+                        <div className="mt-0.5 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => onPegarDoBauProximo(bauAtivoProximo.id, idxBauDetalhe)}
+                            className="rounded-md border border-[#f4c668]/55 bg-[#f4c668]/20 px-3 py-1.5 text-xs font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/30"
+                          >
+                            Pegar do baú
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="py-5 text-center text-xs text-slate-500">
+                      Selecione um item do baú para ver detalhes e pegar.
+                    </div>
+                  )}
+                </PainelDetalhesItemPadrao>
+              </div>
+            );
+          })()}
         </div>
       </div>
     </div>

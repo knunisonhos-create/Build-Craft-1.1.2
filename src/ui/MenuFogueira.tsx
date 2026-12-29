@@ -10,10 +10,13 @@ import {
 } from '../jogo/culinariaLogica';
 import {
   CATALOGO_ITENS,
-  contarItemNaMochila,
-  jogadorPossuiItem,
   type EstadoInventario,
 } from '../jogo/inventarioLogica';
+import {
+  contarItemComBaus,
+  jogadorPossuiItemComBaus,
+  type BauProximoDados,
+} from '../jogo/bausProximosLogica';
 import {
   GradeItensPadrao,
   PainelDetalhesItemPadrao,
@@ -24,6 +27,7 @@ import { IconeItem } from './IconeItem';
 interface MenuFogueiraProps {
   estado: EstadoFogueira;
   inventario: EstadoInventario;
+  bausProximos?: ReadonlyArray<BauProximoDados>;
   onFechar: () => void;
   onAlternarFogueira: (acesa: boolean) => void;
   onAssar: (receita: ReceitaFogueira) => void;
@@ -32,6 +36,7 @@ interface MenuFogueiraProps {
 export function MenuFogueira({
   estado,
   inventario,
+  bausProximos = [],
   onFechar,
   onAlternarFogueira,
   onAssar,
@@ -42,7 +47,7 @@ export function MenuFogueira({
     0,
     Math.min(100, (estado.horasRestantes / DURACAO_FOGUEIRA_HORAS) * 100),
   );
-  const temPederneira = jogadorPossuiItem(inventario, 'pederneira_pedra');
+  const temPederneira = jogadorPossuiItemComBaus(inventario, bausProximos, 'pederneira_pedra');
   const bloqueadoSemPederneira = !estado.acesa && !temPederneira;
   const receitaAtiva =
     RECEITAS_FOGUEIRA.find((r) => r.id === receitaSelId) ?? RECEITAS_FOGUEIRA[0] ?? null;
@@ -62,6 +67,9 @@ export function MenuFogueira({
                 {estado.acesa
                   ? `Acesa · ${formatarHorasFogueira(estado.horasRestantes)} restantes`
                   : 'Apagada · Duração de 12h ao acender'}
+                {bausProximos.length > 0
+                  ? ` · ${bausProximos.length} ${bausProximos.length === 1 ? 'baú próximo' : 'baús próximos'}`
+                  : ''}
               </p>
             </div>
           </div>
@@ -88,7 +96,9 @@ export function MenuFogueira({
               <div className="flex items-center justify-between rounded-xl border border-white/10 bg-[#0b1219]/90 px-3 py-2 text-xs">
                 <div className="flex items-center gap-2 text-slate-200">
                   <IconeItem itemId="pederneira_pedra" className="h-5 w-5" />
-                  <span>Pederneira na mochila</span>
+                  <span>
+                    {bausProximos.length > 0 ? 'Pederneira (mochila/baús)' : 'Pederneira na mochila'}
+                  </span>
                 </div>
                 <span className={`font-semibold ${temPederneira ? 'text-emerald-300' : 'text-red-300'}`}>
                   {temPederneira ? 'Disponível' : 'Faltando'}
@@ -154,12 +164,12 @@ export function MenuFogueira({
                 {Array.from({ length: totalSlots }, (_, i) => {
                   const r = RECEITAS_FOGUEIRA[i] ?? null;
                   if (!r) return <SlotItemPadrao key={`vazio-${i}`} itemId={null} />;
-                  const check = podeAssarNaFogueira(inventario, r, estado.acesa);
+                  const check = podeAssarNaFogueira(inventario, r, estado.acesa, { bausProximos });
                   return (
                     <SlotItemPadrao
                       key={r.id}
                       itemId={r.resultadoId}
-                      quantidade={contarItemNaMochila(inventario, r.resultadoId)}
+                      quantidade={contarItemComBaus(inventario, bausProximos, r.resultadoId)}
                       selecionado={receitaAtiva?.id === r.id}
                       semRecursos={!check.ok}
                       tamanhoIconeClassName="h-10 w-10"
@@ -173,8 +183,8 @@ export function MenuFogueira({
             {/* Painel inferior obrigatório: detalhes, ingredientes e botão Assar */}
             <PainelDetalhesItemPadrao className="mt-3" alturaClassName="min-h-[164px]">
               {receitaAtiva ? (() => {
-                const check = podeAssarNaFogueira(inventario, receitaAtiva, estado.acesa);
-                const temIng = contarItemNaMochila(inventario, receitaAtiva.ingredienteId);
+                const check = podeAssarNaFogueira(inventario, receitaAtiva, estado.acesa, { bausProximos });
+                const temIng = contarItemComBaus(inventario, bausProximos, receitaAtiva.ingredienteId);
                 const defIng = CATALOGO_ITENS[receitaAtiva.ingredienteId];
                 const defRes = CATALOGO_ITENS[receitaAtiva.resultadoId];
                 return (
@@ -199,7 +209,7 @@ export function MenuFogueira({
                             {receitaAtiva.ingredienteQtd})
                           </span>
                           {(receitaAtiva.ingredientesExtras ?? []).map((ex) => {
-                            const temEx = contarItemNaMochila(inventario, ex.itemId);
+                            const temEx = contarItemComBaus(inventario, bausProximos, ex.itemId);
                             const defEx = CATALOGO_ITENS[ex.itemId];
                             return (
                               <span

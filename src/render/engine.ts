@@ -137,6 +137,7 @@ import {
   criarRecursosBauPadrao,
   type RecursosBauPadrao,
 } from './acampamento';
+import { RAIO_BAUS_PROXIMOS_TILES } from '../jogo/bausProximosLogica';
 import { ArmaPrimeiraPessoa } from './armaPrimeiraPessoa';
 import {
   ALCANCE_LUZ_TOCHA_MUNDO,
@@ -3713,6 +3714,109 @@ export class EngineIlha {
       z: f.z,
       yaw: f.yaw,
     }));
+  }
+
+  obterPosicaoJogadorCena(): { x: number; y: number; z: number } {
+    return {
+      x: this.cameraFP.posicao.x,
+      y: this.cameraFP.posicao.y,
+      z: this.cameraFP.posicao.z,
+    };
+  }
+
+  obterPosicaoForno(fornoId: string): { x: number; y: number; z: number } | null {
+    const f = this.fornos.listarFornos().find((item) => item.id === fornoId);
+    if (!f) return null;
+    return { x: f.x, y: f.y, z: f.z };
+  }
+
+  obterPosicaoFogueira(fogueiraId = 'inicial'): { x: number; y: number; z: number } | null {
+    return this.acampamento.obterPosicaoFogueiraPorId(fogueiraId);
+  }
+
+  listarBausNoRaio(
+    x: number,
+    z: number,
+    raio = RAIO_BAUS_PROXIMOS_TILES,
+  ): Array<{ id: string; x: number; z: number; dist: number; fonte: 'inicial' | 'colocado' | 'caverna' | 'ruina' }> {
+    const raioSq = raio * raio;
+    const encontrados: Array<{
+      id: string;
+      x: number;
+      z: number;
+      dist: number;
+      fonte: 'inicial' | 'colocado' | 'caverna' | 'ruina';
+    }> = [];
+
+    if (this.acampamento.ativo && this.acampamento.estaBauInicialVisivel()) {
+      const posInicial = this.acampamento.obterPosicaoBauPorId('inicial');
+      if (posInicial) {
+        const dx = posInicial.x - x;
+        const dz = posInicial.z - z;
+        const distSq = dx * dx + dz * dz;
+        if (distSq <= raioSq) {
+          encontrados.push({
+            id: 'inicial',
+            x: posInicial.x,
+            z: posInicial.z,
+            dist: Math.sqrt(distSq),
+            fonte: 'inicial',
+          });
+        }
+      }
+    }
+
+    const colocados = this.acampamento.listarBausColocados();
+    for (let i = 0; i < colocados.length; i++) {
+      const b = colocados[i];
+      const dx = b.x - x;
+      const dz = b.z - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= raioSq) {
+        encontrados.push({
+          id: b.id,
+          x: b.x,
+          z: b.z,
+          dist: Math.sqrt(distSq),
+          fonte: 'colocado',
+        });
+      }
+    }
+
+    for (const entry of this.vilarejosRuinas.values()) {
+      if (!entry.construida || !entry.estrutura) continue;
+      const pb = entry.estrutura.obterPosicaoBauCena();
+      const dx = pb.x - x;
+      const dz = pb.z - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= raioSq) {
+        encontrados.push({
+          id: entry.estrutura.info.bau.bauId,
+          x: pb.x,
+          z: pb.z,
+          dist: Math.sqrt(distSq),
+          fonte: 'ruina',
+        });
+      }
+    }
+
+    for (const b of this.bausCavernas3D.values()) {
+      const dx = b.cenaX - x;
+      const dz = b.cenaZ - z;
+      const distSq = dx * dx + dz * dz;
+      if (distSq <= raioSq) {
+        encontrados.push({
+          id: b.bau.bauId,
+          x: b.cenaX,
+          z: b.cenaZ,
+          dist: Math.sqrt(distSq),
+          fonte: 'caverna',
+        });
+      }
+    }
+
+    encontrados.sort((a, b) => a.dist - b.dist);
+    return encontrados;
   }
 
   exportarConstrucaoSalva(): EstadoConstrucaoSalva {

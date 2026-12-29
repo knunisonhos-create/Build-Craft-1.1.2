@@ -49,7 +49,6 @@ import {
   equiparFeiticoNaBarra,
   equiparItemDaMochila,
   fabricarReceitaManual,
-  maxFabricavelReceita,
   obterArmaAtiva,
   obterQtdConstrucaoNoAtalho,
   normalizarArcoEscudo,
@@ -57,6 +56,7 @@ import {
   selecionarSlotArma as selecionarSlotArmaLogica,
   transferirDaMochilaParaBau,
   transferirDoBauParaMochila,
+  transferirTodosDoBauParaMochila,
   type EstadoInventario,
   type IndiceSlotArma,
   type ReceitaFabricacao,
@@ -194,6 +194,13 @@ import {
 import { MenuForja, type EstadoForjaDados } from './ui/MenuForja';
 import { MenuForno, type EstadoFornoDados, type ReceitaFornoSimplesId } from './ui/MenuForno';
 import { MenuFogueira } from './ui/MenuFogueira';
+import {
+  RAIO_BAUS_PROXIMOS_TILES,
+  consumirIngredientesComBaus,
+  jogadorPossuiItemComBaus,
+  podeFabricarReceitaComBaus,
+  type BauProximoDados,
+} from './jogo/bausProximosLogica';
 import { MenuPausa } from './ui/MenuPausa';
 import {
   TEMPO_PRODUCAO_ESTACAO_MS,
@@ -1022,8 +1029,12 @@ export default function App() {
   const [inventarioAberto, setInventarioAberto] = useState(false);
   const [abaInventario, setAbaInventario] = useState<'equipamentos' | 'criar'>('equipamentos');
   const [atalhoInvSel, setAtalhoInvSel] = useState<SelecaoAtalhoEquipado | null>(null);
+  const [bauProximoInvId, setBauProximoInvId] = useState<string | null>(null);
   useEffect(() => {
-    if (!inventarioAberto) setAtalhoInvSel(null);
+    if (!inventarioAberto) {
+      setAtalhoInvSel(null);
+      setBauProximoInvId(null);
+    }
   }, [inventarioAberto]);
   const [menuPausaAberto, setMenuPausaAberto] = useState(false);
   const [buffSopaRoxa, setBuffSopaRoxa] = useState<EstadoBuffSopaRoxa>(BUFF_SOPA_ROXA_INATIVO);
@@ -4276,8 +4287,14 @@ export default function App() {
   ]);
 
   useEffect(() => {
-    engineRef.current?.definirBauAberto(bauAberto, bauAtivoId);
-  }, [bauAberto, bauAtivoId]);
+    if (bauAberto) {
+      engineRef.current?.definirBauAberto(true, bauAtivoId);
+    } else if (inventarioAberto && bauProximoInvId) {
+      engineRef.current?.definirBauAberto(true, bauProximoInvId);
+    } else {
+      engineRef.current?.definirBauAberto(false, bauAtivoId);
+    }
+  }, [bauAberto, bauAtivoId, inventarioAberto, bauProximoInvId]);
 
   const armaAtivaId = useMemo(() => obterArmaAtiva(inventario).itemId, [inventario]);
   const arcoAtivo = ehArmaDuasMaos(armaAtivaId);
@@ -4782,10 +4799,149 @@ export default function App() {
     setInventario(proximo);
   }, [mostrarAvisoHud]);
 
+  const obterBausProximosEm = useCallback((
+    refX: number,
+    refZ: number,
+    usarRefs = true,
+  ): BauProximoDados[] => {
+    const engine = engineRef.current;
+    if (!engine) return [];
+    const encontrados = engine.listarBausNoRaio(refX, refZ, RAIO_BAUS_PROXIMOS_TILES);
+    if (encontrados.length === 0) return [];
+    const bauInicialSlots = usarRefs ? bauRef.current : bau;
+    const extrasMap = usarRefs ? bausExtrasRef.current : bausExtras;
+    const resultado: BauProximoDados[] = [];
+    let numColocado = 0;
+
+    for (let i = 0; i < encontrados.length; i++) {
+      const b = encontrados[i];
+      if (b.fonte === 'inicial') {
+        resultado.push({
+          id: 'inicial',
+          rotulo: 'Baú inicial',
+          titulo: 'Baú de equipamentos',
+          slots: bauInicialSlots,
+          x: b.x,
+          z: b.z,
+          dist: b.dist,
+          podeRecolher: true,
+        });
+      } else if (b.fonte === 'colocado') {
+        numColocado += 1;
+        resultado.push({
+          id: b.id,
+          rotulo: `Baú ${numColocado}`,
+          titulo: `Baú ${numColocado}`,
+          slots: extrasMap[b.id] ?? criarBauTesteInicial(),
+          x: b.x,
+          z: b.z,
+          dist: b.dist,
+          podeRecolher: true,
+        });
+      } else {
+        const slotsExistentes = extrasMap[b.id];
+        if (!slotsExistentes) continue;
+        resultado.push({
+          id: b.id,
+          rotulo: b.fonte === 'ruina' ? 'Baú Ruínas' : 'Baú Caverna',
+          titulo: b.fonte === 'ruina' ? 'Baú das Ruínas' : 'Baú da Caverna',
+          slots: slotsExistentes,
+          x: b.x,
+          z: b.z,
+          dist: b.dist,
+          podeRecolher: false,
+        });
+      }
+    }
+    return resultado;
+  }, [bau, bausExtras]);
+
+  const aplicarBausAtualizados = useCallback((
+    bausAtualizados?: Record<string, Array<SlotInventario | null>>,
+  ) => {
+    if (!bausAtualizados) return;
+    const chaves = Object.keys(bausAtualizados);
+    if (chaves.length === 0) return;
+    let mudouExtras = false;
+    const proxExtras = { ...bausExtrasRef.current };
+    for (let i = 0; i < chaves.length; i++) {
+      const id = chaves[i];
+      const slots = bausAtualizados[id];
+      if (!slots) continue;
+      if (id === 'inicial') {
+        bauRef.current = slots;
+        setBau(slots);
+      } else {
+        proxExtras[id] = slots;
+        mudouExtras = true;
+      }
+    }
+    if (mudouExtras) {
+      bausExtrasRef.current = proxExtras;
+      setBausExtras(proxExtras);
+    }
+  }, []);
+
+  const handlePegarDoBauProximo = useCallback((bauId: string, bauIdx: number) => {
+    const atualBau =
+      bauId === 'inicial'
+        ? bauRef.current
+        : (bausExtrasRef.current[bauId] ?? criarBauTesteInicial());
+    const res = transferirDoBauParaMochila(inventarioRef.current, atualBau, bauIdx);
+    if (res.transferiu) {
+      inventarioRef.current = res.inv;
+      setInventario(res.inv);
+      aplicarBausAtualizados({ [bauId]: res.bau });
+      tocarSfxUi('gather');
+    } else {
+      tocarSfxUi('denied');
+    }
+  }, [aplicarBausAtualizados]);
+
+  const handlePegarTodosBauProximo = useCallback((bauId: string) => {
+    const atualBau =
+      bauId === 'inicial'
+        ? bauRef.current
+        : (bausExtrasRef.current[bauId] ?? criarBauTesteInicial());
+    const res = transferirTodosDoBauParaMochila(inventarioRef.current, atualBau);
+    if (res.qtd > 0) {
+      inventarioRef.current = res.inv;
+      setInventario(res.inv);
+      aplicarBausAtualizados({ [bauId]: res.bau });
+      tocarSfxUi('gather');
+    } else {
+      tocarSfxUi('denied');
+    }
+  }, [aplicarBausAtualizados]);
+
+  const handleGuardarNoBauProximo = useCallback((bauId: string, mochilaIdx: number) => {
+    const atualBau =
+      bauId === 'inicial'
+        ? bauRef.current
+        : (bausExtrasRef.current[bauId] ?? criarBauTesteInicial());
+    const res = transferirDaMochilaParaBau(inventarioRef.current, atualBau, mochilaIdx);
+    if (res.transferiu) {
+      inventarioRef.current = res.inv;
+      setInventario(res.inv);
+      aplicarBausAtualizados({ [bauId]: res.bau });
+      tocarSfxUi('equip');
+    } else {
+      tocarSfxUi('denied');
+    }
+  }, [aplicarBausAtualizados]);
+
   const handleForjarItem = useCallback((receita: ReceitaForja): { ok: boolean; erro?: string } => {
+    const atualEstacao = forjaAbertoIdRef.current ? forjasRef.current[forjaAbertoIdRef.current] : null;
+    const posEstacao = atualEstacao
+      ? { x: atualEstacao.x, z: atualEstacao.z }
+      : engineRef.current?.obterPosicaoJogadorCena();
+    const bausProximos = posEstacao
+      ? obterBausProximosEm(posEstacao.x, posEstacao.z, true)
+      : [];
     const res = fabricarNaForja(inventarioRef.current, receita, {
       custoZero: modoVooAtivoRef.current,
       forjaQualidadeChance: bonusHabilidadesRef.current.forjaQualidadeChance,
+      bausProximos,
     });
     if (!res.ok) {
       tocarSfxUi('denied');
@@ -4794,11 +4950,12 @@ export default function App() {
     tocarSfxUi('craft');
     inventarioRef.current = res.inv;
     setInventario(res.inv);
+    aplicarBausAtualizados(res.bausAtualizados);
     if (res.qualidadeMelhorada) {
       mostrarAvisoHud(`${CATALOGO_ITENS[receita.resultadoId].nome} forjado com qualidade superior (+25% durabilidade)!`);
     }
     return { ok: true };
-  }, [mostrarAvisoHud]);
+  }, [aplicarBausAtualizados, mostrarAvisoHud, obterBausProximosEm]);
 
   const handleIniciarEstacao = useCallback((
     forjaId: string,
@@ -4809,6 +4966,7 @@ export default function App() {
     if (!atualEstacao) {
       return { ok: false, erro: 'Bancada ou forno não encontrado.' };
     }
+    const bausProximos = obterBausProximosEm(atualEstacao.x, atualEstacao.z, true);
     const res = iniciarFilaEstacao(
       inventarioRef.current,
       {
@@ -4818,7 +4976,7 @@ export default function App() {
       },
       receita,
       quantidade,
-      { custoZero: modoVooAtivoRef.current },
+      { custoZero: modoVooAtivoRef.current, bausProximos },
     );
     if (!res.ok) {
       tocarSfxUi('denied');
@@ -4827,6 +4985,7 @@ export default function App() {
     tocarSfxUi('craft');
     inventarioRef.current = res.inv;
     setInventario(res.inv);
+    aplicarBausAtualizados(res.bausAtualizados);
     const proxForjas: Record<string, EstadoForjaDados> = {
       ...forjasRef.current,
       [forjaId]: res.estacao,
@@ -4834,7 +4993,7 @@ export default function App() {
     forjasRef.current = proxForjas;
     setForjas(proxForjas);
     return { ok: true };
-  }, []);
+  }, [aplicarBausAtualizados, obterBausProximosEm]);
 
   const handleColetarProntosEstacao = useCallback((
     forjaId: string,
@@ -4896,26 +5055,43 @@ export default function App() {
       return;
     }
 
+    const posForno =
+      engineRef.current?.obterPosicaoForno(fornoId) ??
+      engineRef.current?.obterPosicaoJogadorCena();
+    const bausProximos = posForno
+      ? obterBausProximosEm(posForno.x, posForno.z, true)
+      : [];
     const custoZero = modoVooAtivoRef.current;
-    const max = maxFabricavelReceita(inventarioRef.current, receita, { custoZero });
-    if (quantidade > max) {
-      mostrarAvisoHud('Recursos insuficientes para fabricar');
+    const podeStatus = podeFabricarReceitaComBaus(inventarioRef.current, receita, quantidade, {
+      custoZero,
+      bausProximos,
+    });
+    if (!podeStatus.pode) {
+      mostrarAvisoHud(podeStatus.motivo ?? 'Recursos insuficientes para fabricar');
       return;
     }
 
-    let invTemp = inventarioRef.current;
     if (!custoZero) {
-      for (const ing of receita.ingredientes) {
-        const rem = removerItemDaMochila(invTemp, ing.itemId, ing.quantidade * quantidade);
-        if (!rem.ok) {
-          mostrarAvisoHud(`Falta ${CATALOGO_ITENS[ing.itemId].nome}`);
-          return;
-        }
-        invTemp = rem.inv;
+      const consumo = consumirIngredientesComBaus(
+        inventarioRef.current,
+        bausProximos,
+        receita.ingredientes.map((ing) => ({
+          itemId: ing.itemId,
+          quantidade: ing.quantidade * quantidade,
+        })),
+      );
+      if (!consumo.ok) {
+        mostrarAvisoHud(
+          consumo.faltandoItemId
+            ? `Falta ${CATALOGO_ITENS[consumo.faltandoItemId].nome}`
+            : 'Recursos insuficientes para fabricar',
+        );
+        return;
       }
 
-      inventarioRef.current = invTemp;
-      setInventario(invTemp);
+      inventarioRef.current = consumo.inv;
+      setInventario(consumo.inv);
+      aplicarBausAtualizados(consumo.bausAtualizados);
     }
 
     const proximoFornos: Record<string, EstadoFornoDados> = {
@@ -4929,7 +5105,7 @@ export default function App() {
     fornosRef.current = proximoFornos;
     setFornos(proximoFornos);
     engineRef.current?.definirFornoAtivo(fornoId, true);
-  }, [mostrarAvisoHud]);
+  }, [aplicarBausAtualizados, mostrarAvisoHud, obterBausProximosEm]);
 
   const handleColetarProntosForno = useCallback((fornoId: string) => {
     const atualForno = fornosRef.current[fornoId];
@@ -7105,30 +7281,45 @@ export default function App() {
             );
           })()}
 
-          {forjaAbertoId && forjas[forjaAbertoId] && !vida.morto && !dormindo && (
-            <MenuForja
-              forja={forjas[forjaAbertoId]!}
-              inventario={inventario}
-              custoZero={modoVooAtivo}
-              onForjar={handleForjarItem}
-              onIniciarMesa={handleIniciarEstacao}
-              onColetarProntosMesa={handleColetarProntosEstacao}
-              onFechar={() => setForjaAbertoId(null)}
-            />
-          )}
+          {forjaAbertoId && forjas[forjaAbertoId] && !vida.morto && !dormindo && (() => {
+            const forjaAtual = forjas[forjaAbertoId]!;
+            const bausProximosForja = obterBausProximosEm(forjaAtual.x, forjaAtual.z, false);
+            return (
+              <MenuForja
+                forja={forjaAtual}
+                inventario={inventario}
+                bausProximos={bausProximosForja}
+                custoZero={modoVooAtivo}
+                onForjar={handleForjarItem}
+                onIniciarMesa={handleIniciarEstacao}
+                onColetarProntosMesa={handleColetarProntosEstacao}
+                onFechar={() => setForjaAbertoId(null)}
+              />
+            );
+          })()}
 
-          {inventarioAberto && !vida.morto && !dormindo && (
-            <MenuInventario
-              inventario={inventario}
-              atributos={atributos}
-              energiaAtual={energiaFP}
-              custoZero={modoVooAtivo}
-              onFechar={() => setInventarioAberto(false)}
-              onAbrirHabilidades={() => setHabilidadesAberto(true)}
-              pontosHabilidades={habilidades.pontos}
-              abaEsquerda={abaInventario}
-              onMudarAbaEsquerda={setAbaInventario}
-              onUsarItemSlot={(slotIdx) => {
+          {inventarioAberto && !vida.morto && !dormindo && (() => {
+            const posJogador = engineRef.current?.obterPosicaoJogadorCena();
+            const bausProximosInv = posJogador
+              ? obterBausProximosEm(posJogador.x, posJogador.z, false)
+              : [];
+            return (
+              <MenuInventario
+                inventario={inventario}
+                atributos={atributos}
+                energiaAtual={energiaFP}
+                custoZero={modoVooAtivo}
+                bausProximos={bausProximosInv}
+                onBauProximoAtivoChange={setBauProximoInvId}
+                onPegarDoBauProximo={handlePegarDoBauProximo}
+                onPegarTodosBauProximo={handlePegarTodosBauProximo}
+                onGuardarNoBauProximo={handleGuardarNoBauProximo}
+                onFechar={() => setInventarioAberto(false)}
+                onAbrirHabilidades={() => setHabilidadesAberto(true)}
+                pontosHabilidades={habilidades.pontos}
+                abaEsquerda={abaInventario}
+                onMudarAbaEsquerda={setAbaInventario}
+                onUsarItemSlot={(slotIdx) => {
                 const slot = inventarioRef.current.mochila[slotIdx];
                 if (slot) consumirPorId(slot.itemId, { preferirSlotMochila: slotIdx });
               }}
@@ -7266,7 +7457,8 @@ export default function App() {
                 if (slot) usarExploracao(slot.itemId);
               }}
             />
-          )}
+            );
+          })()}
 
           {habilidadesAberto && !vida.morto && !dormindo && (
             <MenuHabilidades
@@ -7276,16 +7468,25 @@ export default function App() {
             />
           )}
 
-          {fornoAbertoId !== null && fornos[fornoAbertoId] && !vida.morto && !dormindo && (
-            <MenuForno
-              forno={fornos[fornoAbertoId]}
-              inventario={inventario}
-              custoZero={modoVooAtivo}
-              onFechar={() => setFornoAbertoId(null)}
-              onIniciarFabricacao={handleIniciarFabricacaoForno}
-              onColetarProntos={handleColetarProntosForno}
-            />
-          )}
+          {fornoAbertoId !== null && fornos[fornoAbertoId] && !vida.morto && !dormindo && (() => {
+            const posForno =
+              engineRef.current?.obterPosicaoForno(fornoAbertoId) ??
+              engineRef.current?.obterPosicaoJogadorCena();
+            const bausProximosForno = posForno
+              ? obterBausProximosEm(posForno.x, posForno.z, false)
+              : [];
+            return (
+              <MenuForno
+                forno={fornos[fornoAbertoId]}
+                inventario={inventario}
+                bausProximos={bausProximosForno}
+                custoZero={modoVooAtivo}
+                onFechar={() => setFornoAbertoId(null)}
+                onIniciarFabricacao={handleIniciarFabricacaoForno}
+                onColetarProntos={handleColetarProntosForno}
+              />
+            );
+          })()}
 
           {bauAberto && !vida.morto && !dormindo && (() => {
             const ehBauInicial = bauAtivoId === 'inicial';
@@ -7873,36 +8074,64 @@ export default function App() {
             );
           })()}
 
-          {menuFogueiraAberto && !vida.morto && !dormindo && (
-            <MenuFogueira
-              estado={estadoFogueira}
-              inventario={inventario}
-              onFechar={() => setMenuFogueiraAberto(false)}
-              onAlternarFogueira={(acesa) => {
-                if (acesa && !temPederneira(inventarioRef.current)) {
-                  tocarSfxUi('denied');
-                  mostrarAvisoHud('Você precisa de uma Pederneira na mochila para acender a fogueira.');
-                  return;
-                }
-                const novo = engineRef.current?.alternarFogueira(acesa, fogueiraAtivaIdRef.current);
-                if (novo) setEstadoFogueira(novo);
-                tocarSfxUi('click');
-                mostrarAvisoHud(acesa ? 'Fogueira acesa por 12h!' : 'Fogueira apagada.');
-              }}
-              onAssar={(receita: ReceitaFogueira) => {
-                const res = assarNaFogueira(inventarioRef.current, receita, estadoFogueira.acesa);
-                if (!res.ok) {
-                  tocarSfxUi('denied');
-                  mostrarAvisoHud(res.erro ?? 'Não foi possível assar.');
-                  return;
-                }
-                inventarioRef.current = res.inv;
-                setInventario(res.inv);
-                tocarSfxUi('craft');
-                mostrarAvisoHud(`${receita.nome} pronto!`);
-              }}
-            />
-          )}
+          {menuFogueiraAberto && !vida.morto && !dormindo && (() => {
+            const posFogueira =
+              engineRef.current?.obterPosicaoFogueira(fogueiraAtivaId) ??
+              engineRef.current?.obterPosicaoJogadorCena();
+            const bausProximosFogueira = posFogueira
+              ? obterBausProximosEm(posFogueira.x, posFogueira.z, false)
+              : [];
+            return (
+              <MenuFogueira
+                estado={estadoFogueira}
+                inventario={inventario}
+                bausProximos={bausProximosFogueira}
+                onFechar={() => setMenuFogueiraAberto(false)}
+                onAlternarFogueira={(acesa) => {
+                  const posAtual =
+                    engineRef.current?.obterPosicaoFogueira(fogueiraAtivaIdRef.current) ??
+                    engineRef.current?.obterPosicaoJogadorCena();
+                  const bausAtual = posAtual
+                    ? obterBausProximosEm(posAtual.x, posAtual.z, true)
+                    : [];
+                  if (
+                    acesa &&
+                    !temPederneira(inventarioRef.current) &&
+                    !jogadorPossuiItemComBaus(inventarioRef.current, bausAtual, 'pederneira_pedra')
+                  ) {
+                    tocarSfxUi('denied');
+                    mostrarAvisoHud('Você precisa de uma Pederneira na mochila ou em um baú próximo para acender a fogueira.');
+                    return;
+                  }
+                  const novo = engineRef.current?.alternarFogueira(acesa, fogueiraAtivaIdRef.current);
+                  if (novo) setEstadoFogueira(novo);
+                  tocarSfxUi('click');
+                  mostrarAvisoHud(acesa ? 'Fogueira acesa por 12h!' : 'Fogueira apagada.');
+                }}
+                onAssar={(receita: ReceitaFogueira) => {
+                  const posAtual =
+                    engineRef.current?.obterPosicaoFogueira(fogueiraAtivaIdRef.current) ??
+                    engineRef.current?.obterPosicaoJogadorCena();
+                  const bausAtual = posAtual
+                    ? obterBausProximosEm(posAtual.x, posAtual.z, true)
+                    : [];
+                  const res = assarNaFogueira(inventarioRef.current, receita, estadoFogueira.acesa, {
+                    bausProximos: bausAtual,
+                  });
+                  if (!res.ok) {
+                    tocarSfxUi('denied');
+                    mostrarAvisoHud(res.erro ?? 'Não foi possível assar.');
+                    return;
+                  }
+                  inventarioRef.current = res.inv;
+                  setInventario(res.inv);
+                  aplicarBausAtualizados(res.bausAtualizados);
+                  tocarSfxUi('craft');
+                  mostrarAvisoHud(`${receita.nome} pronto!`);
+                }}
+              />
+            );
+          })()}
 
           {fadeSono > 0.005 && (
             <div

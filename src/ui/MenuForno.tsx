@@ -3,11 +3,14 @@ import { Minus, Plus, X } from 'lucide-react';
 import {
   CATALOGO_ITENS,
   RECEITAS_FORNO_SIMPLES,
-  contarItemNaMochila,
-  jogadorPossuiItem,
-  maxFabricavelReceita,
   type EstadoInventario,
 } from '../jogo/inventarioLogica';
+import {
+  contarItemComBaus,
+  jogadorPossuiItemComBaus,
+  maxFabricavelReceitaComBaus,
+  type BauProximoDados,
+} from '../jogo/bausProximosLogica';
 import { TEMPO_PRODUCAO_ESTACAO_MS } from '../jogo/recursosForjasLogica';
 import {
   GradeItensPadrao,
@@ -41,6 +44,7 @@ export interface EstadoFornoDados {
 interface MenuFornoProps {
   forno: EstadoFornoDados;
   inventario: EstadoInventario;
+  bausProximos?: ReadonlyArray<BauProximoDados>;
   onFechar: () => void;
   onIniciarFabricacao: (
     fornoId: string,
@@ -54,6 +58,7 @@ interface MenuFornoProps {
 export function MenuForno({
   forno,
   inventario,
+  bausProximos = [],
   onFechar,
   onIniciarFabricacao,
   onColetarProntos,
@@ -98,8 +103,8 @@ export function MenuForno({
 
   const tempoMs = (receitaAtiva.tempoSegundos ?? 2) * 1000;
   const tempoBaseMs = TEMPO_PRODUCAO_ESTACAO_MS;
-  const temPederneira = jogadorPossuiItem(inventario, 'pederneira_pedra');
-  const maxQtd = maxFabricavelReceita(inventario, receitaAtiva, { custoZero });
+  const temPederneira = jogadorPossuiItemComBaus(inventario, bausProximos, 'pederneira_pedra');
+  const maxQtd = maxFabricavelReceitaComBaus(inventario, receitaAtiva, { custoZero, bausProximos });
   const qtdEfetiva = maxQtd > 0 ? Math.min(Math.max(1, qtd), maxQtd) : 1;
   const filaComOutraReceita = forno.filaRestante > 0 && receitaNaFilaId !== receitaAtiva.id;
   const progressoFrac = Math.max(0, Math.min(1, forno.progressoMs / tempoBaseMs));
@@ -128,6 +133,9 @@ export function MenuForno({
                   {forno.filaRestante > 0
                     ? `Queimando ${CATALOGO_ITENS[receitaNaFilaId].nome} · ${forno.filaRestante} na fila · ${segRestantes}s`
                     : 'Forno ocioso · 2s por tijolo'}
+                  {bausProximos.length > 0
+                    ? ` · Usando ${bausProximos.length} ${bausProximos.length === 1 ? 'baú próximo' : 'baús próximos'}`
+                    : ''}
                 </p>
               </div>
             </div>
@@ -153,13 +161,13 @@ export function MenuForno({
           <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
             <GradeItensPadrao colunas={4}>
               {RECEITAS_FORNO_SIMPLES.map((rec) => {
-                const recMax = maxFabricavelReceita(inventario, rec, { custoZero });
+                const recMax = maxFabricavelReceitaComBaus(inventario, rec, { custoZero, bausProximos });
                 const recId = rec.id as ReceitaFornoSimplesId;
                 return (
                   <SlotItemPadrao
                     key={rec.id}
                     itemId={rec.resultadoId}
-                    quantidade={contarItemNaMochila(inventario, rec.resultadoId)}
+                    quantidade={contarItemComBaus(inventario, bausProximos, rec.resultadoId)}
                     selecionado={selecao.tipo === 'receita' && selecao.receitaId === recId}
                     semRecursos={recMax <= 0}
                     ariaLabel={`Receita: ${CATALOGO_ITENS[rec.resultadoId].nome}`}
@@ -220,7 +228,7 @@ export function MenuForno({
 
                 <div className="flex flex-wrap gap-2 text-xs tabular-nums">
                   {receitaAtiva.ingredientes.map((ing) => {
-                    const tem = contarItemNaMochila(inventario, ing.itemId);
+                    const tem = contarItemComBaus(inventario, bausProximos, ing.itemId);
                     const req = ing.quantidade * qtdEfetiva;
                     const ok = custoZero || tem >= req;
                     return (
