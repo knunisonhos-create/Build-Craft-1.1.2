@@ -61,6 +61,7 @@ import {
   testarAcertoCone,
   testarContatoCorpoGolpe,
 } from './combateLogica';
+import { calcularPontoColisaoAtaque } from '../jogo/indicadoresDanoLogica';
 import { ALTURA_TOPO_PISO_LOJA, type VilaHexagonal } from './vila';
 import {
   avaliarRotinaMorador,
@@ -120,6 +121,9 @@ export interface ResultadoAtaque {
   x: number;
   y: number;
   z: number;
+  impactoX?: number;
+  impactoY?: number;
+  impactoZ?: number;
   ehCriaturaMissao?: boolean;
   missaoId?: string;
   reacaoFazendeiro?: boolean;
@@ -164,6 +168,7 @@ export interface ContextoAtualizacaoCriaturas {
     raio: number,
   ) => [number, number];
   onDanoJogador: (dano: number, fonte: string) => void;
+  onAcertoAliado?: (resultado: ResultadoAtaque) => void;
   /** Busca um tufo de grama dentro da área da vila para os capinadores arrancarem. */
   buscarGramaNaVila?: (cx: number, cz: number, raio: number) => { id: number; x: number; z: number } | null;
   /** Remove um tufo de grama arrancado por um capinador da vila. */
@@ -1344,6 +1349,9 @@ export class GerenciadorCriaturas {
           this.interromperAtaqueAoAcertar(e);
         }
       }
+      const distImp = Math.hypot(dx, dz) || 1;
+      const escImp = this.obterEscalaEfetiva(e);
+      const offImp = Math.min(e.raioCorpo * 0.65, distImp * 0.4);
       resultados.push({
         uid: e.uid,
         tipo: e.def.id,
@@ -1353,6 +1361,9 @@ export class GerenciadorCriaturas {
         x: e.x,
         y: e.y + e.alturaCorpo * 0.5,
         z: e.z,
+        impactoX: e.x - (dx / distImp) * offImp,
+        impactoY: e.y + Math.max(0.4, e.alturaCorpo * escImp * 0.68),
+        impactoZ: e.z - (dz / distImp) * offImp,
         missaoId: e.missaoId,
       });
     }
@@ -1591,6 +1602,18 @@ export class GerenciadorCriaturas {
       }
       const reacaoFazendeiro = this.reagirAgressaoVacaFazendeiro(e);
 
+      const escGolpe = this.obterEscalaEfetiva(e);
+      const pontoImpacto = calcularPontoColisaoAtaque({
+        origem,
+        direcao,
+        alcance,
+        t: teste.t,
+        alvoX: e.x,
+        alvoY: e.y,
+        alvoZ: e.z,
+        alvoAltura: e.alturaCorpo * escGolpe,
+      });
+
       resultados.push({
         uid: e.uid,
         tipo: e.def.id,
@@ -1600,6 +1623,9 @@ export class GerenciadorCriaturas {
         x: e.x,
         y: e.y,
         z: e.z,
+        impactoX: pontoImpacto.x,
+        impactoY: pontoImpacto.y,
+        impactoZ: pontoImpacto.z,
         ehCriaturaMissao: e.ehCriaturaMissao,
         missaoId: e.missaoId,
         reacaoFazendeiro,
@@ -1684,6 +1710,15 @@ export class GerenciadorCriaturas {
     }
     const reacaoFazendeiro = this.reagirAgressaoVacaFazendeiro(melhor);
 
+    const escProj = this.obterEscalaEfetiva(melhor);
+    const altProj = Math.max(0.45, melhor.alturaCorpo * escProj);
+    const impX = posAnterior.x + (posAtual.x - posAnterior.x) * melhorT;
+    const impY = Math.max(
+      melhor.y + 0.15,
+      Math.min(melhor.y + altProj + 0.15, posAnterior.y + (posAtual.y - posAnterior.y) * melhorT),
+    );
+    const impZ = posAnterior.z + (posAtual.z - posAnterior.z) * melhorT;
+
     return {
       uid: melhor.uid,
       tipo: melhor.def.id,
@@ -1693,6 +1728,9 @@ export class GerenciadorCriaturas {
       x: melhor.x,
       y: melhor.y,
       z: melhor.z,
+      impactoX: impX,
+      impactoY: impY,
+      impactoZ: impZ,
       ehCriaturaMissao: melhor.ehCriaturaMissao,
       missaoId: melhor.missaoId,
       reacaoFazendeiro,
@@ -7649,7 +7687,8 @@ export class GerenciadorCriaturas {
         if ((e.cooldownAjudanteAtaque ?? 0) <= 0) {
           e.cooldownAjudanteAtaque = 0.92;
           e.tempoAtaqueAnim = 0.55;
-          alvoHostil.vida -= e.danoPet ?? 9;
+          const danoPet = e.danoPet ?? 9;
+          alvoHostil.vida -= danoPet;
           if (alvoHostil.vida <= 0) {
             alvoHostil.mortoPeloJogador = true;
           }
@@ -7660,6 +7699,27 @@ export class GerenciadorCriaturas {
           const kn = Math.hypot(kx, kz) || 1;
           alvoHostil.knockX = (kx / kn) * 5.2;
           alvoHostil.knockZ = (kz / kn) * 5.2;
+          if (
+            danoPet > 0 &&
+            Math.hypot(alvoHostil.x - ctx.jogadorX, alvoHostil.z - ctx.jogadorZ) <= 26
+          ) {
+            const escAlvo = this.obterEscalaEfetiva(alvoHostil);
+            ctx.onAcertoAliado?.({
+              uid: alvoHostil.uid,
+              tipo: alvoHostil.def.id,
+              nome: alvoHostil.def.nome,
+              dano: danoPet,
+              morreu: alvoHostil.vida <= 0,
+              x: alvoHostil.x,
+              y: alvoHostil.y,
+              z: alvoHostil.z,
+              impactoX: (e.x + alvoHostil.x) * 0.5,
+              impactoY: alvoHostil.y + Math.max(0.4, alvoHostil.alturaCorpo * escAlvo * 0.65),
+              impactoZ: (e.z + alvoHostil.z) * 0.5,
+              ehCriaturaMissao: alvoHostil.ehCriaturaMissao,
+              missaoId: alvoHostil.missaoId,
+            });
+          }
         }
         e.modoAnim = e.tempoAtaqueAnim > 0 ? 'atk' : 'idle';
       } else {

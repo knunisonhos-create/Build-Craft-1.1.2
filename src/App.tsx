@@ -171,6 +171,17 @@ import { BarraAcoes } from './ui/BarraAcoes';
 import { BarraEnergia } from './ui/BarraEnergia';
 import { BarraProgresso } from './ui/BarraProgresso';
 import { BarraVida } from './ui/BarraVida';
+import {
+  IndicadoresDanoHud,
+  type IndicadorDanoInimigo,
+  type IndicadorDanoJogador,
+} from './ui/IndicadoresDanoHud';
+import {
+  MAX_INDICADORES_DANO_INIMIGO,
+  MAX_INDICADORES_DANO_JOGADOR,
+  formatarTextoDano,
+} from './jogo/indicadoresDanoLogica';
+import type { ResultadoAtaque } from './render/gerenciadorCriaturas';
 import { MenuBau } from './ui/MenuBau';
 import { MenuLojaVila } from './ui/MenuLojaVila';
 import { comprarItemLoja, contarMoedas, ehNoiteVila, venderItemLoja } from './jogo/iaVilaLogica';
@@ -1281,6 +1292,9 @@ export default function App() {
     custo: 0,
   });
   const [flashDano, setFlashDano] = useState(false);
+  const [danosInimigos, setDanosInimigos] = useState<IndicadorDanoInimigo[]>([]);
+  const [danosJogador, setDanosJogador] = useState<IndicadorDanoJogador[]>([]);
+  const seqIndicadorDanoRef = useRef(1);
   const [mergulho, setMergulho] = useState<{ submerso: boolean; arSeg: number }>({
     submerso: false,
     arSeg: AR_MAX_SUBMERSO_SEG,
@@ -1332,6 +1346,64 @@ export default function App() {
       setAvisoHud(null);
       timerAvisoRef.current = null;
     }, ehAlertaCheia ? 3200 : 2400);
+  }, []);
+
+  const registrarDanoInimigosHud = useCallback((resultados: ReadonlyArray<ResultadoAtaque>) => {
+    const agora = performance.now();
+    const eng = engineRef.current;
+    const novos: IndicadorDanoInimigo[] = [];
+    for (let i = 0; i < resultados.length; i++) {
+      const r = resultados[i];
+      const texto = formatarTextoDano(r.dano);
+      if (!texto) continue;
+      const wx = r.impactoX ?? r.x;
+      const wy = r.impactoY ?? r.y + 0.85;
+      const wz = r.impactoZ ?? r.z;
+      const proj = eng?.projetarMundoParaTela(wx, wy, wz);
+      const sxInicial = proj && proj.naFrente ? proj.sx : window.innerWidth * 0.5;
+      const syInicial = proj && proj.naFrente ? proj.sy : window.innerHeight * 0.45;
+      const id = seqIndicadorDanoRef.current++;
+      const jitterX = ((id % 5) - 2) * 7;
+      novos.push({
+        id,
+        texto,
+        wx,
+        wy,
+        wz,
+        sxInicial,
+        syInicial,
+        jitterX,
+        criadoMs: agora,
+      });
+    }
+    if (novos.length === 0) return;
+    setDanosInimigos((prev) => [...prev, ...novos].slice(-MAX_INDICADORES_DANO_INIMIGO));
+  }, []);
+
+  const registrarDanoJogadorHud = useCallback((dano: number) => {
+    const texto = formatarTextoDano(dano);
+    if (!texto) return;
+    const id = seqIndicadorDanoRef.current++;
+    const jitterX = ((id % 3) - 1) * 8;
+    const novo: IndicadorDanoJogador = {
+      id,
+      texto,
+      jitterX,
+      criadoMs: performance.now(),
+    };
+    setDanosJogador((prev) => [...prev, novo].slice(-MAX_INDICADORES_DANO_JOGADOR));
+  }, []);
+
+  const expirarDanosInimigos = useCallback((ids: number[]) => {
+    if (ids.length === 0) return;
+    const remover = new Set(ids);
+    setDanosInimigos((prev) => prev.filter((item) => !remover.has(item.id)));
+  }, []);
+
+  const expirarDanosJogador = useCallback((ids: number[]) => {
+    if (ids.length === 0) return;
+    const remover = new Set(ids);
+    setDanosJogador((prev) => prev.filter((item) => !remover.has(item.id)));
   }, []);
 
   const desmontarCavaloAtual = useCallback(
@@ -2044,6 +2116,9 @@ export default function App() {
           ) {
             venenoRef.current = DURACAO_VENENO_SEG;
             setVenenoRestanteSeg(DURACAO_VENENO_SEG);
+          }
+          if (!vidaMortaRef.current && danoMitigado > 0 && fonte !== 'Afogamento') {
+            registrarDanoJogadorHud(danoMitigado);
           }
           setFlashDano(true);
           if (timerFlashRef.current !== null) {
@@ -2940,6 +3015,7 @@ export default function App() {
         },
         onAcertoCriatura: (resultados) => {
           if (resultados.length === 0) return;
+          registrarDanoInimigosHud(resultados);
           if (estadoMagiaRef.current.invisibilidadeSeg > 0) {
             setEstadoMagia((e) => ({ ...e, invisibilidadeSeg: 0 }));
             mostrarAvisoHud('Invisibilidade cancelada ao atacar!');
@@ -5665,6 +5741,8 @@ export default function App() {
     setMensagemSono(null);
     setModoConstrucao(false);
     setEsquivaAtivaSeg(0);
+    setDanosInimigos([]);
+    setDanosJogador([]);
     setMergulho({ submerso: false, arSeg: AR_MAX_SUBMERSO_SEG });
     origemGanchoRef.current = null;
     setSessao3DAtiva(false);
@@ -5676,6 +5754,8 @@ export default function App() {
     setInventario((prev) => ({ ...prev, fome: 100, sono: 100 }));
     setEnergiaFP(100);
     setEsquivaAtivaSeg(0);
+    setDanosInimigos([]);
+    setDanosJogador([]);
     setMergulho({ submerso: false, arSeg: AR_MAX_SUBMERSO_SEG });
     origemGanchoRef.current = null;
     setMapaExpandidoAberto(false);
@@ -6218,6 +6298,18 @@ export default function App() {
                 })}
               </div>
             )}
+
+          {!vida.morto && !dormindo && (
+            <IndicadoresDanoHud
+              danosInimigos={danosInimigos}
+              danosJogador={danosJogador}
+              projetarMundoParaTela={(x, y, z) =>
+                engineRef.current?.projetarMundoParaTela(x, y, z) ?? null
+              }
+              onExpirarInimigos={expirarDanosInimigos}
+              onExpirarJogador={expirarDanosJogador}
+            />
+          )}
 
           <BarraVida
             estado={vida}

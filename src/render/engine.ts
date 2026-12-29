@@ -266,6 +266,10 @@ import {
   type EstadoTensaoArco,
 } from './combateLogica';
 import {
+  converterNdcParaTela,
+  type ProjecaoTela,
+} from '../jogo/indicadoresDanoLogica';
+import {
   GerenciadorCriaturas,
   type InfoAmostraMundoCriatura,
   type ResultadoAtaque,
@@ -1176,6 +1180,7 @@ export class EngineIlha {
   private readonly tmpVisPonto = new THREE.Vector3();
   private readonly tmpVisDir = new THREE.Vector3();
   private readonly tmpVisProj = new THREE.Vector3();
+  private readonly tmpProjDanoVec = new THREE.Vector3();
   private readonly grupoCordaGancho = new THREE.Group();
   private meshCordaGancho: THREE.Mesh | null = null;
   private readonly grupoGanchoPonta = new THREE.Group();
@@ -3755,6 +3760,23 @@ export class EngineIlha {
   private aplicarDanoJogadorSeNaoImune(dano: number, fonte: string): void {
     if (this.cameraFP.estaImuneEsquiva()) return;
     this.callbacks.onDanoJogador?.(dano, fonte);
+  }
+
+  projetarMundoParaTela(x: number, y: number, z: number): ProjecaoTela | null {
+    if (!this.modoJogo) return null;
+    const dom = this.renderer.domElement;
+    const largura = dom.clientWidth || window.innerWidth;
+    const altura = dom.clientHeight || window.innerHeight;
+    if (largura <= 0 || altura <= 0) return null;
+    const cam = this.cameraFP.camera;
+    cam.updateMatrixWorld();
+    const v = this.tmpProjDanoVec.set(x, y, z).applyMatrix4(cam.matrixWorldInverse);
+    const camSpaceZ = v.z;
+    if (camSpaceZ >= -0.15) {
+      return converterNdcParaTela(0, 0, camSpaceZ, largura, altura);
+    }
+    v.applyMatrix4(cam.projectionMatrix);
+    return converterNdcParaTela(v.x, v.y, camSpaceZ, largura, altura);
   }
 
   private estaInimigoVisivelNaTela(
@@ -9313,6 +9335,9 @@ export class EngineIlha {
         resolverColisao: (x, z, footY, alt, raio) =>
           this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio),
         onDanoJogador: (d, f) => this.aplicarDanoJogadorSeNaoImune(d, f),
+        onAcertoAliado: (r) => {
+          if (r.dano > 0) this.callbacks.onAcertoCriatura?.([r]);
+        },
         buscarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.buscarTufoProximo(cx, cz, raio),
         arrancarGramaNaVila: (id) => this.coberturaGrama.coletarGrama(id),
         listarGramaNaVila: (cx, cz, raio) => this.coberturaGrama.listarTufosVivos(cx, cz, raio),
