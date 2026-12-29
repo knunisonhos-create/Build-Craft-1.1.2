@@ -24,6 +24,7 @@ export const FAMILIA_ROCHA = 6;
 export const FAMILIA_NEVE_GELO = 7;
 export const FAMILIA_TRILHA = 8;
 export const FAMILIA_MUSGO = 9;
+export const FAMILIA_GRAMA_SOMBRIA = 10;
 
 const DETALHES_ROCHA = new Set(['cascalho', 'pedras', 'rocha_veios', 'caverna', 'minerio', 'cristal', 'ruina']);
 const DETALHES_AREIA = new Set(['grao', 'areia_conchas', 'duna_ondas', 'sal', 'liso']);
@@ -64,6 +65,15 @@ export function familiaTerrenoTile(tIdx: number): number {
     return FAMILIA_AREIA;
   }
   if (DETALHES_LAMA.has(d) || id.includes('lama') || id === 'turfa' || id.includes('encharcada')) return FAMILIA_LAMA;
+  if (
+    id.includes('sombri') ||
+    id === 'humus_negro' ||
+    id === 'solo_raizes_negras' ||
+    id === 'samambaias_negras' ||
+    id === 'clareira_arvore_seca'
+  ) {
+    return FAMILIA_GRAMA_SOMBRIA;
+  }
   if (DETALHES_MUSGO.has(d)) return FAMILIA_MUSGO;
   if (
     id.includes('terra') ||

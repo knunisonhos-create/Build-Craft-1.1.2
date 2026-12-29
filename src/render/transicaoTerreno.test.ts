@@ -14,6 +14,9 @@ import {
 import {
   FAMILIA_AREIA,
   FAMILIA_GRAMA,
+  FAMILIA_GRAMA_SECA,
+  FAMILIA_GRAMA_SOMBRIA,
+  FAMILIA_LAMA,
   FAMILIA_NEVE_GELO,
   FAMILIA_ROCHA,
   FAMILIA_TERRA,
@@ -24,13 +27,29 @@ import {
 import { gerarChunk } from '../gen/geracao';
 import { PARAMETROS_PADRAO } from '../tipos';
 
-test('classifica famílias de terreno (gelo, grama, areia, terra, rocha)', () => {
+test('classifica famílias de terreno (gelo, grama, areia, terra, rocha, floresta sombria)', () => {
   assert.equal(familiaTerrenoTile(indiceTile('gelo_fino')), FAMILIA_NEVE_GELO);
   assert.equal(familiaTerrenoTile(indiceTile('neve_acumulada')), FAMILIA_NEVE_GELO);
   assert.equal(familiaTerrenoTile(indiceTile('grama_baixa')), FAMILIA_GRAMA);
   assert.equal(familiaTerrenoTile(indiceTile('areia_dourada')), FAMILIA_AREIA);
   assert.equal(familiaTerrenoTile(indiceTile('terra_comum')), FAMILIA_TERRA);
   assert.equal(familiaTerrenoTile(indiceTile('afloramento_rochoso')), FAMILIA_ROCHA);
+  for (const id of [
+    'bosque_sombrio',
+    'floresta_sombria_fechada',
+    'floresta_sombria_cipos',
+    'arbusto_sombrio',
+    'samambaias_negras',
+    'clareira_cogumelo_sombrio',
+    'musgo_sombrio',
+    'terra_negra_sombria',
+    'humus_negro',
+    'solo_raizes_negras',
+    'clareira_arvore_seca',
+  ]) {
+    assert.equal(familiaTerrenoTile(indiceTile(id)), FAMILIA_GRAMA_SOMBRIA, `${id} deve pertencer a FAMILIA_GRAMA_SOMBRIA`);
+  }
+  assert.equal(familiaTerrenoTile(indiceTile('lama_sombria')), FAMILIA_LAMA);
 });
 
 test('bordas entre terrenos diferentes geram faixa de transição dos dois lados (2 tiles)', () => {
@@ -48,6 +67,32 @@ test('bordas entre terrenos diferentes geram faixa de transição dos dois lados
   assert.ok(calcularTransicaoTile(indiceTile('areia_dourada'), [grama, -1, -1, -1]).lados !== 0);
   assert.ok(calcularTransicaoTile(indiceTile('terra_comum'), [-1, grama, -1, -1]).lados !== 0);
   assert.ok(calcularTransicaoTile(indiceTile('afloramento_rochoso'), [-1, -1, grama, -1]).lados !== 0);
+  // tiles da floresta sombria fazem transição suave com outras gramas, terra clara e grama seca
+  const sombrio = indiceTile('bosque_sombrio');
+  const gramaAlta = indiceTile('grama_alta');
+  const terra = indiceTile('terra_comum');
+  const seca = indiceTile('mato_alto_seco');
+  assert.equal(familiaTerrenoTile(seca), FAMILIA_GRAMA_SECA);
+  for (const idSombrio of [
+    'bosque_sombrio',
+    'floresta_sombria_fechada',
+    'floresta_sombria_cipos',
+    'arbusto_sombrio',
+    'samambaias_negras',
+    'humus_negro',
+    'solo_raizes_negras',
+    'terra_negra_sombria',
+    'clareira_arvore_seca',
+  ]) {
+    const idx = indiceTile(idSombrio);
+    assert.equal(calcularTransicaoTile(idx, [idx, grama, idx, idx]).lados, 2, `${idSombrio} -> grama_baixa`);
+    assert.equal(calcularTransicaoTile(grama, [grama, grama, grama, idx]).lados, 8, `grama_baixa -> ${idSombrio}`);
+    assert.equal(calcularTransicaoTile(idx, [gramaAlta, idx, idx, idx]).lados, 1, `${idSombrio} -> grama_alta`);
+    assert.equal(calcularTransicaoTile(idx, [idx, idx, terra, idx]).lados, 4, `${idSombrio} -> terra_comum`);
+    assert.equal(calcularTransicaoTile(idx, [idx, idx, idx, seca]).lados, 8, `${idSombrio} -> mato_alto_seco`);
+  }
+  // dois tiles internos da floresta sombria permanecem contínuos entre si
+  assert.equal(calcularTransicaoTile(sombrio, [sombrio, indiceTile('humus_negro'), sombrio, sombrio]).lados, 0);
   // o peso da mistura é maior junto à borda do vizinho
   assert.ok(pesoTransicaoLado(3, 0.05, 0.5) > pesoTransicaoLado(3, 0.95, 0.5));
 });
