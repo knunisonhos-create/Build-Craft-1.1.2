@@ -1146,7 +1146,7 @@ export class EngineIlha {
   private sinalCeu!: ControladorSinalCeu;
   private multDanoBencao = 1;
   private eventoNoturno: EstadoEventosNoturnos | null = null;
-  private testeFrentePlacaPendente = true;
+  private testeFrentePlacaPendente = false;
   private readonly peixes = new GerenciadorPeixes();
   private readonly boiaPesca = new BoiaPesca3D();
   private buffMinhocaAtivo = false;

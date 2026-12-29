@@ -120,6 +120,30 @@ test('vila principal inicia no tutorial fixo de 10 passos; vila secundária pula
   const pulado = pularTutorialMissaoEvento(res.estado, 'seed-tut', 0, 0);
   assert.equal(pulado.tutorialPasso, 2);
   assert.equal(pulado.missao?.tutorialPasso, 3);
+
+  // Concluir o último passo (10) já libera missão normal no mesmo dia
+  let quaseFim = pulado;
+  while ((quaseFim.missao?.tutorialPasso ?? 0) < PASSOS_TUTORIAL_VILA.length) {
+    quaseFim = pularTutorialMissaoEvento(quaseFim, 'seed-tut', 0, 0);
+  }
+  assert.equal(quaseFim.missao?.tutorialPasso, PASSOS_TUTORIAL_VILA.length);
+  const fimPronto: EstadoMissoesEvento = {
+    ...aceitarMissaoEvento(quaseFim),
+    status: 'pronta_entrega',
+  };
+  let invFim = criarEstadoInventarioInicial();
+  for (const req of fimPronto.missao!.requisitosTutorial ?? []) {
+    invFim = adicionarItemNaMochila(invFim, req.itemId, req.qtd).inv;
+  }
+  const posTut = resgatarRecompensaMissaoEvento(fimPronto, invFim, undefined, {
+    seed: 'seed-tut',
+    vilaMundoX: 0,
+    vilaMundoZ: 0,
+  });
+  assert.equal(posTut.ok, true);
+  assert.equal(posTut.estado.status, 'disponivel');
+  assert.ok(posTut.estado.missao);
+  assert.notEqual(posTut.estado.missao!.tipo, 'tutorial_vila');
 });
 
 test('apoio de material no tutorial quando bioma é escasso em madeira', () => {
@@ -235,12 +259,49 @@ test('ciclo completo construir_estacao, combate, venda, caça, item perdido e me
   assert.equal(registrarEstacaoConstruidaMissao(est, mEst.itemAlvo!, 200, 200, 10, 10).status, 'ativa');
   est = registrarEstacaoConstruidaMissao(est, mEst.itemAlvo!, 18, 14, 10, 10);
   assert.equal(est.status, 'pronta_entrega');
-  const rEst = resgatarRecompensaMissaoEvento(est, criarEstadoInventarioInicial());
+  const rEst = resgatarRecompensaMissaoEvento(est, criarEstadoInventarioInicial(), undefined, {
+    seed: 's-est',
+    vilaMundoX: 10,
+    vilaMundoZ: 10,
+  });
   assert.equal(rEst.ok, true);
+  assert.equal(rEst.estado.status, 'disponivel');
+  assert.ok(rEst.estado.missao);
+  assert.notEqual(rEst.estado.missao!.id, mEst.id);
+  assert.equal(deveMostrarExclamacaoNpc(rEst.estado), true);
 
-  const diaSeg = avancarTempoMissoesEvento(rEst.estado, 21, 9, 's-est', 10, 10);
+  // Concluir segunda missão no mesmo dia também gera imediatamente outra missão distinta
+  const proxAceita = aceitarMissaoEvento({
+    ...rEst.estado,
+    missao: { ...rEst.estado.missao!, progresso: rEst.estado.missao!.alvo },
+    status: 'disponivel',
+  });
+  const proxPronta: EstadoMissoesEvento = { ...proxAceita, status: 'pronta_entrega' };
+  const invRico = adicionarItemNaMochila(
+    adicionarItemNaMochila(criarEstadoInventarioInicial(), 'carne_crua', 20).inv,
+    'terra_seca',
+    20,
+  ).inv;
+  const rEst2 = resgatarRecompensaMissaoEvento(proxPronta, invRico, undefined, {
+    seed: 's-est',
+    vilaMundoX: 10,
+    vilaMundoZ: 10,
+  });
+  assert.equal(rEst2.ok, true);
+  assert.equal(rEst2.estado.status, 'disponivel');
+  assert.ok(rEst2.estado.missao);
+  assert.notEqual(rEst2.estado.missao!.id, rEst.estado.missao!.id);
+
+  // Apenas ao desistir a missão só volta no dia seguinte
+  const desDia = desistirMissaoEvento(aceitarMissaoEvento(rEst2.estado));
+  assert.equal(desDia.status, 'desistida_dia');
+  assert.equal(desDia.missao, null);
+  assert.equal(deveMostrarExclamacaoNpc(desDia), false);
+
+  const diaSeg = avancarTempoMissoesEvento(desDia, 21, 9, 's-est', 10, 10);
   assert.equal(diaSeg.novoDia, true);
   assert.equal(diaSeg.estado.status, 'disponivel');
+  assert.ok(diaSeg.estado.missao);
 
   // Combate
   for (const tipo of ['eliminar_goblins', 'eliminar_lobos'] as const) {

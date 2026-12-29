@@ -304,6 +304,7 @@ import {
   definirTarefaAjudante,
   registrarMorteAldeaoVila,
   sanitizarEstadoProgressoVilas,
+  seedMissaoParaVila,
   xpParaProximoNivelVila,
   xpRecompensaMissao,
   type EstadoProgressoVilas,
@@ -3698,10 +3699,9 @@ export default function App() {
             : { id: biomaSpawn?.id ?? 'floresta_temperada', nome: biomaSpawn?.nome ?? 'Novo Mundo' };
         biomaAtualRef.current = infoBioma;
         setBiomaAtual(infoBioma);
-        const horaInicioTeste = 20.0; // 20:00 — noite já ativa com Sinal no Céu
-        setHora(horaInicioTeste);
-        horaRef.current = horaInicioTeste;
-        engine.definirHora(horaInicioTeste);
+        setHora(HORA_INICIAL_JOGO);
+        horaRef.current = HORA_INICIAL_JOGO;
+        engine.definirHora(HORA_INICIAL_JOGO);
         engine.definirHorasDecorridasMundo(0);
         const mvNovo = Boolean(pendente.modoVoo);
         modoVooAtivoRef.current = mvNovo;
@@ -3771,7 +3771,7 @@ export default function App() {
         bencaosAnjoRef.current = bencaosNovas;
         setBencaosAnjo(bencaosNovas);
         engine.definirMultDanoBencao(1);
-        engine.definirTesteFrentePlacaAtivo(true);
+        engine.definirTesteFrentePlacaAtivo(false);
         setModalDormirAberto(false);
         setDormindoNaTenda(false);
         setGaiolaAberta(null);
@@ -3823,23 +3823,11 @@ export default function App() {
           z: posMundoFinalZ,
           yaw: yawFinal,
         });
-        const localSinalInicial = escolherLocalSinalCeu(
-          posMundoFinalX,
-          posMundoFinalZ,
-          (x, z) => engine.obterLocalSeguroSinalCeu(x, z),
-        );
-        const evNoturnoNovo: EstadoEventosNoturnos = {
-          noiteSorteada: 1,
-          evento: 'sinal_ceu',
-          estrelaMundoX: localSinalInicial.mundoX,
-          estrelaMundoZ: localSinalInicial.mundoZ,
-          direcaoTexto: localSinalInicial.direcaoTexto,
-          anjoReclamado: false,
-        };
+        const evNoturnoNovo = criarEstadoEventosNoturnosInicial();
         eventoNoturnoRef.current = evNoturnoNovo;
         setEventoNoturno(evNoturnoNovo);
         engine.definirEventoNoturno(evNoturnoNovo);
-        atualizarSinalCeuPosEstradasRef.current = true;
+        atualizarSinalCeuPosEstradasRef.current = false;
         const exploradosNovo = adicionarBiomaExplorado(
           [infoBioma.id],
           biomaSpawn?.id,
@@ -3890,7 +3878,7 @@ export default function App() {
           posX: spawnFinalX,
           posZ: spawnFinalZ,
           yaw: yawFinal,
-          horaDia: horaInicioTeste,
+          horaDia: HORA_INICIAL_JOGO,
           horasDecorridas: 0,
           energia: 100,
           atualizadoEm: Date.now(),
@@ -6506,8 +6494,16 @@ export default function App() {
                   }
                 }}
                 onPularTutorial={() => {
-                  const vPos = engineRef.current?.obterPosicaoVilaMundo() ?? { mundoX: 0, mundoZ: 0 };
-                  const seedM = ultimoParamsRef.current?.seed ?? 'mundo';
+                  const infoVilaD = engineRef.current
+                    ?.obterTodasVilasMapa()
+                    .find((v) => v.vilaId === vilaDialogoId);
+                  const vPos = infoVilaD
+                    ? { mundoX: infoVilaD.mundoX, mundoZ: infoVilaD.mundoZ }
+                    : (engineRef.current?.obterPosicaoVilaMundo() ?? { mundoX: 0, mundoZ: 0 });
+                  const seedM = seedMissaoParaVila(
+                    ultimoParamsRef.current?.seed ?? 'mundo',
+                    vilaDialogoId,
+                  );
                   const prox = pularTutorialMissaoEvento(
                     estadoMissaoDialogo,
                     seedM,
@@ -6538,7 +6534,34 @@ export default function App() {
                 }}
                 onResgatar={() => {
                   const nivelMissao = estadoMissaoDialogo.missao?.nivel ?? 1;
-                  const res = resgatarRecompensaMissaoEvento(estadoMissaoDialogo, inventarioRef.current);
+                  const infoVilaD = engineRef.current
+                    ?.obterTodasVilasMapa()
+                    .find((v) => v.vilaId === vilaDialogoId);
+                  const vPos = infoVilaD
+                    ? { mundoX: infoVilaD.mundoX, mundoZ: infoVilaD.mundoZ }
+                    : (engineRef.current?.obterPosicaoVilaMundo() ?? { mundoX: 0, mundoZ: 0 });
+                  const seedVila = seedMissaoParaVila(
+                    ultimoParamsRef.current?.seed ?? 'mundo',
+                    vilaDialogoId,
+                  );
+                  const contextoLocais = engineRef.current?.obterContextoLocaisMissoes(
+                    vPos.mundoX,
+                    vPos.mundoZ,
+                    contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
+                      Object.keys(forjasRef.current).length > 0,
+                  );
+                  const res = resgatarRecompensaMissaoEvento(
+                    estadoMissaoDialogo,
+                    inventarioRef.current,
+                    undefined,
+                    {
+                      seed: seedVila,
+                      vilaMundoX: vPos.mundoX,
+                      vilaMundoZ: vPos.mundoZ,
+                      parametros: ultimoParamsRef.current ?? undefined,
+                      contextoLocais,
+                    },
+                  );
                   if (!res.ok) {
                     tocarSfxUi('denied');
                     mostrarAvisoHud(res.motivo ?? 'Não foi possível entregar a missão.');
@@ -6633,7 +6656,13 @@ export default function App() {
                   }
                   tocarSfxUi('confirm');
                   setDialogoMissaoAberto(false);
-                  mostrarAvisoHud('+' + res.moedasPagas + ' Moedas!' + msgExtra);
+                  mostrarAvisoHud(
+                    '+' +
+                      res.moedasPagas +
+                      ' Moedas!' +
+                      msgExtra +
+                      (res.estado.missao ? ' Nova missão disponível!' : ''),
+                  );
                 }}
                 onDesistir={() => handleDesistirMissao(vilaDialogoId)}
                 onAbrirMapa={() => setMapaExpandidoAberto(true)}

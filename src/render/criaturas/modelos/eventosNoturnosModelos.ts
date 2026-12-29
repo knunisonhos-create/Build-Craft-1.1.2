@@ -352,20 +352,20 @@ export const criar_anjo: FabricaCriaturaHex = (cache, usarSombras) => {
     const v = n(7) + (x % 5 === 0 ? -10 : 0);
     if (y >= 29) return [226 + v, 184 + v, 60 + v * 0.5];
     return [246 + v, 244 + v, 238 + v];
-  });
+  }, 6, { emissive: 0x3b3526, emissiveIntensity: 0.34 });
   const gold = M(() => {
     const v = n(12);
     return [226 + v, 184 + v, 60 + v * 0.5];
-  });
+  }, 6, { emissive: 0x6b5214, emissiveIntensity: 0.35 });
   const halo = M(() => {
     const v = n(10);
     return [255, 224 + v, 110 + v];
-  }, 6, { emissive: 0xd9a31e, emissiveIntensity: 0.9 });
+  }, 6, { emissive: 0xffe066, emissiveIntensity: 1.35 });
   const wingM = M((x, y) => {
     const v = n(7);
     const l = x === 15 || x === 16 ? -34 : (x + y * 2) % 7 === 0 ? -12 : 0;
     return [248 + v + l, 248 + v + l, 252 + l];
-  }, 6, { side: T.DoubleSide, emissive: 0x3a3628, emissiveIntensity: 0.25 });
+  }, 6, { side: T.DoubleSide, emissive: 0x5c543e, emissiveIntensity: 0.42 });
   const eyeSide = M(() => [238 + n(6), 236 + n(6), 230]);
   const eyeCap = M((x, y) => {
     const dx = x - 16;

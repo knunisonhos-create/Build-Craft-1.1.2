@@ -84,6 +84,65 @@ function criarTexturaFeixeCelestial(): THREE.CanvasTexture {
   return tex;
 }
 
+function criarTexturaBlurAnjo(): THREE.CanvasTexture {
+  const size = 128;
+  const c = document.createElement('canvas');
+  c.width = size;
+  c.height = size;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    const m = size / 2;
+    const grad = ctx.createRadialGradient(m, m, 0, m, m, m);
+    grad.addColorStop(0.0, 'rgba(255, 252, 234, 0.94)');
+    grad.addColorStop(0.14, 'rgba(255, 246, 204, 0.74)');
+    grad.addColorStop(0.30, 'rgba(255, 236, 162, 0.46)');
+    grad.addColorStop(0.48, 'rgba(255, 224, 132, 0.22)');
+    grad.addColorStop(0.68, 'rgba(255, 214, 112, 0.08)');
+    grad.addColorStop(0.86, 'rgba(255, 205, 96, 0.018)');
+    grad.addColorStop(1.0, 'rgba(255, 200, 90, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, size, size);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function criarMaterialBlurFresnelAnjo(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0xffeaa8) },
+      uIntensity: { value: 0.44 },
+    },
+    vertexShader: `
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vNormalView = normalize(normalMatrix * normal);
+        vViewDir = normalize(-mvPos.xyz);
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      void main() {
+        float facing = clamp(dot(normalize(vNormalView), normalize(vViewDir)), 0.0, 1.0);
+        float blur = pow(facing, 2.5) * uIntensity;
+        gl_FragColor = vec4(uColor * blur, blur);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+    side: THREE.FrontSide,
+  });
+}
+
 export class ControladorSinalCeu {
   readonly grupo = new THREE.Group();
   private ativo = false;
@@ -97,10 +156,17 @@ export class ControladorSinalCeu {
 
   private readonly texEstrela: THREE.CanvasTexture;
   private readonly texFeixe: THREE.CanvasTexture;
+  private readonly texBlurAnjo: THREE.CanvasTexture;
   private readonly spriteEstrela: THREE.Sprite;
   private readonly matEstrela: THREE.SpriteMaterial;
   private readonly meshFeixe: THREE.Mesh;
   private readonly matFeixe: THREE.MeshBasicMaterial;
+  private readonly spriteBlurAnjoExterno: THREE.Sprite;
+  private readonly matBlurAnjoExterno: THREE.SpriteMaterial;
+  private readonly spriteBlurAnjoInterno: THREE.Sprite;
+  private readonly matBlurAnjoInterno: THREE.SpriteMaterial;
+  private readonly meshBlurAnjo: THREE.Mesh;
+  private readonly matBlurShaderAnjo: THREE.ShaderMaterial;
   private readonly meshHitAnjo: THREE.Mesh;
   private readonly matHitAnjo: THREE.MeshBasicMaterial;
   private readonly cacheAnjo: CacheMateriaisEspecie;
@@ -142,6 +208,45 @@ export class ControladorSinalCeu {
     this.meshFeixe.renderOrder = 1;
     this.meshFeixe.frustumCulled = false;
     this.grupo.add(this.meshFeixe);
+
+    this.texBlurAnjo = criarTexturaBlurAnjo();
+    this.matBlurAnjoExterno = new THREE.SpriteMaterial({
+      map: this.texBlurAnjo,
+      color: 0xffeaa8,
+      transparent: true,
+      opacity: 0.44,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: true,
+    });
+    this.spriteBlurAnjoExterno = new THREE.Sprite(this.matBlurAnjoExterno);
+    this.spriteBlurAnjoExterno.scale.set(6.8, 7.6, 1);
+    this.spriteBlurAnjoExterno.renderOrder = 2;
+    this.spriteBlurAnjoExterno.visible = false;
+    this.grupo.add(this.spriteBlurAnjoExterno);
+
+    this.matBlurAnjoInterno = new THREE.SpriteMaterial({
+      map: this.texBlurAnjo,
+      color: 0xfff8dc,
+      transparent: true,
+      opacity: 0.58,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: true,
+    });
+    this.spriteBlurAnjoInterno = new THREE.Sprite(this.matBlurAnjoInterno);
+    this.spriteBlurAnjoInterno.scale.set(3.6, 4.1, 1);
+    this.spriteBlurAnjoInterno.renderOrder = 4;
+    this.spriteBlurAnjoInterno.visible = false;
+    this.grupo.add(this.spriteBlurAnjoInterno);
+
+    const geoBlurEsfera = new THREE.SphereGeometry(1.5, 14, 10);
+    this.matBlurShaderAnjo = criarMaterialBlurFresnelAnjo();
+    this.meshBlurAnjo = new THREE.Mesh(geoBlurEsfera, this.matBlurShaderAnjo);
+    this.meshBlurAnjo.scale.set(1.38, 1.58, 1.18);
+    this.meshBlurAnjo.renderOrder = 3;
+    this.meshBlurAnjo.visible = false;
+    this.grupo.add(this.meshBlurAnjo);
 
     const geoHit = new THREE.CylinderGeometry(1.15, 1.15, 2.8, 6);
     this.matHitAnjo = new THREE.MeshBasicMaterial({
@@ -253,7 +358,8 @@ export class ControladorSinalCeu {
 
       this.garantirModeloAnjo(usarSombras);
       if (this.anjoInst) {
-        this.anjoInst.root.visible = this.ySoloResolvido || dist < 110;
+        const anjoVisivel = this.ySoloResolvido || dist < 110;
+        this.anjoInst.root.visible = anjoVisivel;
         const yAnjo = this.ySolo + 0.55;
         this.anjoInst.root.position.set(this.cenaX, yAnjo, this.cenaZ);
         if (dist < 45) {
@@ -263,9 +369,34 @@ export class ControladorSinalCeu {
         }
         this.anjoInst.atualizar(tempo, 'fly');
         this.meshHitAnjo.position.set(this.cenaX, yAnjo + 1.4, this.cenaZ);
+
+        const respBlur = 0.94 + Math.sin(tempo * 2.1) * 0.08;
+        const yCentroBlur = yAnjo + 1.55 + Math.sin(tempo * 1.8) * 0.12;
+        this.spriteBlurAnjoExterno.visible = anjoVisivel;
+        this.spriteBlurAnjoInterno.visible = anjoVisivel;
+        this.meshBlurAnjo.visible = anjoVisivel;
+        if (anjoVisivel) {
+          this.spriteBlurAnjoExterno.position.set(this.cenaX, yCentroBlur, this.cenaZ);
+          this.spriteBlurAnjoExterno.scale.set(6.8 * respBlur, 7.6 * respBlur, 1);
+          this.matBlurAnjoExterno.opacity = 0.40 + Math.sin(tempo * 2.4) * 0.07;
+
+          this.spriteBlurAnjoInterno.position.set(this.cenaX, yCentroBlur + 0.08, this.cenaZ);
+          this.spriteBlurAnjoInterno.scale.set(3.6 * respBlur, 4.1 * respBlur, 1);
+          this.matBlurAnjoInterno.opacity = 0.54 + Math.sin(tempo * 3.0) * 0.09;
+
+          this.meshBlurAnjo.position.set(this.cenaX, yCentroBlur, this.cenaZ);
+          this.matBlurShaderAnjo.uniforms.uIntensity.value = 0.42 + Math.sin(tempo * 2.6) * 0.07;
+        }
+      } else {
+        this.spriteBlurAnjoExterno.visible = false;
+        this.spriteBlurAnjoInterno.visible = false;
+        this.meshBlurAnjo.visible = false;
       }
     } else {
       this.meshFeixe.visible = false;
+      this.spriteBlurAnjoExterno.visible = false;
+      this.spriteBlurAnjoInterno.visible = false;
+      this.meshBlurAnjo.visible = false;
       if (this.anjoInst) {
         this.anjoInst.root.visible = false;
       }
@@ -279,6 +410,13 @@ export class ControladorSinalCeu {
     this.meshFeixe.geometry.dispose();
     this.matFeixe.dispose();
     this.texFeixe.dispose();
+    this.spriteBlurAnjoExterno.geometry.dispose();
+    this.matBlurAnjoExterno.dispose();
+    this.spriteBlurAnjoInterno.geometry.dispose();
+    this.matBlurAnjoInterno.dispose();
+    this.texBlurAnjo.dispose();
+    this.meshBlurAnjo.geometry.dispose();
+    this.matBlurShaderAnjo.dispose();
     this.meshHitAnjo.geometry.dispose();
     this.matHitAnjo.dispose();
     if (this.anjoInst) {

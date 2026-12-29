@@ -284,6 +284,8 @@ export interface EstadoMissoesEvento {
   /** Resultado cacheado do escaneamento de biomas ao redor da vila. */
   scanBiomas?: ScanBiomasVila | null;
   outraVila?: DadosOutraVila | null;
+  /** Contador de missões concluídas/geradas no mesmo dia para variar semente e IDs. */
+  sequenciaDia?: number;
 }
 
 export interface ResultadoLocalOutraVila {
@@ -1286,6 +1288,7 @@ export interface OpcoesGerarMissao {
   contextoLocais?: ContextoLocaisEspeciaisMissao;
   ehVilaPrincipal?: boolean;
   tutorialPasso?: number;
+  sequenciaDia?: number;
 }
 
 /**
@@ -1306,7 +1309,9 @@ export function gerarMissaoEventoParaDia(
   tipoForcado?: TipoMissaoEvento,
   extras?: Omit<OpcoesGerarMissao, 'ultimoTipo' | 'parametros' | 'outraVilaExistente' | 'tipoForcado'>,
 ): { missao: MissaoEvento; outraVilaGerada?: DadosOutraVila; scanBiomas: ScanBiomasVila } {
-  const rng = mulberry32(hashSeed(seed + '::missao-evento::dia-' + diaAtual));
+  const seqDia = Math.max(0, Math.floor(extras?.sequenciaDia ?? 0));
+  const sufixoSeq = seqDia > 0 ? '::seq-' + seqDia : '';
+  const rng = mulberry32(hashSeed(seed + '::missao-evento::dia-' + diaAtual + sufixoSeq));
   const scan = garantirScanBiomas(parametros, vilaMundoX, vilaMundoZ, extras?.scanBiomas);
   const biomaVila = scan.biomaVila;
   const nomeBiomaVila = scan.nomeBiomaVila;
@@ -1376,7 +1381,7 @@ export function gerarMissaoEventoParaDia(
     }
   }
 
-  const id = 'evento-d' + diaAtual + '-' + tipo;
+  const id = 'evento-d' + diaAtual + '-' + tipo + (seqDia > 0 ? '-s' + seqDia : '');
 
   // ======== TUTORIAL FORÇADO ========
   if (tipo === 'tutorial_vila') {
@@ -1389,7 +1394,7 @@ export function gerarMissaoEventoParaDia(
 
   // ======== NÍVEL 1 ========
   if (tipo === 'coletar_argila_rio') {
-    const loc = escolherLocalBeiraRioNoMundo(parametros, vilaMundoX, vilaMundoZ, 16, 128, 'dia-' + diaAtual + '-argila-rio');
+    const loc = escolherLocalBeiraRioNoMundo(parametros, vilaMundoX, vilaMundoZ, 16, 128, 'dia-' + diaAtual + '-argila-rio' + sufixoSeq);
     return {
       scanBiomas: scan,
       missao: {
@@ -1437,7 +1442,7 @@ export function gerarMissaoEventoParaDia(
   if (tipo === 'eliminar_goblins' || tipo === 'eliminar_lobos') {
     const criatura: TipoCriatura = tipo === 'eliminar_goblins' ? 'goblin' : 'lobo';
     const qtd = rng() < 0.5 ? 3 : 4;
-    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 45, 85, 'dia-' + diaAtual + '-' + criatura, 4);
+    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 45, 85, 'dia-' + diaAtual + '-' + criatura + sufixoSeq, 4);
     const ehGoblin = criatura === 'goblin';
     return {
       scanBiomas: scan,
@@ -1471,7 +1476,7 @@ export function gerarMissaoEventoParaDia(
   if (tipo === 'vender_loja') {
     const permitidos = VENDAS_LOJA_NIVEL_1.filter((v) => itemColetaExisteNoBioma(v.itemId, biomaVila));
     const v = escolherItem(permitidos.length > 0 ? permitidos : [VENDAS_LOJA_NIVEL_1[3]], rng);
-    const loc = escolherLocalRecursoNoMundo(parametros, v.itemId, vilaMundoX, vilaMundoZ, 'dia-' + diaAtual + '-recurso-' + v.itemId);
+    const loc = escolherLocalRecursoNoMundo(parametros, v.itemId, vilaMundoX, vilaMundoZ, 'dia-' + diaAtual + '-recurso-' + v.itemId + sufixoSeq);
     return {
       scanBiomas: scan,
       missao: {
@@ -1498,8 +1503,8 @@ export function gerarMissaoEventoParaDia(
     const cands = CACADAS_CARNE_NIVEL_1.filter((c) => animaisBioma.includes(c.criaturaAlvo));
     const c = escolherItem(cands.length > 0 ? cands : [CACADAS_CARNE_NIVEL_1[1]], rng);
     const nomeCap = c.animal.charAt(0).toUpperCase() + c.animal.slice(1);
-    const locExato = escolherLocalNoBioma(parametros, vilaMundoX, vilaMundoZ, 48, 92, biomaVila, 'dia-' + diaAtual + '-cacada-' + c.animal, 4);
-    const loc = locExato ?? escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 48, 92, 'dia-' + diaAtual + '-cacada-' + c.animal, 4);
+    const locExato = escolherLocalNoBioma(parametros, vilaMundoX, vilaMundoZ, 48, 92, biomaVila, 'dia-' + diaAtual + '-cacada-' + c.animal + sufixoSeq, 4);
+    const loc = locExato ?? escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 48, 92, 'dia-' + diaAtual + '-cacada-' + c.animal + sufixoSeq, 4);
     return {
       scanBiomas: scan,
       missao: {
@@ -1534,8 +1539,8 @@ export function gerarMissaoEventoParaDia(
     const qtd = tipo === 'rastros_trilha' ? 3 + Math.floor(rng() * 3) : 4;
     const solicitante = escolherItem(SOLICITANTES_HISTORIA, rng);
     const motivo = escolherItem(tipo === 'rastros_trilha' ? MOTIVOS_RASTROS_TRILHA : MOTIVOS_NINHO, rng);
-    const locExato = escolherLocalNoBioma(parametros, vilaMundoX, vilaMundoZ, 82, 148, biomaVila, 'dia-' + diaAtual + '-' + tipo + '-' + criatura, 4);
-    const loc = locExato ?? escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 82, 148, 'dia-' + diaAtual + '-' + tipo, 4);
+    const locExato = escolherLocalNoBioma(parametros, vilaMundoX, vilaMundoZ, 82, 148, biomaVila, 'dia-' + diaAtual + '-' + tipo + '-' + criatura + sufixoSeq, 4);
+    const loc = locExato ?? escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 82, 148, 'dia-' + diaAtual + '-' + tipo + sufixoSeq, 4);
 
     return {
       scanBiomas: scan,
@@ -1672,7 +1677,7 @@ export function gerarMissaoEventoParaDia(
   }
 
   if (tipo === 'herbalista_perdido') {
-    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 88, 155, 'dia-' + diaAtual + '-herbalista', 4);
+    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 88, 155, 'dia-' + diaAtual + '-herbalista' + sufixoSeq, 4);
     const nomeNpc = 'Lívia, a herbalista';
     return {
       scanBiomas: scan,
@@ -1706,7 +1711,7 @@ export function gerarMissaoEventoParaDia(
 
   if (tipo === 'caravana_pequena') {
     const outraVila = obterOutraVilaOuGerar(outraVilaExistente, parametros, vilaMundoX, vilaMundoZ, diaAtual, rng);
-    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 18, 28, 'dia-' + diaAtual + '-mercador-saida', 3);
+    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 18, 28, 'dia-' + diaAtual + '-mercador-saida' + sufixoSeq, 3);
     const nomeNpc = 'Mário, o mercador';
     return {
       outraVilaGerada: outraVila,
@@ -1742,7 +1747,7 @@ export function gerarMissaoEventoParaDia(
 
   if (tipo === 'eliminar_monstros_fortes') {
     const m = escolherItem(MONSTROS_FORTES_NIVEL_2, rng);
-    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 82, 138, 'dia-' + diaAtual + '-monstro-forte', 5);
+    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 82, 138, 'dia-' + diaAtual + '-monstro-forte' + sufixoSeq, 5);
     return {
       scanBiomas: scan,
       missao: {
@@ -1766,7 +1771,7 @@ export function gerarMissaoEventoParaDia(
 
   if (tipo === 'item_perdido') {
     const item = escolherItem(ITENS_PERDIDOS_NIVEL_2, rng);
-    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 145, 215, 'dia-' + diaAtual + '-item-perdido', 4);
+    const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 145, 215, 'dia-' + diaAtual + '-item-perdido' + sufixoSeq, 4);
     return {
       scanBiomas: scan,
       missao: {
@@ -1883,13 +1888,13 @@ export function gerarMissaoEventoParaDia(
     }
 
     const spec = CHEFES_NIVEL_3[specIdx] ?? CHEFES_NIVEL_3[3];
-    const locExato = escolherLocalNoBioma(parametros, vilaMundoX, vilaMundoZ, 200, 320, biomaAlvoId, 'dia-' + diaAtual + '-chefe-' + spec.criatura, 5);
+    const locExato = escolherLocalNoBioma(parametros, vilaMundoX, vilaMundoZ, 200, 320, biomaAlvoId, 'dia-' + diaAtual + '-chefe-' + spec.criatura + sufixoSeq, 5);
     const distRef = Math.hypot(refX - vilaMundoX, refZ - vilaMundoZ);
     const loc =
       locExato ??
       (distRef >= 200
         ? { mundoX: refX, mundoZ: refZ, alturaBase: 1.5 }
-        : escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 205, 310, 'dia-' + diaAtual + '-chefe', 5));
+        : escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 205, 310, 'dia-' + diaAtual + '-chefe' + sufixoSeq, 5));
 
     return {
       scanBiomas: scan,
@@ -2328,14 +2333,23 @@ export function atualizarPosicaoEscoltaMissao(
   };
 }
 
+export interface OpcoesProximaMissao {
+  seed?: string;
+  vilaMundoX?: number;
+  vilaMundoZ?: number;
+  parametros?: ParametrosGeracao;
+  contextoLocais?: ContextoLocaisEspeciaisMissao;
+}
+
 /**
  * Conclui a missão ao falar novamente com o NPC, consome itens exigidos, paga moedas
- * e avança o tutorial (se for tutorial_vila) ou encerra o '!' até o dia seguinte.
+ * e imediatamente deixa uma nova missão disponível (somente desistir espera o dia seguinte).
  */
 export function resgatarRecompensaMissaoEvento(
   estado: EstadoMissoesEvento,
   inventario: EstadoInventario,
   estacoesPresentes?: ReadonlySet<TipoItemId>,
+  opcoesProxima?: OpcoesProximaMissao,
 ): {
   ok: boolean;
   motivo?: string;
@@ -2411,6 +2425,7 @@ export function resgatarRecompensaMissaoEvento(
   }
 
   const ultimos = registrarModeloRecente(estado.ultimosModelos, estado.missao.modeloId);
+  const proxSeq = Math.max(0, Math.floor(estado.sequenciaDia ?? 0)) + 1;
 
   // No tutorial fixo da vila principal, já avança imediatamente para o próximo passo!
   if (estado.missao.tipo === 'tutorial_vila') {
@@ -2425,35 +2440,79 @@ export function resgatarRecompensaMissaoEvento(
           tutorialPasso: proxPasso,
           ultimoTipo: 'tutorial_vila',
           ultimosModelos: ultimos,
+          sequenciaDia: proxSeq,
           missao: criarMissaoTutorialPasso(proxPasso, estado.diaAtual, biomaVila),
         },
         inv: add.inv,
         moedasPagas: add.adicionados,
       };
     }
+    const geradaPosTut = gerarMissaoEventoParaDia(
+      estado.diaAtual,
+      opcoesProxima?.seed ?? 'mundo',
+      opcoesProxima?.vilaMundoX ?? 0,
+      opcoesProxima?.vilaMundoZ ?? 0,
+      'tutorial_vila',
+      opcoesProxima?.parametros,
+      estado.outraVila,
+      undefined,
+      {
+        scanBiomas: estado.scanBiomas,
+        contextoLocais: opcoesProxima?.contextoLocais,
+        ehVilaPrincipal: false,
+        tutorialPasso: proxPasso,
+        ultimosModelos: ultimos,
+        sequenciaDia: proxSeq,
+      },
+    );
     return {
       ok: true,
       estado: {
         ...estado,
-        status: 'concluida_dia',
+        status: 'disponivel',
         tutorialPasso: proxPasso,
         ultimoTipo: 'tutorial_vila',
         ultimosModelos: ultimos,
-        missao: null,
+        sequenciaDia: proxSeq,
+        missao: geradaPosTut.missao,
+        scanBiomas: geradaPosTut.scanBiomas,
+        outraVila: geradaPosTut.outraVilaGerada ?? estado.outraVila ?? null,
       },
       inv: add.inv,
       moedasPagas: add.adicionados,
     };
   }
 
+  // Qualquer outra missão concluída já gera a próxima missão imediatamente disponível!
+  const geradaProx = gerarMissaoEventoParaDia(
+    estado.diaAtual,
+    opcoesProxima?.seed ?? 'mundo',
+    opcoesProxima?.vilaMundoX ?? 0,
+    opcoesProxima?.vilaMundoZ ?? 0,
+    estado.missao.tipo,
+    opcoesProxima?.parametros,
+    estado.outraVila,
+    undefined,
+    {
+      scanBiomas: estado.scanBiomas,
+      contextoLocais: opcoesProxima?.contextoLocais,
+      ehVilaPrincipal: false,
+      tutorialPasso: estado.tutorialPasso,
+      ultimosModelos: ultimos,
+      sequenciaDia: proxSeq,
+    },
+  );
   return {
     ok: true,
     estado: {
       ...estado,
-      status: 'concluida_dia',
+      status: 'disponivel',
       ultimoTipo: estado.missao.tipo,
       ultimosModelos: ultimos,
-      missao: null,
+      sequenciaDia: proxSeq,
+      missao: geradaProx.missao,
+      scanBiomas: geradaProx.scanBiomas,
+      outraVila: geradaProx.outraVilaGerada ?? estado.outraVila ?? null,
     },
     inv: add.inv,
     moedasPagas: add.adicionados,
@@ -2513,6 +2572,7 @@ export function avancarTempoMissoesEvento(
       contextoLocais,
       ehVilaPrincipal: estado.ehVilaPrincipal,
       tutorialPasso: estado.tutorialPasso,
+      sequenciaDia: 0,
     },
   );
 
@@ -2522,6 +2582,7 @@ export function avancarTempoMissoesEvento(
       diaAtual: novoDiaAtual,
       horasAcumuladas,
       status: 'disponivel',
+      sequenciaDia: 0,
       missao,
       scanBiomas,
       outraVila: outraVilaGerada ?? estado.outraVila ?? null,
@@ -2610,5 +2671,9 @@ export function sanitizarEstadoMissoesEvento(raw: unknown): EstadoMissoesEvento 
       typeof r.outraVila.mundoZ === 'number'
         ? r.outraVila
         : null,
+    sequenciaDia:
+      typeof r.sequenciaDia === 'number' && Number.isFinite(r.sequenciaDia)
+        ? Math.max(0, Math.floor(r.sequenciaDia))
+        : undefined,
   };
 }
