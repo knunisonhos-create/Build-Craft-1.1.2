@@ -27,12 +27,16 @@ export function BarraEnergia({
     fome: fomeClamped,
     sono: sonoClamped,
   });
-  const limite = Math.max(
-    0,
-    Math.min(100, maxEnergia !== undefined ? Math.min(maxEnergia, limiteCalculado) : limiteCalculado),
-  );
+  const limiteBase = Math.max(0, Math.min(100, limiteCalculado));
+  const bonusExtra = maxEnergia !== undefined ? Math.max(0, maxEnergia - 100) : 0;
+  const limite =
+    maxEnergia !== undefined
+      ? Math.max(0, Math.min(maxEnergia, limiteBase + bonusExtra))
+      : limiteBase;
   const travada = limite <= 0.001;
   const valor = travada ? 0 : Math.max(0, Math.min(limite, energia));
+  const escalaBarra = Math.max(100, maxEnergia ?? 100);
+  const valorPct = Math.max(0, Math.min(100, (valor / escalaBarra) * 100));
 
   const corEnergia = travada
     ? 'bg-orange-600'
@@ -103,7 +107,7 @@ export function BarraEnergia({
       <div className="relative h-2.5 w-56 overflow-hidden rounded-full border border-white/25 bg-slate-950/85 shadow-lg">
         <div
           className={'h-full transition-[width,background-color] duration-75 ' + corEnergia}
-          style={{ width: valor + '%' }}
+          style={{ width: valorPct + '%' }}
         />
         {penalidadeLaranjaPct > 0.2 && (
           <div

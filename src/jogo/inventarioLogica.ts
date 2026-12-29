@@ -204,6 +204,7 @@ export type TipoItemId =
   | 'encantamento_guardiao'
   | 'encantamento_sombrio'
   | 'pedra_lua'
+  | 'fragmento_lua_sangue'
   | 'olho_vidro'
   | 'escama'
   | 'amora_dourada'
@@ -1437,6 +1438,18 @@ export const CATALOGO_ITENS: Record<TipoItemId, DefinicaoItem> = {
     cor: '#cbd5e1',
     material: 'Cristal',
     descricao: 'Gema prateada de brilho noturno usada para forjar o Colar lunar de prata.',
+  },
+  fragmento_lua_sangue: {
+    id: 'fragmento_lua_sangue',
+    nome: 'Fragmento da Lua de Sangue',
+    categoria: 'recurso',
+    categoriaEconomia: 'minerio',
+    valorBase: 65,
+    peso: 0.25,
+    maxStack: 99,
+    cor: '#dc2626',
+    material: 'Cristal',
+    descricao: 'Fragmento carmesim deixado por diabretes na Lua Sangrenta. Usado na fabricação do portal para o submundo.',
   },
   olho_vidro: {
     id: 'olho_vidro',

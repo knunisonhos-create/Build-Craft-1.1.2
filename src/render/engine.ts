@@ -125,6 +125,8 @@ import {
 import {
   criarIndiceZonasPerigo,
   gerarZonasPerigoComRelatorio,
+  listarPlacasProximas,
+  obterZonaPerigoNoPonto,
   type PlacaZonaPerigo,
 } from '../jogo/zonasPerigoLogica';
 import { GerenciadorPlacasPerigo } from './placasZonasPerigo';
@@ -286,7 +288,9 @@ import { StreamingMundo, type TelemetriaStreaming } from './streamingMundo';
 import {
   calcularRaioPequenosEColetaveisChunks,
   limitarRaioChunks,
+  limitarRaioPreModeloChunks,
   RAIO_CHUNKS_PADRAO,
+  RAIO_PRE_MODELO_PADRAO,
 } from './otimizacaoDinamicaLogica';
 import {
   MAX_POINT_LIGHTS_MUNDO,
@@ -321,6 +325,11 @@ import {
   type MissaoEvento,
   type StatusMissaoEvento,
 } from '../jogo/missoesEventoLogica';
+import {
+  ehNoiteEvento,
+  type EstadoEventosNoturnos,
+} from '../jogo/eventosNoturnosLogica';
+import { ControladorSinalCeu } from './sinalCeu';
 import { RAIO_PLANO_VILA, RAIO_PLANO_ACAMPAMENTO, alturaNaLaje } from '../jogo/iaVilaLogica';
 import {
   ErroInicializacaoWebGL,
@@ -391,6 +400,7 @@ export type AlvoMiraFP =
   | { tipo: 'npc_ajudante'; vilaId: string; ajudanteId: string }
   | { tipo: 'npc_agricultor'; vilaId: string }
   | { tipo: 'npc_necromante'; casaId: string }
+  | { tipo: 'anjo_sinal_ceu' }
   | { tipo: 'cultura_vila'; vilaId: string; plantacaoId: string; celulaIdx: number; cultura: TipoItemId }
   | { tipo: 'cultura_selvagem'; key: string; cultura: TipoItemId }
   | { tipo: 'item_perdido_missao'; nome: string }
@@ -485,6 +495,7 @@ export interface CallbacksEngine {
   onColetarItemPerdidoMissao?: () => void;
   onLerPlacaPerigo?: (placa: PlacaZonaPerigo) => void;
   onColetarEsqueletoPerigo?: (placa: PlacaZonaPerigo) => boolean;
+  onInteragirAnjo?: () => void;
   onVerificarEspacoNodo?: (drops: DropColeta[]) => boolean;
   onColetarDropsNodo?: (drops: DropColeta[], nomeNodo: string) => void;
   onAvisoColeta?: (mensagem: string) => void;
@@ -1132,6 +1143,10 @@ export class EngineIlha {
   private readonly criaturas = new GerenciadorCriaturas();
   private readonly placasPerigo = new GerenciadorPlacasPerigo();
   private readonly pontesEstrada = new GerenciadorPontesEstrada();
+  private sinalCeu!: ControladorSinalCeu;
+  private multDanoBencao = 1;
+  private eventoNoturno: EstadoEventosNoturnos | null = null;
+  private testeFrentePlacaPendente = true;
   private readonly peixes = new GerenciadorPeixes();
   private readonly boiaPesca = new BoiaPesca3D();
   private buffMinhocaAtivo = false;
@@ -1223,6 +1238,7 @@ export class EngineIlha {
   private offsetCenaX = 0;
   private offsetCenaZ = 0;
   private raioRenderAtual = RAIO_CHUNKS_PADRAO;
+  private raioPreModeloAtual = RAIO_PRE_MODELO_PADRAO;
   private uploadsPorFrameBase = 2;
   private adaptadorGpu: EstadoAdaptadorGpu = criarEstadoAdaptadorGpu();
   private ultimaShadowUpdateMs = -1;
@@ -1413,6 +1429,7 @@ export class EngineIlha {
     this.scene.add(this.criaturas.grupo);
     this.scene.add(this.placasPerigo.grupo);
     this.scene.add(this.pontesEstrada.grupo);
+    this.sinalCeu = new ControladorSinalCeu(this.scene);
     this.scene.add(this.peixes.grupo);
     this.scene.add(this.boiaPesca.grupo);
     this.scene.add(this.projeteis.grupo);
@@ -1531,6 +1548,8 @@ export class EngineIlha {
         },
         onObterTopoObjeto3D: (x, z, footY, raioJogador) =>
           this.colisaoProps.obterTopoSobPonto(x, z, footY, raioJogador),
+        onAvaliarSobrePonte: (x, z, footY, raioJogador) =>
+          this.colisaoProps.estaSobrePonte(x, z, footY, raioJogador),
         onConsultarEscadaParede: (x, footY, z, dirFrenteX, dirFrenteZ) =>
           this.construcao.consultarEscadaParaSubida(x, footY, z, dirFrenteX, dirFrenteZ),
         onEnergiaChange: (energia) => this.callbacksFP?.onEnergiaChange?.(energia),
@@ -2126,7 +2145,12 @@ export class EngineIlha {
   private aplicarRaioStreamingEfetivo(raioChunks: number, uploadsPorFrame: number): void {
     this.raioRenderAtual = limitarRaioChunks(raioChunks);
     const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
-    this.streaming.definirParametrosStreaming(this.raioRenderAtual, uploadsPorFrame, usarSombras);
+    this.streaming.definirParametrosStreaming(
+      this.raioRenderAtual,
+      uploadsPorFrame,
+      usarSombras,
+      this.raioPreModeloAtual,
+    );
     if (this.modoJogo) {
       const raioEfetivo = calcularRaioRenderEfetivo(this.raioRenderAtual, this.otimizacaoVooAtiva);
       this.ceu.definirAlcanceFogChunks(raioEfetivo, this.otimizacaoVooAtiva);
@@ -2158,8 +2182,15 @@ export class EngineIlha {
     }
   }
 
-  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number): void {
+  definirParametrosStreaming(
+    raioRenderChunks: number,
+    uploadsPorFrame: number,
+    raioPreModeloChunks?: number,
+  ): void {
     this.uploadsPorFrameBase = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
+    if (raioPreModeloChunks !== undefined) {
+      this.raioPreModeloAtual = limitarRaioPreModeloChunks(raioPreModeloChunks);
+    }
     const raioLimitado = limitarRaioChunks(raioRenderChunks);
     this.aplicarRaioStreamingEfetivo(raioLimitado, this.uploadsPorFrameBase);
   }
@@ -2597,7 +2628,8 @@ export class EngineIlha {
     const multBaseArco =
       (this.bonusHabilidades?.danoArcoMult ?? 1) *
       (this.bonusHabilidades?.danoGlobalMult ?? 1) *
-      this.multDanoCulinaria;
+      this.multDanoCulinaria *
+      this.multDanoBencao;
     const danoBase =
       calcularDanoComAdorno(
         1 + (defArma?.danoBonus ?? 0),
@@ -3282,6 +3314,7 @@ export class EngineIlha {
               dano *
                 (this.bonusHabilidades?.danoGlobalMult ?? 1) *
                 this.multDanoCulinaria *
+                this.multDanoBencao *
                 multDin,
             ),
           )
@@ -3908,6 +3941,13 @@ export class EngineIlha {
           -((clientY - rect.top) / Math.max(1, rect.height)) * 2 + 1,
         );
       }
+      if (
+        this.sinalCeu?.estaAtivo() &&
+        this.sinalCeu.estaPertoDoAnjo(this.cameraFP.posicao.x, this.cameraFP.posicao.z, 5.5)
+      ) {
+        this.callbacks.onInteragirAnjo?.();
+        return true;
+      }
       this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
       const npcAlvo = this.criaturas.buscarNpcMissaoAlvo(
         this.raycasterInteracao.ray.origin,
@@ -4082,6 +4122,20 @@ export class EngineIlha {
     if (bauRuinaClique) {
       this.callbacks.onInteragirBau?.(bauRuinaClique);
       return true;
+    }
+
+    // 2a-anjo. Interação com o Anjo do Sinal no Céu
+    {
+      const meshAnjo = this.sinalCeu?.obterMeshInteracao();
+      if (meshAnjo) {
+        this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+        this.raycasterInteracao.far = 6.0;
+        const hitsAnjo = this.raycasterInteracao.intersectObject(meshAnjo, false);
+        if (hitsAnjo.length > 0) {
+          this.callbacks.onInteragirAnjo?.();
+          return true;
+        }
+      }
     }
 
     // 2a-placas. Placas de aviso e esqueletos caídos das zonas de perigo
@@ -4616,6 +4670,7 @@ export class EngineIlha {
         const multHabsCorpo =
           (this.bonusHabilidades?.danoCorpoMult ?? 1) *
           (this.bonusHabilidades?.danoGlobalMult ?? 1) *
+          this.multDanoBencao *
           this.obterMultCombateDinamico(true);
         const danoFinal =
           this.multDanoCulinaria !== 1 || multEspadaLunar !== 1 || multHabsCorpo !== 1
@@ -5694,7 +5749,7 @@ export class EngineIlha {
       amAlturaAgua: amJog?.alturaAgua,
       alturaAguaMar: ALTURA_AGUA_MAR,
       footY,
-      naPonte: infoTerreno?.naPonte,
+      naPonte: Boolean(infoTerreno?.naPonte) || this.colisaoProps.estaSobrePonte(px, pz, footY, 0.35),
       naJangada: infoTerreno?.naJangada,
       topoObjetoSobPes: topoObj,
     });
@@ -7010,6 +7065,202 @@ export class EngineIlha {
     return true;
   }
 
+  definirMultDanoBencao(mult: number): void {
+    this.multDanoBencao = Number.isFinite(mult) && mult > 0 ? mult : 1;
+  }
+
+  definirTesteFrentePlacaAtivo(ativo: boolean): void {
+    this.testeFrentePlacaPendente = ativo;
+  }
+
+  /** Sincroniza os eventos noturnos (Lua Sangrenta e Sinal no Céu) com céu, criaturas e Anjo 3D. */
+  definirEventoNoturno(estado: EstadoEventosNoturnos | null): void {
+    this.eventoNoturno = estado;
+    const noiteAtiva = ehNoiteEvento(this.hora);
+    const luaSangrentaAtiva = Boolean(estado && estado.evento === 'lua_sangrenta' && noiteAtiva);
+    this.ceu.definirLuaSangrenta(luaSangrentaAtiva);
+    this.criaturas.definirLuaSangrenta(luaSangrentaAtiva);
+
+    const sinalAtivo = Boolean(
+      estado && estado.evento === 'sinal_ceu' && !estado.anjoReclamado && noiteAtiva,
+    );
+    this.sinalCeu?.configurar(
+      sinalAtivo,
+      estado?.estrelaMundoX ?? 0,
+      estado?.estrelaMundoZ ?? 0,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      Boolean(estado?.anjoReclamado),
+    );
+  }
+
+  /** Verifica se uma coordenada de mundo é terra firme (não-água) para posicionar eventos como Sinal no Céu. */
+  obterEhTerraFirmeMundo(mundoX: number, mundoZ: number): boolean {
+    if (
+      mundoX < MUNDO_MIN_X + 1050 ||
+      mundoX > MUNDO_MAX_X - 1050 ||
+      mundoZ < MUNDO_MIN_Z + 1050 ||
+      mundoZ > MUNDO_MAX_Z - 1050
+    ) {
+      return false;
+    }
+    const am = this.amostrarMundoCriatura(
+      mundoX + this.offsetCenaX,
+      mundoZ + this.offsetCenaZ,
+    );
+    if (am) {
+      if (
+        am.ehAgua ||
+        am.biomaId === 'oceano' ||
+        am.tileId === 'ruina_coberta_de_vegetacao' ||
+        am.tileId === 'lama_pantano_profunda'
+      ) {
+        return false;
+      }
+    }
+    return this.streaming.ehCampoAbertoSecoGlobal(mundoX, mundoZ);
+  }
+
+  /**
+   * Verifica se `(mundoX, mundoZ)` é um campo aberto seguro para o Sinal no Céu / Anjo:
+   * terra firme longe de ruínas com monstros, zonas de perigo, acampamentos de bandidos,
+   * casas do necromante, cavernas, vilas e cidades muradas.
+   */
+  obterLocalSeguroSinalCeu(mundoX: number, mundoZ: number): boolean {
+    if (!this.obterEhTerraFirmeMundo(mundoX, mundoZ)) return false;
+
+    const rRuinaSq = 125 * 125;
+    for (const entry of this.vilarejosRuinas.values()) {
+      const dx = mundoX - entry.info.mundoX;
+      const dz = mundoZ - entry.info.mundoZ;
+      if (dx * dx + dz * dz < rRuinaSq) return false;
+    }
+
+    const rBandidoSq = 95 * 95;
+    for (const entry of this.acampamentosBandidos.values()) {
+      const dx = mundoX - entry.info.mundoX;
+      const dz = mundoZ - entry.info.mundoZ;
+      if (dx * dx + dz * dz < rBandidoSq) return false;
+    }
+
+    const rNecroSq = 85 * 85;
+    for (const entry of this.casasNecromante.values()) {
+      const dx = mundoX - entry.info.mundoX;
+      const dz = mundoZ - entry.info.mundoZ;
+      if (dx * dx + dz * dz < rNecroSq) return false;
+    }
+
+    if (this.infoVilaPrincipal) {
+      const dx = mundoX - this.infoVilaPrincipal.mundoX;
+      const dz = mundoZ - this.infoVilaPrincipal.mundoZ;
+      if (dx * dx + dz * dz < 85 * 85) return false;
+    }
+    const rVilaSq = 85 * 85;
+    for (const entry of this.vilasRemotas.values()) {
+      const dx = mundoX - entry.info.mundoX;
+      const dz = mundoZ - entry.info.mundoZ;
+      if (dx * dx + dz * dz < rVilaSq) return false;
+    }
+    const rCidadeSq = 105 * 105;
+    for (const entry of this.cidadesMuradas.values()) {
+      const dx = mundoX - entry.info.mundoX;
+      const dz = mundoZ - entry.info.mundoZ;
+      if (dx * dx + dz * dz < rCidadeSq) return false;
+    }
+
+    const planoCav = this.streaming.obterPlanoCavernas();
+    if (planoCav) {
+      const rCavSq = 85 * 85;
+      for (const c of planoCav.cavernas) {
+        const dx = mundoX - c.origemGx;
+        const dz = mundoZ - c.origemGz;
+        if (dx * dx + dz * dz < rCavSq) return false;
+      }
+    }
+
+    const indiceZp = this.placasPerigo.obterIndice();
+    if (indiceZp) {
+      const margemZp = 45;
+      if (
+        obterZonaPerigoNoPonto(indiceZp, mundoX, mundoZ) !== null ||
+        obterZonaPerigoNoPonto(indiceZp, mundoX + margemZp, mundoZ) !== null ||
+        obterZonaPerigoNoPonto(indiceZp, mundoX - margemZp, mundoZ) !== null ||
+        obterZonaPerigoNoPonto(indiceZp, mundoX, mundoZ + margemZp) !== null ||
+        obterZonaPerigoNoPonto(indiceZp, mundoX, mundoZ - margemZp) !== null
+      ) {
+        return false;
+      }
+      if (listarPlacasProximas(indiceZp, mundoX, mundoZ, 45).length > 0) {
+        return false;
+      }
+    }
+
+    return true;
+  }
+
+  /**
+   * MODO TESTE: posiciona o jogador de frente para a placa de aviso de Zona de Perigo mais próxima,
+   * garantindo carregamento dos chunks locais e visibilidade imediata da placa.
+   */
+  posicionarTesteFrentePlacaPerigo(): boolean {
+    const indice = this.placasPerigo.obterIndice();
+    if (!indice || !this.mapaAtual) return false;
+    let melhor: PlacaZonaPerigo | null = null;
+    let melhorDistSq = Infinity;
+    const jogX = this.cameraFP.posicao.x - this.offsetCenaX;
+    const jogZ = this.cameraFP.posicao.z - this.offsetCenaZ;
+    for (let i = 0; i < indice.zonas.length; i++) {
+      const p = indice.zonas[i].placa;
+      const dx = p.mundoX - jogX;
+      const dz = p.mundoZ - jogZ;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < melhorDistSq) {
+        melhorDistSq = dSq;
+        melhor = p;
+      }
+    }
+    if (!melhor) return false;
+
+    const yawPlaca =
+      melhor.direcao === 'norte'
+        ? 0
+        : melhor.direcao === 'sul'
+          ? Math.PI
+          : melhor.direcao === 'leste'
+            ? -Math.PI / 2
+            : Math.PI / 2;
+    const nx = Math.sin(yawPlaca);
+    const nz = Math.cos(yawPlaca);
+    const testeMundoX = melhor.mundoX + nx * 4.5;
+    const testeMundoZ = melhor.mundoZ + nz * 4.5;
+
+    this.streaming.garantirChunksAreaParaAmostra(
+      testeMundoX - 24,
+      testeMundoZ - 24,
+      testeMundoX + 24,
+      testeMundoZ + 24,
+    );
+    const yawParaPlaca = Math.atan2(
+      -(melhor.mundoX - testeMundoX),
+      -(melhor.mundoZ - testeMundoZ),
+    );
+    const metade = this.mapaAtual.tamanho * 0.5;
+    const testeGx = testeMundoX + this.offsetCenaX + metade - 0.5;
+    const testeGz = testeMundoZ + this.offsetCenaZ + metade - 0.5;
+    this.cameraFP.posicionarNoTile(testeGx, testeGz, yawParaPlaca, 0.05);
+
+    this.placasPerigo.atualizarProximidade(
+      performance.now() + 2000,
+      this.cameraFP.posicao.x,
+      this.cameraFP.posicao.z,
+      this.offsetCenaX,
+      this.offsetCenaZ,
+      (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+      !this.isSoftwareGl && this.qualidade !== 'baixa',
+    );
+    return true;
+  }
+
   /** Sincroniza o Pet equipado no slot de Pet com o gerenciador de criaturas. */
   sincronizarPetEquipado(petItemId: TipoItemId | null): void {
     this.petEquipadoAtual = petItemId;
@@ -7820,6 +8071,11 @@ export class EngineIlha {
           console.info('[ZonasPerigo]', relZonas.aviso);
         }
 
+        if (this.testeFrentePlacaPendente && this.modoJogo) {
+          this.testeFrentePlacaPendente = false;
+          this.posicionarTesteFrentePlacaPerigo();
+        }
+
         this.callbacks.onEstradasProntas?.();
       },
     );
@@ -8444,6 +8700,22 @@ export class EngineIlha {
     }
     const camCeu = emFP ? this.cameraFP.camera : this.cameraCtrl.camera;
     this.ceu.atualizarVisual(this.tempoAcumulado, camCeu.position, emFP && modoNormal);
+    if (this.eventoNoturno) {
+      const noiteEv = ehNoiteEvento(this.hora);
+      const sangueAtivo = this.eventoNoturno.evento === 'lua_sangrenta' && noiteEv;
+      this.ceu.definirLuaSangrenta(sangueAtivo);
+      this.criaturas.definirLuaSangrenta(sangueAtivo);
+      this.sinalCeu?.atualizar(
+        this.tempoAcumulado,
+        camCeu.position,
+        (cx, cz) => {
+          const am = this.amostrarMundoCriatura(cx, cz);
+          return am ? am.altura : null;
+        },
+        !this.isSoftwareGl && this.qualidade !== 'baixa',
+        emFP && modoNormal && noiteEv && this.eventoNoturno.evento === 'sinal_ceu' && !this.eventoNoturno.anjoReclamado,
+      );
+    }
     this.renderer.toneMappingExposure = this.ceu.estado.exposicao;
 
     // Sistema de mergulho: filtro azul subaquático + 10s de ar + afogamento
@@ -8652,7 +8924,7 @@ export class EngineIlha {
 
     if (!this.otimizacaoVooAtiva) {
       const raioBlocosGrama =
-        calcularDistanciasVisibilidadeObjetos(this.raioRenderAtual, false).grama * TAMANHO_CHUNK;
+        calcularDistanciasVisibilidadeObjetos(this.raioRenderAtual, false, this.raioPreModeloAtual).grama * TAMANHO_CHUNK;
       this.coberturaGrama.atualizar(
         this.tempoAcumulado,
         this.ventoX,
@@ -9192,7 +9464,11 @@ export class EngineIlha {
       this.atualizarProjeteis(dt);
       this.atualizarArmadilhasGaiola(agora);
       const raioBlocosDrops =
-        calcularDistanciasVisibilidadeObjetos(this.raioRenderAtual, this.otimizacaoVooAtiva).recursoPequeno *
+        calcularDistanciasVisibilidadeObjetos(
+          this.raioRenderAtual,
+          this.otimizacaoVooAtiva,
+          this.raioPreModeloAtual,
+        ).recursoPequeno *
         TAMANHO_CHUNK;
       this.recursosChao.atualizarDrops(
         this.tempoAcumulado,
@@ -9618,6 +9894,7 @@ export class EngineIlha {
     this.fornos.dispose();
     this.forjas.dispose();
     this.placasPerigo.dispose();
+    this.sinalCeu?.dispose();
     this.pontesEstrada.dispose(this.colisaoProps, (id) => this.removerZonaConstrucao(id));
     this.nodosColeta.dispose();
     this.scene.remove(this.grupoCordaGancho);

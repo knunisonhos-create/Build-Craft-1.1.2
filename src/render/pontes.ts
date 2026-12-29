@@ -254,6 +254,7 @@ export function emitirGeometriaEColisaoPonte(
         raio: 0.32,
         altura: 0.45,
         subivel: true,
+        ehPonte: true,
       });
     }
   }
@@ -319,6 +320,7 @@ export function emitirGeometriaEColisaoPonte(
             raio: 0.3,
             altura: 0.45,
             subivel: true,
+            ehPonte: true,
           });
         }
       }

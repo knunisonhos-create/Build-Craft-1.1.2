@@ -23,6 +23,10 @@ import {
   obterParametrosEncontroInimigos,
   type ParametrosEncontroInimigos,
 } from '../jogo/encontroInimigosLogica';
+import {
+  ehHorarioDiabretesLuaSangrenta,
+  ehNoiteEvento,
+} from '../jogo/eventosNoturnosLogica';
 import { gerarRotasNpcsCidadeMurada, type PlanoCidadeMurada } from './cidadeMurada';
 import {
   CATALOGO_CRIATURAS,
@@ -451,6 +455,15 @@ interface EntidadeAtiva {
   /** Acumulador de dt para throttling de IA em criaturas distantes (5–10 Hz). */
   aiDtAcumulado?: number;
   aiProximoTick?: number;
+  /** Estado da investida em linha reta do javali. */
+  investidaJavaliAtiva?: boolean;
+  investidaJavaliDirX?: number;
+  investidaJavaliDirZ?: number;
+  investidaJavaliRestante?: number;
+  investidaJavaliAcertou?: boolean;
+  investidaJavaliPreparo?: number;
+  cooldownInvestidaJavali?: number;
+  javaliStrafeDir?: 1 | -1;
 }
 
 function ehCavaloProtegido(e: EntidadeAtiva): boolean {
@@ -532,6 +545,8 @@ export class GerenciadorCriaturas {
   private cacheAndabilidadeUltimaLimpeza = 0;
   private proximoUid = 1;
   private acumuladorSpawn = 0;
+  private acumuladorSpawnDiabrete = 0;
+  private luaSangrenta = false;
   private cooldownSpawnHostil = 18;
   private cooldownGlobalDano = 0;
   private aldeiaPopulada = false;
@@ -2317,6 +2332,33 @@ export class GerenciadorCriaturas {
       }
     }
 
+    // Lua Sangrenta: diabretes voadores surgem ao redor do jogador somente após as 21:00
+    if (this.luaSangrenta && ehHorarioDiabretesLuaSangrenta(ctx.hora)) {
+      this.acumuladorSpawnDiabrete += dt;
+      if (this.acumuladorSpawnDiabrete >= (ctx.isSoftwareGl ? 3.2 : 1.9)) {
+        this.acumuladorSpawnDiabrete = 0;
+        const maxDiabretes = CATALOGO_CRIATURAS.diabrete.maxAtivos;
+        if (this.contarPorTipo('diabrete') < maxDiabretes) {
+          for (let tentativa = 0; tentativa < 6; tentativa++) {
+            const ang = Math.random() * Math.PI * 2;
+            const dist = 18 + Math.random() * 28;
+            const sx = ctx.jogadorX + Math.cos(ang) * dist;
+            const sz = ctx.jogadorZ + Math.sin(ang) * dist;
+            if (this.estaEmCidadeSegura(sx, sz)) continue;
+            const am = ctx.amostrarMundo(sx, sz);
+            if (!am) continue;
+            const yBase = am.ehAgua ? (am.alturaAgua ?? am.altura) : am.altura;
+            const imp = this.criarEntidade('diabrete', sx, sz, yBase, false, ctx.usarSombras);
+            imp.voando = true;
+            imp.y = yBase + imp.alturaVoo;
+            break;
+          }
+        }
+      }
+    } else {
+      this.acumuladorSpawnDiabrete = 0;
+    }
+
     // Processa invocações pendentes dos necromantes provocados pelo jogador
     if (this.invocacoesPendentesNecromante.length > 0) {
       this.processarInvocacoesPendentesNecromante(ctx);
@@ -2547,8 +2589,10 @@ export class GerenciadorCriaturas {
             this.removerEntidade(i);
             continue;
           }
+          const diabreteAtivoAgora = this.luaSangrenta && ehHorarioDiabretesLuaSangrenta(ctx.hora);
           const foraHorario =
-            (e.def.horario === 'noite' && !ehNoite) ||
+            (e.def.id === 'diabrete' && !diabreteAtivoAgora) ||
+            (e.def.id !== 'diabrete' && e.def.horario === 'noite' && !ehNoite) ||
             (e.def.horario === 'dia' && ehNoite && e.def.comportamento === 'hostil');
           if (foraHorario && dxJ * dxJ + dzJ * dzJ > 16 * 16) {
             this.removerEntidade(i);
@@ -3450,29 +3494,41 @@ export class GerenciadorCriaturas {
         return;
       }
 
-      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx, false);
-      const alvoY = dJ < 4.5 ? ctx.jogadorY + 1.0 : ctx.jogadorY + 3.4;
-      e.y += (alvoY - e.y) * Math.min(1, dt * 2.5);
-      e.modoAnim = dJ < 6.0 ? 'swoop' : 'fly';
+      const distMinHover = e.def.id === 'diabrete' ? 2.1 : 1.6;
+      if (dJ > distMinHover) {
+        this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx, false);
+      }
+      const alvoY = dJ < 7.0 ? ctx.jogadorY + 0.55 : ctx.jogadorY + 2.8;
+      e.y += (alvoY - e.y) * Math.min(1, dt * (dJ < 7.0 ? 4.2 : 2.5));
+      e.modoAnim = dJ < 7.0 ? 'swoop' : 'fly';
 
       if (e.ataqueEmAndamento) {
         e.ataqueProgresso += dt / Math.max(0.2, e.ataqueDuracao);
+        const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+        e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 6.0);
         e.modoAnim = 'atk';
         if (!e.ataqueJaAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
+          const escVoo = this.obterEscalaEfetiva(e);
+          // ctx.jogadorY é a altura dos pés; avaliarColisaoArmaMonstro subtrai 0.5, então +1.35 alinha ao centro do tronco (+0.85).
           const hit = avaliarColisaoArmaMonstro({
             monstroX: e.x,
             monstroY: e.y,
             monstroZ: e.z,
             monstroYaw: e.yaw,
-            escala: this.obterEscalaEfetiva(e),
+            escala: escVoo,
             alcanceArma: e.def.raioAtaque,
             progressoAnim: e.ataqueProgresso,
             jogadorX: ctx.jogadorX,
-            jogadorY: ctx.jogadorY,
+            jogadorY: ctx.jogadorY + 1.35,
             jogadorZ: ctx.jogadorZ,
             golpeDiagonal: CRIATURAS_GOLPE_DIAGONAL.has(e.def.id),
           });
-          if (hit.acertou) {
+          const acertouVoo =
+            hit.acertou ||
+            (hit.emJanelaAtiva &&
+              dJ <= e.def.raioAtaque + 0.35 &&
+              Math.abs(e.y - (ctx.jogadorY + 0.85)) <= 1.85);
+          if (acertouVoo) {
             e.ataqueJaAcertou = true;
             e.tempoSemAcertarGolpe = 0;
             this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
@@ -5511,7 +5567,11 @@ export class GerenciadorCriaturas {
   ): boolean {
     const papel = e.papelVila ?? (e.def.comportamento === 'guarda' ? 'guarda' : 'morador');
     let rotina = avaliarRotinaMorador(papel, ctx.hora, e.turnoGuarda ?? 'noite');
-    if (papel === 'guarda' && emergenciaInvasao) {
+    const guardaRecolhidoLuaSangrenta =
+      papel === 'guarda' && this.luaSangrenta && ehNoiteEvento(ctx.hora);
+    if (guardaRecolhidoLuaSangrenta) {
+      rotina = 'dormindo';
+    } else if (papel === 'guarda' && emergenciaInvasao) {
       rotina = 'ativo';
     }
     const casa = e.casaVilaIdx !== undefined ? ctx.vila.casas[e.casaVilaIdx] : ctx.vila.casas[0];
@@ -6225,9 +6285,25 @@ export class GerenciadorCriaturas {
     }
   }
 
+  /** Ativa/desativa o evento Lua Sangrenta (nenhum guarda sai à noite e diabretes voam pelo mundo). */
+  definirLuaSangrenta(ativo: boolean): void {
+    this.luaSangrenta = ativo;
+    if (!ativo) {
+      this.acumuladorSpawnDiabrete = 0;
+    }
+  }
+
   private atualizarGuarda(e: EntidadeAtiva, ctx: ContextoAtualizacaoCriaturas, dt: number): void {
     if (e.ehCidadeNpc) {
       if (e.marcadorBravo) e.marcadorBravo.visible = false;
+      if (this.luaSangrenta && ehNoiteEvento(ctx.hora)) {
+        e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+        return;
+      }
+      if (!e.inst.root.visible) {
+        e.inst.root.visible = true;
+      }
       if (e.ehGuardaEstaticoCidade) {
         // Guarda fixo (entrada da cidade ou estrada da porta do castelo)
         const dOrig = Math.hypot(e.origemX - e.x, e.origemZ - e.z);
@@ -6282,8 +6358,8 @@ export class GerenciadorCriaturas {
       return;
     }
 
-    // Em modo combate da vila (furto > 3 vegetais), o guarda acorda mesmo de dia e persegue o jogador
-    if (e.furiaVila) {
+    // Em modo combate da vila (furto > 3 vegetais), o guarda acorda (exceto durante Lua Sangrenta à noite)
+    if (e.furiaVila && !(this.luaSangrenta && ehNoiteEvento(ctx.hora))) {
       if (e.dormindoNaCasa) {
         e.dormindoNaCasa = false;
         e.inst.root.visible = true;
@@ -6497,6 +6573,8 @@ export class GerenciadorCriaturas {
     const npcProximo4 = this.buscarNpcAlvoParaMonstro(e, ctx, RAIO_PRIORIDADE_NPC_MONSTRO);
     if (npcProximo4) {
       e.ataqueEmAndamento = false;
+      e.investidaJavaliAtiva = false;
+      e.investidaJavaliPreparo = 0;
       this.atacarNpcComMonstro(e, npcProximo4, ctx, dt, false);
       return;
     }
@@ -6541,6 +6619,12 @@ export class GerenciadorCriaturas {
     }
 
     if (e.estadoHostil === 'perseguindo') {
+      // Comportamento especial do javali: mantém distância ao seguir e investe em linha reta (4× vel, 15 tiles)
+      if (e.def.id === 'javali') {
+        this.atualizarCombateJavali(e, ctx, dt, distJog);
+        return;
+      }
+
       e.tempoSemAcertarGolpe += dt;
       const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
       if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || (distJog > e.def.raioDeteccao * 2.2 && e.tempoProvocado <= 0)) {
@@ -6590,7 +6674,7 @@ export class GerenciadorCriaturas {
             origemY: e.y + 1.45 * esc,
             origemZ: e.z + fwdZ * 0.7 * esc + leftZ * 0.45 * esc,
             alvoX: ctx.jogadorX,
-            alvoY: ctx.jogadorY - 0.35,
+            alvoY: ctx.jogadorY + 1.10,
             alvoZ: ctx.jogadorZ,
             dano: danoPedra,
             origemNome: e.def.nome,
@@ -6630,7 +6714,7 @@ export class GerenciadorCriaturas {
                 origemY: e.y + altOrig,
                 origemZ: e.z + fwdZ * 0.45 * esc,
                 alvoX: ctx.jogadorX,
-                alvoY: ctx.jogadorY - 0.35,
+                alvoY: ctx.jogadorY + 1.10,
                 alvoZ: ctx.jogadorZ,
                 dano: danoProj,
                 origemNome: e.def.nome,
@@ -6775,6 +6859,190 @@ export class GerenciadorCriaturas {
       e.modoAnim = 'walk';
     } else {
       e.modoAnim = 'idle';
+    }
+  }
+
+  /**
+   * Comportamento de combate exclusivo do javali:
+   * - Não persegue para bater corpo a corpo: segue o jogador mantendo distância (6.5..10.5 tiles).
+   * - Quando decide atacar, trava uma linha reta, abaixa as presas brevemente e dispara em
+   *   4× a velocidade de perseguição por 15 tiles, causando dano alto ao acertar (1× por investida).
+   * - Ao completar os 15 tiles (ou bater em obstáculo/água), para e volta a manter distância.
+   */
+  private atualizarCombateJavali(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+    distJog: number,
+  ): void {
+    const DIST_MIN_MANTER = 6.5;
+    const DIST_MAX_MANTER = 10.5;
+    const DIST_INVESTIDA = 15.0;
+    const MULT_VEL_INVESTIDA = 4.0;
+    const TEMPO_PREPARO_INVESTIDA = 0.32;
+    const COOLDOWN_INVESTIDA = 2.6;
+    const RAIO_IMPACTO = 1.65;
+    const esc = this.obterEscalaEfetiva(e);
+
+    if (e.cooldownInvestidaJavali && e.cooldownInvestidaJavali > 0) {
+      e.cooldownInvestidaJavali = Math.max(0, e.cooldownInvestidaJavali - dt);
+    }
+
+    // 1. Em investida ativa: corre em linha reta a 4× a velocidade de perseguição por 15 tiles
+    if (e.investidaJavaliAtiva) {
+      const dirX = e.investidaJavaliDirX ?? Math.sin(e.yaw);
+      const dirZ = e.investidaJavaliDirZ ?? Math.cos(e.yaw);
+      const velInvestida = e.def.velocidadePerseguicao * MULT_VEL_INVESTIDA;
+      const distTotalPasso = Math.min(e.investidaJavaliRestante ?? 0, velInvestida * dt);
+      const passos = Math.max(1, Math.ceil(distTotalPasso / 0.45));
+      const tamPasso = distTotalPasso / passos;
+
+      let andou = 0;
+      let bloqueado = false;
+      for (let i = 0; i < passos; i++) {
+        let nx = e.x + dirX * tamPasso;
+        let nz = e.z + dirZ * tamPasso;
+        if (ctx.resolverColisao) {
+          const [cx, cz] = ctx.resolverColisao(nx, nz, e.ySoloCache, e.alturaCorpo * esc, e.raioCorpo);
+          if (Math.hypot(cx - nx, cz - nz) > 0.3) {
+            bloqueado = true;
+            break;
+          }
+          nx = cx;
+          nz = cz;
+        }
+        if (ctx.estaBloqueadoCaverna?.(nx, nz, e.ySoloCache)) {
+          bloqueado = true;
+          break;
+        }
+        const am = ctx.amostrarMundo(nx, nz, e.ySoloCache);
+        if (
+          !am ||
+          !Number.isFinite(am.altura) ||
+          am.altura < LIMITE_QUEDA_ABISMO_CRIATURA ||
+          am.ehAgua ||
+          am.altura - e.ySoloCache > 1.45
+        ) {
+          bloqueado = true;
+          break;
+        }
+        e.x = nx;
+        e.z = nz;
+        e.ySoloCache = am.altura;
+        e.y = am.altura;
+        andou += tamPasso;
+
+        // Colisão da investida com o jogador (acerta no máximo 1 vez por investida)
+        if (!e.investidaJavaliAcertou && !ctx.jogadorMorto && this.cooldownGlobalDano <= 0) {
+          const dj = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+          if (dj <= RAIO_IMPACTO * esc && Math.abs(ctx.jogadorY - e.y) < 1.9) {
+            e.investidaJavaliAcertou = true;
+            e.tempoSemAcertarGolpe = 0;
+            this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
+            ctx.onDanoJogador(this.calcularDanoAtaque(e), e.nomeChefe ?? e.def.nome);
+            ctx.onParticulasCriatura?.(e.x, e.y + 0.55 * esc, e.z, 0xcabca0, 10);
+          }
+        }
+      }
+
+      e.yaw = Math.atan2(dirX, dirZ);
+      e.modoAnim = 'run';
+      e.investidaJavaliRestante = (e.investidaJavaliRestante ?? 0) - andou;
+
+      if (bloqueado || e.investidaJavaliRestante <= 0.05) {
+        e.investidaJavaliAtiva = false;
+        e.investidaJavaliRestante = 0;
+        e.cooldownInvestidaJavali = COOLDOWN_INVESTIDA;
+        e.tempoSemAcertarGolpe = 0;
+        e.modoAnim = 'idle';
+        if (bloqueado) {
+          ctx.onParticulasCriatura?.(e.x, e.y + 0.35, e.z, 0x9b8c74, 6);
+        }
+      }
+      return;
+    }
+
+    // 2. Desistência normal (apenas quando NÃO está no meio da investida)
+    e.tempoSemAcertarGolpe += dt;
+    const tempoMax = e.def.tempoDesistenciaSeg ?? TEMPO_DESISTENCIA_PADRAO;
+    if (ctx.jogadorMorto || e.tempoSemAcertarGolpe >= tempoMax || (distJog > e.def.raioDeteccao * 2.2 && e.tempoProvocado <= 0)) {
+      e.estadoHostil = 'retornando';
+      e.cooldownReagressao = COOLDOWN_REAGRESSAO_SEG;
+      e.investidaJavaliPreparo = 0;
+      e.investidaJavaliAtiva = false;
+      e.tempoSemAcertarGolpe = 0;
+      e.tempoProvocado = 0;
+      return;
+    }
+
+    // 3. Preparação curta antes da investida (abaixa as presas e trava a direção reta)
+    if (e.investidaJavaliPreparo && e.investidaJavaliPreparo > 0) {
+      e.investidaJavaliPreparo -= dt;
+      const angAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+      e.yaw = aproximarAngulo(e.yaw, angAlvo, dt * 7.5);
+      e.modoAnim = 'atk';
+      if (e.investidaJavaliPreparo <= 0) {
+        e.investidaJavaliPreparo = 0;
+        const dx = ctx.jogadorX - e.x;
+        const dz = ctx.jogadorZ - e.z;
+        const d = Math.hypot(dx, dz);
+        e.investidaJavaliDirX = d > 0.05 ? dx / d : Math.sin(e.yaw);
+        e.investidaJavaliDirZ = d > 0.05 ? dz / d : Math.cos(e.yaw);
+        e.yaw = Math.atan2(e.investidaJavaliDirX, e.investidaJavaliDirZ);
+        e.investidaJavaliRestante = DIST_INVESTIDA;
+        e.investidaJavaliAcertou = false;
+        e.investidaJavaliAtiva = true;
+        e.modoAnim = 'run';
+        ctx.onParticulasCriatura?.(e.x, e.y + 0.15, e.z, 0x9b8c74, 8);
+        ctx.onSomCriatura?.({
+          fase: 'combate',
+          tipo: e.def.id,
+          uid: e.uid,
+          x: e.x,
+          z: e.z,
+          distancia: distJog,
+        });
+      }
+      return;
+    }
+
+    // 4. Segue o jogador apenas para manter distância de investida (6.5..10.5 tiles)
+    const dirX = distJog > 0.05 ? (ctx.jogadorX - e.x) / distJog : Math.sin(e.yaw);
+    const dirZ = distJog > 0.05 ? (ctx.jogadorZ - e.z) / distJog : Math.cos(e.yaw);
+
+    if (distJog > DIST_MAX_MANTER) {
+      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
+      e.modoAnim = 'walk';
+    } else if (distJog < DIST_MIN_MANTER) {
+      const recX = e.x - dirX * 4.5;
+      const recZ = e.z - dirZ * 4.5;
+      this.moverEmDirecao(e, recX, recZ, e.def.velocidadePerseguicao * 1.05, dt, ctx);
+      e.yaw = aproximarAngulo(e.yaw, Math.atan2(dirX, dirZ), dt * 6.0);
+      e.modoAnim = 'walk';
+    } else {
+      if (!e.javaliStrafeDir) e.javaliStrafeDir = Math.random() < 0.5 ? 1 : -1;
+      const perpX = -dirZ * e.javaliStrafeDir;
+      const perpZ = dirX * e.javaliStrafeDir;
+      const alvoLatX = e.x + perpX * 2.5;
+      const alvoLatZ = e.z + perpZ * 2.5;
+      this.moverEmDirecao(e, alvoLatX, alvoLatZ, e.def.velocidade * 1.25, dt, ctx);
+      e.yaw = aproximarAngulo(e.yaw, Math.atan2(dirX, dirZ), dt * 6.0);
+      e.modoAnim = 'walk';
+    }
+
+    // Decide iniciar a investida reta quando o cooldown acaba e há espaço
+    if ((e.cooldownInvestidaJavali ?? 0) <= 0 && distJog >= 3.0 && distJog <= 13.0) {
+      e.investidaJavaliPreparo = TEMPO_PREPARO_INVESTIDA;
+      e.javaliStrafeDir = e.javaliStrafeDir === 1 ? -1 : 1;
+      e.modoAnim = 'atk';
+      ctx.onSomCriatura?.({
+        fase: 'combate',
+        tipo: e.def.id,
+        uid: e.uid,
+        x: e.x,
+        z: e.z,
+        distancia: distJog,
+      });
     }
   }
 
@@ -7224,7 +7492,7 @@ export class GerenciadorCriaturas {
           origemY: e.y + 1.35,
           origemZ: e.z,
           alvoX: ctx.jogadorX,
-          alvoY: ctx.jogadorY - 0.35,
+          alvoY: ctx.jogadorY + 1.10,
           alvoZ: ctx.jogadorZ,
           dano: 14,
         });

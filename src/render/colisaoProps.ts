@@ -26,6 +26,8 @@ export interface CilindroColisao3D {
   nodeId?: string;
   /** Quando true (decks planos e escadas), permite subir automaticamente degraus de até 0.46m. */
   subivel?: boolean;
+  /** Quando true, identifica piso ou escada de ponte (subir/descer nunca consome energia de inclinação). */
+  ehPonte?: boolean;
   /** Quando true, representa prop pequeno (pedra/tronco) removido durante o modo voo. */
   ehPequeno?: boolean;
 }
@@ -357,6 +359,36 @@ export class ColisaoProps3D {
       }
     }
     return melhor;
+  }
+
+  /**
+   * Indica se o ponto (x, z, footY) está apoiado em ponte, deck ou escada subível.
+   * Evita que o gradiente natural do barranco/leito sob a estrutura drene energia ou cause deslize.
+   */
+  estaSobrePonte(x: number, z: number, footY: number, raioJogador: number): boolean {
+    const cx0 = Math.floor((x - raioJogador - 3.6) / CELULA);
+    const cx1 = Math.floor((x + raioJogador + 3.6) / CELULA);
+    const cz0 = Math.floor((z - raioJogador - 3.6) / CELULA);
+    const cz1 = Math.floor((z + raioJogador + 3.6) / CELULA);
+
+    for (let cz = cz0; cz <= cz1; cz++) {
+      for (let cx = cx0; cx <= cx1; cx++) {
+        const arr = this.celulas.get(chaveCel(cx, cz));
+        if (!arr) continue;
+        for (let i = 0; i < arr.length; i++) {
+          const c = arr[i];
+          if (!c.ehPonte && !c.subivel) continue;
+          const topo = c.yBase + c.altura;
+          // Cobre degraus sendo subidos (~0.46m acima) e descidos (footY pouco acima do degrau).
+          if (footY < topo - 0.56 || footY > topo + 0.65) continue;
+          const dx = x - c.x;
+          const dz = z - c.z;
+          const somaR = c.raio + raioJogador * 0.85;
+          if (dx * dx + dz * dz <= somaR * somaR) return true;
+        }
+      }
+    }
+    return false;
   }
 
   /** Verifica se há alguma pedra, rocha ou objeto sólido ocupando o volume indicado. */

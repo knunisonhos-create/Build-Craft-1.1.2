@@ -5,11 +5,20 @@
 
 export const RAIO_CHUNKS_MIN = 4;
 export const RAIO_CHUNKS_MAX = 25;
-export const RAIO_CHUNKS_PADRAO = 8;
+export const RAIO_CHUNKS_PADRAO = 10;
+
+export const RAIO_PRE_MODELO_MIN = 2;
+export const RAIO_PRE_MODELO_MAX = 25;
+export const RAIO_PRE_MODELO_PADRAO = 6;
 
 export function limitarRaioChunks(raio: number): number {
   if (!Number.isFinite(raio)) return RAIO_CHUNKS_PADRAO;
   return Math.max(RAIO_CHUNKS_MIN, Math.min(RAIO_CHUNKS_MAX, Math.round(raio)));
+}
+
+export function limitarRaioPreModeloChunks(raio: number): number {
+  if (!Number.isFinite(raio)) return RAIO_PRE_MODELO_PADRAO;
+  return Math.max(RAIO_PRE_MODELO_MIN, Math.min(RAIO_PRE_MODELO_MAX, Math.round(raio)));
 }
 
 /**

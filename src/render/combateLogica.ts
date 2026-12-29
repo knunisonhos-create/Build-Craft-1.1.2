@@ -512,6 +512,8 @@ export function obterDropsCriatura(tipo: TipoCriatura, rng: () => number = Math.
       if (rng() < 0.3) drops.push({ itemId: 'flor_lunar', quantidade: 1 });
       return drops;
     }
+    case 'diabrete':
+      return [{ itemId: 'fragmento_lua_sangue', quantidade: 1 }];
   }
 }
 

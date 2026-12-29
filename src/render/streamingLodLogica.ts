@@ -45,14 +45,20 @@ export function calcularLimitesLod(
   raioRender: number,
   raioEfetivo: number,
   modoVooAtivo: boolean,
+  raioPreModelo?: number,
 ): LimitesLod {
+  const temPm = raioPreModelo !== undefined && Number.isFinite(raioPreModelo);
   if (modoVooAtivo) {
-    const limLod1 = Math.min(4, Math.max(2.5, raioRender * 0.45));
-    const limLod2 = Math.min(9, Math.max(limLod1 + 2.5, raioRender * 0.85));
+    const limLod1 = temPm
+      ? Math.max(2.0, Math.min(raioEfetivo, raioPreModelo))
+      : Math.min(4, Math.max(2.5, raioRender * 0.45));
+    const limLod2 = Math.max(limLod1 + 1.5, Math.min(Math.max(9, limLod1 + 1.5), raioRender * 0.85));
     return { limLod1, limLod2 };
   }
-  const limLod1 = Math.min(4, Math.max(2.5, raioEfetivo * 0.48));
-  const limLod2 = Math.max(limLod1 + 1.5, raioEfetivo * 0.78);
+  const limLod1 = temPm
+    ? Math.max(2.0, Math.min(raioEfetivo, raioPreModelo))
+    : Math.min(4, Math.max(2.5, raioEfetivo * 0.48));
+  const limLod2 = Math.max(limLod1 + 1.5, raioEfetivo * 0.82);
   return { limLod1, limLod2 };
 }
 

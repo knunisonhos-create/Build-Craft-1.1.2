@@ -333,6 +333,11 @@ function tick(t){
     const a=t*6;
     body.position.y=.548+Math.abs(Math.cos(a))*.015;body.rotation.z=Math.sin(a)*.03;head.rotation.set(.15+Math.sin(a*2)*.07,0,0);
     for(const l of legs){const w=a+l.ph;leg(l,Math.sin(w)*.4,Math.max(0,-Math.cos(w))*.7)}
+  }else if(mode=='run'){
+    const a=t*15;
+    body.position.y=.54+Math.abs(Math.cos(a))*.038;body.rotation.x=.09+Math.sin(a)*.05;body.rotation.z=Math.sin(a)*.04;
+    head.rotation.set(-.28+Math.sin(a*2)*.06,0,0);jaw.rotation.x=.22;
+    for(const l of legs){const w=a+(l.front?0:Math.PI);leg(l,Math.sin(w)*.65,Math.max(0,-Math.cos(w))*.9)}
   }else if(mode=='atk'){
     const p=(t%1.8)/1.8;
     head.rotation.set(key(p,[[0,.12],[.35,.5],[.55,.55],[.66,-.4],[.8,-.3],[1,.12]]),0,0);

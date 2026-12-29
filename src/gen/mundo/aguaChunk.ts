@@ -99,6 +99,45 @@ function chaveCoord(gx: number, gz: number): string {
 }
 
 /**
+ * Classificação pura e determinística de lagoas/oásis em um ponto de terra firme.
+ * Compartilhada entre `aguaChunk.ts` e `estradas.ts` para garantir fonte única da verdade.
+ */
+export function avaliarLagoaOuOasisNoPonto(
+  ruidoLago: RuidoSimplex2D,
+  seedNum: number,
+  gx: number,
+  gz: number,
+  bioma: number,
+  umidade: number,
+  envelopeBlocos: number,
+  mascaraTerra: number,
+): { ehOasis: boolean; ehLagoa: boolean; fluxo: number } {
+  if (bioma === 24) {
+    return { ehOasis: false, ehLagoa: false, fluxo: 0 };
+  }
+  const nLago = ruidoLago.fbm(gx * 0.018 + 3.1, gz * 0.018 - 7.7, 2, 2.0, 0.5);
+  const baciaX = Math.floor(gx / 64);
+  const baciaZ = Math.floor(gz / 64);
+  const hBacia = hash2D(baciaX, baciaZ, (seedNum ^ 0x3b4d2a1f) >>> 0);
+
+  if ((bioma === 3 || bioma === 19) && envelopeBlocos < 12 && mascaraTerra > 0.48 && nLago > (bioma === 19 ? 0.77 : 0.805) && hBacia > 0.50) {
+    return { ehOasis: true, ehLagoa: false, fluxo: 0.35 };
+  }
+
+  const ehPantano = bioma === 5 || bioma === 11;
+  const ehArido = bioma === 3 || bioma === 17 || bioma === 18;
+  const limiarLago = ehPantano ? 0.68 : ehArido ? 0.99 : envelopeBlocos > 24 ? 0.79 : 0.755;
+  if (mascaraTerra > 0.42 && nLago > limiarLago && (ehPantano || (umidade > 0.38 && hBacia > 0.30))) {
+    return {
+      ehOasis: false,
+      ehLagoa: true,
+      fluxo: clamp((nLago - limiarLago) * 8, 0.25, 0.7),
+    };
+  }
+  return { ehOasis: false, ehLagoa: false, fluxo: 0 };
+}
+
+/**
  * Avalia água, rede global de rios curvilíneos, lagoas/oásis nivelados,
  * leito escavado e distâncias locais no buffer dim×dim.
  */
@@ -152,29 +191,22 @@ export function calcularAguaChunkHalo(
         continue;
       }
 
-      const b = bioma[i];
-      if (b === 24) continue;
-      const u = umidade[i];
-      const env = envelopeBlocos[i];
-      const m = mascaraTerra[i];
-
-      const nLago = ctx.ruidoLago.fbm(gx * 0.018 + 3.1, gz * 0.018 - 7.7, 2, 2.0, 0.5);
-      const baciaX = Math.floor(gx / 64);
-      const baciaZ = Math.floor(gz / 64);
-      const hBacia = hash2D(baciaX, baciaZ, (seedNum ^ 0x3b4d2a1f) >>> 0);
-
-      if ((b === 3 || b === 19) && env < 12 && m > 0.48 && nLago > (b === 19 ? 0.77 : 0.805) && hBacia > 0.50) {
+      const resLago = avaliarLagoaOuOasisNoPonto(
+        ctx.ruidoLago,
+        seedNum,
+        gx,
+        gz,
+        bioma[i],
+        umidade[i],
+        envelopeBlocos[i],
+        mascaraTerra[i],
+      );
+      if (resLago.ehOasis) {
         tipoAgua[i] = AGUA_OASIS;
-        fluxo[i] = 0.35;
-        continue;
-      }
-
-      const ehPantano = b === 5 || b === 11;
-      const ehArido = b === 3 || b === 17 || b === 18;
-      const limiarLago = ehPantano ? 0.68 : ehArido ? 0.99 : env > 24 ? 0.79 : 0.755;
-      if (m > 0.42 && nLago > limiarLago && (ehPantano || (u > 0.38 && hBacia > 0.30))) {
+        fluxo[i] = resLago.fluxo;
+      } else if (resLago.ehLagoa) {
         tipoAgua[i] = AGUA_LAGOA;
-        fluxo[i] = clamp((nLago - limiarLago) * 8, 0.25, 0.7);
+        fluxo[i] = resLago.fluxo;
       }
     }
   }

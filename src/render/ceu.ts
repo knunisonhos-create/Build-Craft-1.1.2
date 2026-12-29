@@ -114,6 +114,23 @@ const COR_FUNDO_ISO_ALBA = new THREE.Color('#4a3970');
 const COR_FUNDO_ISO_OCASO = new THREE.Color('#5a436e');
 const COR_FUNDO_ISO_NOITE = new THREE.Color('#050b1a');
 
+// Paleta da Lua Sangrenta (lua e céu vermelhos durante toda a noite)
+const COR_LUA_SANGRENTA = new THREE.Color('#ff2f2f');
+const COR_LUA_SANGRENTA_BORDA = new THREE.Color('#b81414');
+const COR_LUA_SANGRENTA_HALO = new THREE.Color('#ff1f1f');
+const COR_SOL_LUA_SANGRENTA = new THREE.Color('#d62828');
+const COR_CEU_LUA_SANGRENTA = new THREE.Color('#6b1116');
+const COR_SOLO_LUA_SANGRENTA = new THREE.Color('#2b090c');
+const COR_AMB_LUA_SANGRENTA = new THREE.Color('#611b1d');
+const COR_ZENITE_LUA_SANGRENTA = new THREE.Color('#210205');
+const COR_MEIO_LUA_SANGRENTA = new THREE.Color('#42090f');
+const COR_HORIZ_LUA_SANGRENTA = new THREE.Color('#6e1318');
+const COR_NUVEM_LUZ_LUA_SANGRENTA = new THREE.Color('#6e2024');
+const COR_NUVEM_SOMBRA_LUA_SANGRENTA = new THREE.Color('#240508');
+const COR_LUA_NORMAL = new THREE.Color('#dfe4ec').multiplyScalar(BRILHO_CORPO_LUA);
+const COR_LUA_BORDA_NORMAL = new THREE.Color('#7f96b8');
+const COR_LUA_HALO_NORMAL = new THREE.Color('#7f9fd0');
+
 const VERTEX_DOMO_CEU = /* glsl */ `
   varying vec3 vDir;
   void main() {
@@ -335,6 +352,8 @@ export class ControladorCeuELuz {
   private ultimoTempoNuvens = -1;
   private ultimaNuvemCamX = Number.NaN;
   private ultimaNuvemCamZ = Number.NaN;
+  private luaSangrenta = false;
+  private ultimoLuaSangrenta = false;
 
   // Cores reutilizáveis (zero GC por frame)
   private readonly corZenite = new THREE.Color();
@@ -589,6 +608,13 @@ export class ControladorCeuELuz {
     this.definirAlcanceFogChunks(voando ? Math.max(30, this.ultimoRaioChunksFog) : this.ultimoRaioChunksFog, voando);
   }
 
+  /** Ativa ou desativa a Lua Sangrenta (lua e luz do céu vermelhas durante a noite). */
+  definirLuaSangrenta(ativo: boolean): void {
+    if (this.luaSangrenta === ativo) return;
+    this.luaSangrenta = ativo;
+    this.ultimaHoraCalc = Number.NaN;
+  }
+
   /**
    * Atualiza ângulo do sol/lua, cor natural ao longo do dia (roxo no nascer, laranja no pôr)
    * e contraste de sombras ao redor do alvo da câmera.
@@ -596,12 +622,14 @@ export class ControladorCeuELuz {
   atualizarHora(hora: number, alvoX: number, alvoZ: number, raioSombra: number): void {
     const precisaAtualizarLuz =
       this.modoFP !== this.ultimoModoFPCeu ||
+      this.luaSangrenta !== this.ultimoLuaSangrenta ||
       Number.isNaN(this.ultimaHoraCalc) ||
       Math.abs(hora - this.ultimaHoraCalc) > 0.004;
 
     if (precisaAtualizarLuz) {
       this.ultimaHoraCalc = hora;
       this.ultimoModoFPCeu = this.modoFP;
+      this.ultimoLuaSangrenta = this.luaSangrenta;
       const fatores = calcularFatoresCicloHora(hora);
       const { cosA, sinA, ehDia, dia, alba, ocaso, crepusculo, noite } = fatores;
 
@@ -671,11 +699,32 @@ export class ControladorCeuELuz {
     this.corAmbiente.lerp(COR_AMB_ALBA, alba * 0.72);
     this.corAmbiente.lerp(COR_AMB_OCASO, ocaso * 0.65);
 
+    // Lua Sangrenta: durante a noite a lua e toda a luz do céu tornam-se carmesim
+    const fatorSangue = this.luaSangrenta ? smoothstep(0.05, 0.55, noite) : 0;
+    if (fatorSangue > 0.001) {
+      e.corSol.lerp(COR_SOL_LUA_SANGRENTA, fatorSangue * 0.96);
+      e.corCeu.lerp(COR_CEU_LUA_SANGRENTA, fatorSangue * 0.9);
+      e.corSolo.lerp(COR_SOLO_LUA_SANGRENTA, fatorSangue * 0.9);
+      this.corAmbiente.lerp(COR_AMB_LUA_SANGRENTA, fatorSangue * 0.92);
+      this.corZenite.lerp(COR_ZENITE_LUA_SANGRENTA, fatorSangue * 0.9);
+      this.corMeio.lerp(COR_MEIO_LUA_SANGRENTA, fatorSangue * 0.88);
+      this.corHoriz.lerp(COR_HORIZ_LUA_SANGRENTA, fatorSangue * 0.88);
+      this.corNuvemLuz.lerp(COR_NUVEM_LUZ_LUA_SANGRENTA, fatorSangue * 0.9);
+      this.corNuvemSombra.lerp(COR_NUVEM_SOMBRA_LUA_SANGRENTA, fatorSangue * 0.9);
+      this.corFundoIso.lerp(COR_ZENITE_LUA_SANGRENTA, fatorSangue * 0.85);
+      if (this.modoFP) {
+        e.corFundo.copy(this.corHoriz);
+      } else {
+        e.corFundo.copy(this.corFundoIso);
+      }
+      e.corNeblina.copy(e.corFundo);
+    }
+
     // Iluminação global acompanhando o ciclo de sol e lua (sombra legível à noite e contraste no dia)
     const intensidades = calcularIntensidadesLuzHora(fatores);
-    e.intensidadeSol = intensidades.intensidadeSol;
-    e.intensidadeHemi = intensidades.intensidadeHemi;
-    e.intensidadeAmbiente = intensidades.intensidadeAmbiente;
+    e.intensidadeSol = intensidades.intensidadeSol * (1 + fatorSangue * 0.55);
+    e.intensidadeHemi = intensidades.intensidadeHemi * (1 + fatorSangue * 0.25);
+    e.intensidadeAmbiente = intensidades.intensidadeAmbiente * (1 + fatorSangue * 0.35);
     e.intensidadeRim = intensidades.intensidadeRim;
     e.intensidadeEnv = intensidades.intensidadeEnv;
     e.exposicao = intensidades.exposicao;
@@ -723,9 +772,12 @@ export class ControladorCeuELuz {
 
     const visLua = smoothstep(-0.08, 0.14, this.dirLuaVisual.y) * smoothstep(0.15, 0.78, noite);
     this.grupoLua.visible = visLua > 0.01;
+    this.matLua.color.copy(COR_LUA_NORMAL).lerp(COR_LUA_SANGRENTA, fatorSangue);
+    this.matLuaBorda.color.copy(COR_LUA_BORDA_NORMAL).lerp(COR_LUA_SANGRENTA_BORDA, fatorSangue);
+    this.matLuaHalo.uniforms.uCor.value.copy(COR_LUA_HALO_NORMAL).lerp(COR_LUA_SANGRENTA_HALO, fatorSangue);
     this.matLua.opacity = visLua;
-    this.matLuaBorda.opacity = visLua * OPACIDADE_MOLDURA_LUA;
-    this.matLuaHalo.uniforms.uOpacidade.value = visLua * OPACIDADE_HALO_LUA;
+    this.matLuaBorda.opacity = visLua * (OPACIDADE_MOLDURA_LUA + fatorSangue * 0.35);
+    this.matLuaHalo.uniforms.uOpacidade.value = visLua * (OPACIDADE_HALO_LUA + fatorSangue * 0.58);
 
     this.matNuvens.uniforms.uDirSolVisual.value.copy(ehDia ? this.dirSolVisual : this.dirLuaVisual);
     this.matNuvens.uniforms.uCorLuz.value.copy(this.corNuvemLuz);

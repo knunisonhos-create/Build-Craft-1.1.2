@@ -148,15 +148,23 @@ export function ehPropElegivelDistante(tipo: TipoProp): boolean {
 export function calcularDistanciasVisibilidadeObjetos(
   raioEfetivo: number,
   modoVooAtivo: boolean,
+  raioPreModeloChunks?: number,
 ): DistanciasVisibilidadeObjetos {
   const r = Math.max(4, Number.isFinite(raioEfetivo) ? raioEfetivo : 10);
+  const temPreModeloCustom =
+    raioPreModeloChunks !== undefined && Number.isFinite(raioPreModeloChunks);
+  const pm = temPreModeloCustom ? clamp(raioPreModeloChunks, 2, r) : r;
 
   if (modoVooAtivo) {
-    const arvore = clamp(r * 0.72, 8.0, 18.0);
-    const arvoreDetalhe = Math.min(arvore, clamp(arvore * 0.42, 3.0, 6.5));
+    const arvore = clamp(r * 0.72, 8.0, 25.0);
+    const arvoreDetalhe = temPreModeloCustom
+      ? Math.min(arvore, pm)
+      : Math.min(arvore, clamp(r * 0.34, 4.0, 6.5));
     const arvoreSombra = Math.min(arvoreDetalhe, 3.5);
-    const rocha = clamp(r * 0.56, 6.0, 14.0);
-    const rochaDetalhe = Math.min(rocha, clamp(rocha * 0.45, 2.5, 6.0));
+    const rocha = clamp(r * 0.56, 6.0, 25.0);
+    const rochaDetalhe = temPreModeloCustom
+      ? Math.min(rocha, pm)
+      : Math.min(rocha, clamp(r * 0.3, 3.6, 6.0));
     const rochaSombra = Math.min(rochaDetalhe, 3.2);
     return {
       arvore,
@@ -173,20 +181,30 @@ export function calcularDistanciasVisibilidadeObjetos(
     };
   }
 
-  const arvore = clamp(r * 0.94, 5.0, 18.0);
-  const arvoreDetalhe = Math.min(arvore, clamp(r * 0.433, 3.5, 6.8));
-  const arvoreSombra = Math.min(arvoreDetalhe, clamp(r * 0.28, 2.5, 4.5));
+  // `raioRenderChunks` (r) define até onde os chunks e modelos simplificados (pré-modelos) aparecem.
+  // `raioPreModeloChunks` (pm) define exatamente a distância onde modelos detalhados viram simplificados.
+  const arvore = clamp(r * 0.94, 5.0, 25.0);
+  const arvoreDetalhe = temPreModeloCustom
+    ? Math.min(arvore, pm)
+    : Math.min(arvore, clamp(r * 0.433, 3.5, 6.8));
+  const arvoreSombra = Math.min(arvoreDetalhe, clamp(r * 0.28, 2.0, 4.5));
 
-  const rocha = clamp(r * 0.84, 4.5, 16.0);
-  const rochaDetalhe = Math.min(rocha, clamp(r * 0.4, 3.2, 6.2));
-  const rochaSombra = Math.min(rochaDetalhe, clamp(r * 0.267, 2.2, 4.2));
+  const rocha = clamp(r * 0.84, 4.5, 25.0);
+  const rochaDetalhe = temPreModeloCustom
+    ? Math.min(rocha, pm)
+    : Math.min(rocha, clamp(r * 0.4, 3.2, 6.2));
+  const rochaSombra = Math.min(rochaDetalhe, clamp(r * 0.267, 1.8, 4.2));
 
-  const arbusto = clamp(r * 0.54, 3.5, 8.5);
-  const arbustoDetalhe = Math.min(arbusto, clamp(r * 0.32, 2.6, 5.0));
-  const arbustoSombra = Math.min(arbustoDetalhe, clamp(r * 0.2, 1.8, 3.2));
+  const arbusto = temPreModeloCustom
+    ? Math.min(rocha - 0.1, clamp(r * 0.72, 3.5, 18.0))
+    : clamp(r * 0.54, 3.5, 8.5);
+  const arbustoDetalhe = temPreModeloCustom
+    ? Math.min(arbusto, pm)
+    : Math.min(arbusto, clamp(r * 0.32, 2.6, 5.0));
+  const arbustoSombra = Math.min(arbustoDetalhe, clamp(r * 0.2, 1.5, 3.2));
 
-  const recursoPequeno = clamp(r * 0.42, 2.5, 6.5);
-  const grama = Math.min(recursoPequeno - 0.15, clamp(r * 0.38, 2.2, 6.0));
+  const recursoPequeno = Math.min(arbusto - 0.05, clamp(r * 0.42, 1.4, 6.5));
+  const grama = Math.min(recursoPequeno - 0.05, clamp(r * 0.38, 1.2, 6.0));
 
   return {
     arvore,
@@ -195,11 +213,11 @@ export function calcularDistanciasVisibilidadeObjetos(
     rocha,
     rochaDetalhe,
     rochaSombra,
-    arbusto,
-    arbustoDetalhe,
-    arbustoSombra,
+    arbusto: Math.max(0, arbusto),
+    arbustoDetalhe: Math.max(0, arbustoDetalhe),
+    arbustoSombra: Math.max(0, arbustoSombra),
     grama: Math.max(0, grama),
-    recursoPequeno,
+    recursoPequeno: Math.max(0, recursoPequeno),
   };
 }
 

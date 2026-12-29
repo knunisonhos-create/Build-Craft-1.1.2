@@ -445,6 +445,19 @@ export const PERFIS_SONOROS_CRIATURAS: Record<TipoCriatura, PerfilSonoroCriatura
     cooldownProximidadeSeg: 9.0,
     cooldownCombateSeg: 2.0,
   },
+  diabrete: {
+    proximidade: [
+      { ...SEG_DEMON_GROWL, ganhoBase: 0.62, pitchMin: 1.28, pitchMax: 1.48 },
+      { ...SEG_HARPIA, ganhoBase: 0.45, pitchMin: 1.15, pitchMax: 1.32 },
+    ],
+    combate: [
+      { ...SEG_DEMON_GROWL, ganhoBase: 0.72, pitchMin: 1.32, pitchMax: 1.56 },
+      { ...SEG_HARPIA, ganhoBase: 0.52, pitchMin: 1.18, pitchMax: 1.38 },
+    ],
+    morte: SEG_MORTE_CRIATURA,
+    cooldownProximidadeSeg: 6.5,
+    cooldownCombateSeg: 1.5,
+  },
   escorpiao: {
     proximidade: [{ ...SEG_ROSNADO_FERA, ganhoBase: 0.58, pitchMin: 1.18, pitchMax: 1.36 }],
     combate: [

@@ -248,6 +248,25 @@ import { DialogoMissaoEvento } from './ui/DialogoMissaoEvento';
 import { DialogoAjudanteVila } from './ui/DialogoAjudanteVila';
 import { DialogoAgricultor } from './ui/DialogoAgricultor';
 import { DialogoNecromante } from './ui/DialogoNecromante';
+import { DialogoAnjo } from './ui/DialogoAnjo';
+import {
+  aplicarBencaoAnjo,
+  BENCAO_DANO_PCT,
+  BENCAO_ENERGIA_VALOR,
+  BENCAO_VIDA_VALOR,
+  calcularBonusBencaosAnjo,
+  calcularIndiceNoite,
+  criarEstadoBencaosAnjoInicial,
+  criarEstadoEventosNoturnosInicial,
+  ehNoiteEvento,
+  escolherLocalSinalCeu,
+  sanitizarEstadoBencaosAnjo,
+  sanitizarEstadoEventosNoturnos,
+  sortearEventoNoite,
+  type EstadoBencaosAnjo,
+  type EstadoEventosNoturnos,
+  type TipoBencaoAnjo,
+} from './jogo/eventosNoturnosLogica';
 import { trocarOssosPorAjudanteEsqueleto } from './jogo/casaNecromanteLogica';
 import {
   gerarOfertasLegumesLoja,
@@ -385,6 +404,8 @@ interface SaveLimpo {
   cavaloMontado?: EstadoCavaloDados | null;
   modoVoo?: boolean;
   habilidades?: EstadoHabilidades;
+  bencaosAnjo?: EstadoBencaosAnjo;
+  eventoNoturno?: EstadoEventosNoturnos;
 }
 
 function ehItemIdValido(valor: unknown): valor is TipoItemId {
@@ -954,7 +975,8 @@ export default function App() {
   const [contextoPerdido, setContextoPerdido] = useState(false);
 
   const [qualidade, setQualidade] = useState<QualidadeGrafica>('media');
-  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 8);
+  const [raioRenderChunks, setRaioRenderChunks] = useState(PARAMETROS_PADRAO.raioRenderChunks ?? 10);
+  const [raioPreModeloChunks, setRaioPreModeloChunks] = useState(PARAMETROS_PADRAO.raioPreModeloChunks ?? 6);
   const [hora, setHora] = useState(HORA_INICIAL_JOGO);
   const [cicloAutomatico, setCicloAutomatico] = useState(true);
   const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
@@ -976,6 +998,9 @@ export default function App() {
   const [ajudanteDialogo, setAjudanteDialogo] = useState<{ vilaId: string; ajudanteId: string } | null>(null);
   const [agricultorDialogoVilaId, setAgricultorDialogoVilaId] = useState<string | null>(null);
   const [dialogoNecromanteAberto, setDialogoNecromanteAberto] = useState(false);
+  const [dialogoAnjoAberto, setDialogoAnjoAberto] = useState(false);
+  const [bencaosAnjo, setBencaosAnjo] = useState<EstadoBencaosAnjo>(() => criarEstadoBencaosAnjoInicial());
+  const [eventoNoturno, setEventoNoturno] = useState<EstadoEventosNoturnos>(() => criarEstadoEventosNoturnosInicial());
   const [estoqueLojaLegumes, setEstoqueLojaLegumes] = useState<EstadoEstoqueLojaLegumes>({
     dia: 1,
     comprados: {},
@@ -1285,14 +1310,16 @@ export default function App() {
   const [filtroAmbiente, setFiltroAmbiente] = useState<EstadoFiltroAmbiente>(FILTRO_AMBIENTE_NEUTRO);
 
   const bonusEnergiaCulinaria = obterBonusEnergiaMaxCulinaria(estadoCulinaria);
+  const bonusBencaosAnjo = useMemo(() => calcularBonusBencaosAnjo(bencaosAnjo), [bencaosAnjo]);
   const atributos = useMemo(() => {
     const base = calcularAtributosJogador(inventario, vida);
-    if (bonusEnergiaCulinaria <= 0) return base;
+    const extraEnergia = bonusEnergiaCulinaria + bonusBencaosAnjo.energiaBonusPermanente;
+    if (extraEnergia <= 0) return base;
     return {
       ...base,
-      estaminaMax: base.estaminaMax + bonusEnergiaCulinaria,
+      estaminaMax: base.estaminaMax + extraEnergia,
     };
-  }, [inventario, vida, bonusEnergiaCulinaria]);
+  }, [inventario, vida, bonusEnergiaCulinaria, bonusBencaosAnjo.energiaBonusPermanente]);
 
   const mostrarAvisoHud = useCallback((msg: string) => {
     setAvisoHud(msg);
@@ -1380,6 +1407,10 @@ export default function App() {
   const dialogoMissaoAbertoRef = useRef(dialogoMissaoAberto);
   const ajudanteDialogoRef = useRef(ajudanteDialogo);
   const dialogoNecromanteAbertoRef = useRef(dialogoNecromanteAberto);
+  const dialogoAnjoAbertoRef = useRef(dialogoAnjoAberto);
+  const bencaosAnjoRef = useRef<EstadoBencaosAnjo>(bencaosAnjo);
+  const eventoNoturnoRef = useRef<EstadoEventosNoturnos>(eventoNoturno);
+  const atualizarSinalCeuPosEstradasRef = useRef<boolean>(false);
   const furtosVilaRef = useRef<Record<string, number>>({});
   const missoesEventoRef = useRef<EstadoMissoesEvento | null>(missoesEvento);
   const progressoVilasRef = useRef<EstadoProgressoVilas>(progressoVilas);
@@ -1415,6 +1446,7 @@ export default function App() {
   const telaRef = useRef(tela);
   const qualidadeRef = useRef(qualidade);
   const raioRenderChunksRef = useRef(raioRenderChunks);
+  const raioPreModeloChunksRef = useRef(raioPreModeloChunks);
   const cicloAutomaticoRef = useRef(cicloAutomatico);
   const ambienteAudioRef = useRef<{ biomaId: string; ehAgua: boolean; intensidadeChuva: number }>({
     biomaId: OPCAO_BIOMA_PLANICIE.id,
@@ -1443,7 +1475,8 @@ export default function App() {
     const maxEfetiva =
       calcularEnergiaMaximaSobrevivencia({ fome: inventario.fome, sono: inventario.sono }) +
       bonusEnergiaAdorno +
-      obterBonusEnergiaMaxCulinaria(estadoCulinaria);
+      obterBonusEnergiaMaxCulinaria(estadoCulinaria) +
+      calcularBonusBencaosAnjo(bencaosAnjo).energiaBonusPermanente;
     const travada =
       !modoVooAtivo &&
       energiaTravadaPorSobrevivencia({ fome: inventario.fome, sono: inventario.sono });
@@ -1456,7 +1489,7 @@ export default function App() {
     } else {
       setEnergiaFP((atual) => Math.min(atual, maxEfetiva));
     }
-  }, [inventario, estadoCulinaria.energiaMaxBonusSeg > 0, modoVooAtivo]);
+  }, [inventario, estadoCulinaria.energiaMaxBonusSeg > 0, modoVooAtivo, bencaosAnjo.energia]);
 
   useEffect(() => {
     const engine = engineRef.current;
@@ -1502,6 +1535,9 @@ export default function App() {
   useEffect(() => { dialogoMissaoAbertoRef.current = dialogoMissaoAberto; }, [dialogoMissaoAberto]);
   useEffect(() => { ajudanteDialogoRef.current = ajudanteDialogo; }, [ajudanteDialogo]);
   useEffect(() => { dialogoNecromanteAbertoRef.current = dialogoNecromanteAberto; }, [dialogoNecromanteAberto]);
+  useEffect(() => { dialogoAnjoAbertoRef.current = dialogoAnjoAberto; }, [dialogoAnjoAberto]);
+  useEffect(() => { bencaosAnjoRef.current = bencaosAnjo; }, [bencaosAnjo]);
+  useEffect(() => { eventoNoturnoRef.current = eventoNoturno; }, [eventoNoturno]);
   useEffect(() => { missoesEventoRef.current = missoesEvento; }, [missoesEvento]);
   useEffect(() => { progressoVilasRef.current = progressoVilas; }, [progressoVilas]);
 
@@ -1586,6 +1622,7 @@ export default function App() {
   useEffect(() => { infoConstrucaoRef.current = infoConstrucao; }, [infoConstrucao]);
   useEffect(() => { qualidadeRef.current = qualidade; }, [qualidade]);
   useEffect(() => { raioRenderChunksRef.current = raioRenderChunks; }, [raioRenderChunks]);
+  useEffect(() => { raioPreModeloChunksRef.current = raioPreModeloChunks; }, [raioPreModeloChunks]);
   useEffect(() => { cicloAutomaticoRef.current = cicloAutomatico; }, [cicloAutomatico]);
   useEffect(() => {
     telaRef.current = tela;
@@ -1725,6 +1762,33 @@ export default function App() {
         },
         onEstradasProntas: () => {
           setVersaoEstradas((v) => v + 1);
+          const eng = engineRef.current;
+          if (atualizarSinalCeuPosEstradasRef.current && eng) {
+            atualizarSinalCeuPosEstradasRef.current = false;
+            const evAtual = eventoNoturnoRef.current;
+            if (evAtual.evento === 'sinal_ceu' && !evAtual.anjoReclamado) {
+              const posJog = eng.obterPosicaoJogadorMundo();
+              const local = escolherLocalSinalCeu(
+                posJog.mundoX,
+                posJog.mundoZ,
+                (x, z) => eng.obterLocalSeguroSinalCeu(x, z),
+              );
+              const proxEv: EstadoEventosNoturnos = {
+                ...evAtual,
+                estrelaMundoX: local.mundoX,
+                estrelaMundoZ: local.mundoZ,
+                direcaoTexto: local.direcaoTexto,
+              };
+              eventoNoturnoRef.current = proxEv;
+              setEventoNoturno(proxEv);
+              eng.definirEventoNoturno(proxEv);
+              if (telaRef.current === 'jogando') {
+                mostrarAvisoHud(
+                  `Um Sinal no Céu brilha a ${local.direcaoTexto}! Siga a estrela antes do amanhecer.`,
+                );
+              }
+            }
+          }
         },
         onContextoPerdido: (perdido) => setContextoPerdido(perdido),
         onHoraAuto: (h) => {
@@ -1836,6 +1900,61 @@ export default function App() {
                 }
               }
             }
+            const engEvento = engineRef.current;
+            if (engEvento) {
+              const evAtual = eventoNoturnoRef.current;
+              if (ehNoiteEvento(h)) {
+                const diaAtualEv = obterDiaNoMundo(engEvento.obterHorasDecorridasMundo());
+                const indiceNoite = calcularIndiceNoite(diaAtualEv, h);
+                if (evAtual.noiteSorteada !== indiceNoite) {
+                  const sorteado = sortearEventoNoite();
+                  let proxEv: EstadoEventosNoturnos = {
+                    noiteSorteada: indiceNoite,
+                    evento: sorteado,
+                    estrelaMundoX: 0,
+                    estrelaMundoZ: 0,
+                    direcaoTexto: '',
+                    anjoReclamado: false,
+                  };
+                  if (sorteado === 'sinal_ceu') {
+                    const posJog = engEvento.obterPosicaoJogadorMundo();
+                    const local = escolherLocalSinalCeu(
+                      posJog.mundoX,
+                      posJog.mundoZ,
+                      (x, z) => engEvento.obterLocalSeguroSinalCeu(x, z),
+                    );
+                    proxEv = {
+                      ...proxEv,
+                      estrelaMundoX: local.mundoX,
+                      estrelaMundoZ: local.mundoZ,
+                      direcaoTexto: local.direcaoTexto,
+                    };
+                    mostrarAvisoHud(
+                      `Um Sinal no Céu brilha a ${local.direcaoTexto}! Siga a estrela antes do amanhecer.`,
+                    );
+                  } else if (sorteado === 'lua_sangrenta') {
+                    mostrarAvisoHud(
+                      'Uma Lua Sangrenta ergueu-se no céu! Os guardas se recolheram e diabretes surgirão após as 21h.',
+                    );
+                  }
+                  eventoNoturnoRef.current = proxEv;
+                  setEventoNoturno(proxEv);
+                  engEvento.definirEventoNoturno(proxEv);
+                } else {
+                  engEvento.definirEventoNoturno(evAtual);
+                }
+              } else if (evAtual.evento !== 'nenhum') {
+                const proxEv: EstadoEventosNoturnos = {
+                  ...evAtual,
+                  evento: 'nenhum',
+                  anjoReclamado: false,
+                };
+                eventoNoturnoRef.current = proxEv;
+                setEventoNoturno(proxEv);
+                setDialogoAnjoAberto(false);
+                engEvento.definirEventoNoturno(proxEv);
+              }
+            }
           }
           sistemaTrilha.atualizarContexto({
             emJogo: telaRef.current === 'jogando',
@@ -1903,7 +2022,8 @@ export default function App() {
                   Math.max(
                     10,
                     VIDA_MAX_BASE +
-                      obterEfeitosAdorno(inventarioRef.current.equipados.adorno).vidaMaxBonus,
+                      obterEfeitosAdorno(inventarioRef.current.equipados.adorno).vidaMaxBonus +
+                      calcularBonusBencaosAnjo(bencaosAnjoRef.current).vidaBonusPermanente,
                   ) * 0.3,
                 ) &&
               agoraDano >= sangueFrioAteMsRef.current
@@ -2315,6 +2435,7 @@ export default function App() {
           setDialogoMissaoAberto(false);
           setAjudanteDialogo(null);
           setDialogoNecromanteAberto(false);
+          setDialogoAnjoAberto(false);
           setAgricultorDialogoVilaId(vilaId);
           tocarSfxUi('menu_open');
         },
@@ -2334,7 +2455,32 @@ export default function App() {
           setDialogoMissaoAberto(false);
           setAjudanteDialogo(null);
           setAgricultorDialogoVilaId(null);
+          setDialogoAnjoAberto(false);
           setDialogoNecromanteAberto(true);
+          tocarSfxUi('menu_open');
+        },
+        onInteragirAnjo: () => {
+          const ev = eventoNoturnoRef.current;
+          if (
+            ev.evento !== 'sinal_ceu' ||
+            ev.anjoReclamado ||
+            !ehNoiteEvento(horaRef.current) ||
+            dormindoRef.current ||
+            inventarioAbertoRef.current ||
+            bauAbertoRef.current ||
+            lojaVilaAbertoRef.current ||
+            fornoAbertoIdRef.current !== null ||
+            forjaAbertoIdRef.current !== null ||
+            modalDormirRef.current ||
+            vidaMortaRef.current
+          ) {
+            return;
+          }
+          setDialogoMissaoAberto(false);
+          setAjudanteDialogo(null);
+          setAgricultorDialogoVilaId(null);
+          setDialogoNecromanteAberto(false);
+          setDialogoAnjoAberto(true);
           tocarSfxUi('menu_open');
         },
         onNecromanteHostil: () => {
@@ -3183,9 +3329,15 @@ export default function App() {
     engine.definirMargemEsquerda(0);
     engine.definirQualidade(qualidadeRef.current);
     engine.definirCicloAutomatico(cicloAutomaticoRef.current);
-    engine.definirParametrosStreaming(raioRenderChunksRef.current, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
+    engine.definirParametrosStreaming(
+      raioRenderChunksRef.current,
+      PARAMETROS_PADRAO.uploadsPorFrame ?? 2,
+      raioPreModeloChunksRef.current,
+    );
     engine.definirArmaEquipada(obterArmaAtiva(inventarioRef.current).itemId);
     engine.definirEnergiaMax(atributosRef.current.estaminaMax);
+    engine.definirMultDanoBencao(calcularBonusBencaosAnjo(bencaosAnjoRef.current).multDanoPermanente);
+    engine.definirEventoNoturno(eventoNoturnoRef.current);
     engine.definirJogadorMorto(vidaMortaRef.current);
     engine.definirBauAberto(bauAbertoRef.current);
     engine.definirBloqueadoInput(
@@ -3226,6 +3378,12 @@ export default function App() {
         if (idReqInicio !== reqIdRef.current) return;
         setGerando(false);
         setTela('jogando');
+        const evAbertura = eventoNoturnoRef.current;
+        if (evAbertura.evento === 'sinal_ceu' && !evAbertura.anjoReclamado && evAbertura.direcaoTexto) {
+          mostrarAvisoHud(
+            `Um Sinal no Céu brilha a ${evAbertura.direcaoTexto}! Siga a estrela antes do amanhecer.`,
+          );
+        }
         window.requestAnimationFrame(() => engine.solicitarPointerLock());
       }, 2000);
     };
@@ -3377,6 +3535,16 @@ export default function App() {
         const habLoad = s.habilidades ?? criarEstadoHabilidadesInicial();
         habilidadesRef.current = habLoad;
         setHabilidades(habLoad);
+        const bencaosLoad = sanitizarEstadoBencaosAnjo(s.bencaosAnjo);
+        bencaosAnjoRef.current = bencaosLoad;
+        setBencaosAnjo(bencaosLoad);
+        engine.definirMultDanoBencao(calcularBonusBencaosAnjo(bencaosLoad).multDanoPermanente);
+        const evNoturnoLoad = sanitizarEstadoEventosNoturnos(s.eventoNoturno);
+        eventoNoturnoRef.current = evNoturnoLoad;
+        setEventoNoturno(evNoturnoLoad);
+        engine.definirEventoNoturno(evNoturnoLoad);
+        atualizarSinalCeuPosEstradasRef.current = false;
+        engine.definirTesteFrentePlacaAtivo(false);
         setModalDormirAberto(false);
         setDormindoNaTenda(false);
         setGaiolaAberta(null);
@@ -3485,6 +3653,7 @@ export default function App() {
           setDialogoMissaoAberto(false);
           setAjudanteDialogo(null);
           setDialogoNecromanteAberto(false);
+          setDialogoAnjoAberto(false);
         }
         agendarAberturaJogo(idReqInicio);
       } else if (pendente.tipo === 'novo') {
@@ -3529,9 +3698,10 @@ export default function App() {
             : { id: biomaSpawn?.id ?? 'floresta_temperada', nome: biomaSpawn?.nome ?? 'Novo Mundo' };
         biomaAtualRef.current = infoBioma;
         setBiomaAtual(infoBioma);
-        setHora(HORA_INICIAL_JOGO);
-        horaRef.current = HORA_INICIAL_JOGO;
-        engine.definirHora(HORA_INICIAL_JOGO);
+        const horaInicioTeste = 20.0; // 20:00 — noite já ativa com Sinal no Céu
+        setHora(horaInicioTeste);
+        horaRef.current = horaInicioTeste;
+        engine.definirHora(horaInicioTeste);
         engine.definirHorasDecorridasMundo(0);
         const mvNovo = Boolean(pendente.modoVoo);
         modoVooAtivoRef.current = mvNovo;
@@ -3596,6 +3766,12 @@ export default function App() {
         habilidadesRef.current = habNova;
         setHabilidades(habNova);
         setDialogoNecromanteAberto(false);
+        setDialogoAnjoAberto(false);
+        const bencaosNovas = criarEstadoBencaosAnjoInicial();
+        bencaosAnjoRef.current = bencaosNovas;
+        setBencaosAnjo(bencaosNovas);
+        engine.definirMultDanoBencao(1);
+        engine.definirTesteFrentePlacaAtivo(true);
         setModalDormirAberto(false);
         setDormindoNaTenda(false);
         setGaiolaAberta(null);
@@ -3647,6 +3823,23 @@ export default function App() {
           z: posMundoFinalZ,
           yaw: yawFinal,
         });
+        const localSinalInicial = escolherLocalSinalCeu(
+          posMundoFinalX,
+          posMundoFinalZ,
+          (x, z) => engine.obterLocalSeguroSinalCeu(x, z),
+        );
+        const evNoturnoNovo: EstadoEventosNoturnos = {
+          noiteSorteada: 1,
+          evento: 'sinal_ceu',
+          estrelaMundoX: localSinalInicial.mundoX,
+          estrelaMundoZ: localSinalInicial.mundoZ,
+          direcaoTexto: localSinalInicial.direcaoTexto,
+          anjoReclamado: false,
+        };
+        eventoNoturnoRef.current = evNoturnoNovo;
+        setEventoNoturno(evNoturnoNovo);
+        engine.definirEventoNoturno(evNoturnoNovo);
+        atualizarSinalCeuPosEstradasRef.current = true;
         const exploradosNovo = adicionarBiomaExplorado(
           [infoBioma.id],
           biomaSpawn?.id,
@@ -3697,7 +3890,7 @@ export default function App() {
           posX: spawnFinalX,
           posZ: spawnFinalZ,
           yaw: yawFinal,
-          horaDia: HORA_INICIAL_JOGO,
+          horaDia: horaInicioTeste,
           horasDecorridas: 0,
           energia: 100,
           atualizadoEm: Date.now(),
@@ -3722,6 +3915,8 @@ export default function App() {
           acampamento: engine.exportarEstadoAcampamento(),
           cavaloMontado: null,
           modoVoo: mvNovo,
+          bencaosAnjo: bencaosNovas,
+          eventoNoturno: evNoturnoNovo,
         };
         gravarSaveSlot(pendente.slotIdx, novoSave);
         setSlotsSave((prev) => {
@@ -3866,7 +4061,13 @@ export default function App() {
         const fatorDreno = (multClimaEnergia - 1) / 0.5;
         engineRef.current?.adicionarEnergia(-1.2 * fatorDreno);
       }
-      setVida((atual) => regenerarVidaSegundo(atual, intervalo, ef.vidaMaxBonus));
+      setVida((atual) =>
+        regenerarVidaSegundo(
+          atual,
+          intervalo,
+          ef.vidaMaxBonus + calcularBonusBencaosAnjo(bencaosAnjoRef.current).vidaBonusPermanente,
+        ),
+      );
     }, 1000);
     return () => window.clearInterval(id);
   }, [tela, vida.morto]);
@@ -3972,6 +4173,7 @@ export default function App() {
       ajudanteDialogo !== null ||
       agricultorDialogoVilaId !== null ||
       dialogoNecromanteAberto ||
+      dialogoAnjoAberto ||
       fornoAbertoId !== null ||
       forjaAbertoId !== null ||
       modalDormirAberto ||
@@ -3996,6 +4198,7 @@ export default function App() {
     ajudanteDialogo,
     agricultorDialogoVilaId,
     dialogoNecromanteAberto,
+    dialogoAnjoAberto,
     fornoAbertoId,
     forjaAbertoId,
     modalDormirAberto,
@@ -4034,8 +4237,12 @@ export default function App() {
   useEffect(() => { engineRef.current?.definirQualidade(qualidade); }, [qualidade]);
   useEffect(() => { engineRef.current?.definirCicloAutomatico(cicloAutomatico); }, [cicloAutomatico]);
   useEffect(() => {
-    engineRef.current?.definirParametrosStreaming(raioRenderChunks, PARAMETROS_PADRAO.uploadsPorFrame ?? 2);
-  }, [raioRenderChunks]);
+    engineRef.current?.definirParametrosStreaming(
+      raioRenderChunks,
+      PARAMETROS_PADRAO.uploadsPorFrame ?? 2,
+      raioPreModeloChunks,
+    );
+  }, [raioRenderChunks, raioPreModeloChunks]);
 
   const curarVidaJogador = useCallback((quantidade: number) => {
     if (quantidade <= 0) return;
@@ -4838,6 +5045,9 @@ export default function App() {
         } else if (dialogoNecromanteAbertoRef.current) {
           ev.preventDefault();
           setDialogoNecromanteAberto(false);
+        } else if (dialogoAnjoAbertoRef.current) {
+          ev.preventDefault();
+          setDialogoAnjoAberto(false);
         } else if (modalDormirRef.current) {
           ev.preventDefault();
           setModalDormirAberto(false);
@@ -4864,6 +5074,7 @@ export default function App() {
         habilidadesAbertoRef.current ||
         bauAbertoRef.current ||
         dialogoNecromanteAbertoRef.current ||
+        dialogoAnjoAbertoRef.current ||
         fornoAbertoIdRef.current !== null ||
         forjaAbertoIdRef.current !== null ||
         modalDormirRef.current ||
@@ -5172,6 +5383,7 @@ export default function App() {
       iniciarPertoCidadeCosteira: false,
       iniciarNaEntradaCaverna: false,
       raioRenderChunks,
+      raioPreModeloChunks,
     };
     carregarAposGeracaoRef.current = { tipo: 'novo', params, slotIdx, bioma, modoVoo };
     ultimoParamsRef.current = params;
@@ -5186,7 +5398,7 @@ export default function App() {
     } else {
       setSessao3DAtiva(true);
     }
-  }, [raioRenderChunks, solicitarGeracao]);
+  }, [raioRenderChunks, raioPreModeloChunks, solicitarGeracao]);
 
   const handleSelecionarSlotNovo = useCallback((slotIdx: IndiceSlotSave, modoVoo: boolean) => {
     setSlotSelecionadoNovo(slotIdx);
@@ -5222,6 +5434,7 @@ export default function App() {
       ...PARAMETROS_PADRAO,
       ...salvo.parametros,
       raioRenderChunks,
+      raioPreModeloChunks,
     };
     carregarAposGeracaoRef.current = { tipo: 'save', params, slotIdx, save: salvo };
     ultimoParamsRef.current = params;
@@ -5236,7 +5449,7 @@ export default function App() {
     } else {
       setSessao3DAtiva(true);
     }
-  }, [raioRenderChunks, solicitarGeracao]);
+  }, [raioRenderChunks, raioPreModeloChunks, solicitarGeracao]);
 
   const salvarJogoAgora = useCallback((
     forcar = false,
@@ -5280,6 +5493,8 @@ export default function App() {
         cavaloMontado: cavaloMontadoRef.current,
         modoVoo: modoVooAtivoRef.current,
         habilidades: habilidadesRef.current,
+        bencaosAnjo: bencaosAnjoRef.current,
+        eventoNoturno: eventoNoturnoRef.current,
       };
     };
 
@@ -5586,6 +5801,8 @@ export default function App() {
           onMudarQualidade={setQualidade}
           raioRenderChunks={raioRenderChunks}
           onMudarRaioRender={setRaioRenderChunks}
+          raioPreModeloChunks={raioPreModeloChunks}
+          onMudarRaioPreModelo={setRaioPreModeloChunks}
           hora={hora}
           onMudarHora={(h) => {
             setCicloAutomatico(false);
@@ -5716,6 +5933,8 @@ export default function App() {
             onMudarQualidade={setQualidade}
             raioRenderChunks={raioRenderChunks}
             onMudarRaioRender={setRaioRenderChunks}
+            raioPreModeloChunks={raioPreModeloChunks}
+            onMudarRaioPreModelo={setRaioPreModeloChunks}
             hora={hora}
             onMudarHora={(h) => {
               setCicloAutomatico(false);
@@ -6012,7 +6231,10 @@ export default function App() {
               </div>
             )}
 
-          <BarraVida estado={vida} vidaMaxBonus={efeitosAdorno.vidaMaxBonus} />
+          <BarraVida
+            estado={vida}
+            vidaMaxBonus={efeitosAdorno.vidaMaxBonus + bonusBencaosAnjo.vidaBonusPermanente}
+          />
           <BarraEnergia
             energia={energiaFP}
             maxEnergia={atributos.estaminaMax}
@@ -6548,6 +6770,60 @@ export default function App() {
                 tocarSfxUi('confirm');
                 mostrarAvisoHud('Ajudante Esqueleto construído! Equipe-o no slot de Adorno.');
                 return { ok: true, mensagem: res.mensagem };
+              }}
+            />
+          )}
+
+          {dialogoAnjoAberto && !vida.morto && !dormindo && (
+            <DialogoAnjo
+              aberto={dialogoAnjoAberto}
+              bencaosAtuais={bencaosAnjo}
+              onFechar={() => setDialogoAnjoAberto(false)}
+              onEscolherBencao={(tipo: TipoBencaoAnjo) => {
+                const proxBencaos = aplicarBencaoAnjo(bencaosAnjoRef.current, tipo);
+                bencaosAnjoRef.current = proxBencaos;
+                setBencaosAnjo(proxBencaos);
+                const bonus = calcularBonusBencaosAnjo(proxBencaos);
+                if (tipo === 'vida') {
+                  const vidaMaxBonusTotal =
+                    obterEfeitosAdorno(inventarioRef.current.equipados.adorno).vidaMaxBonus +
+                    bonus.vidaBonusPermanente;
+                  setVida((atual) => ({
+                    ...atual,
+                    vidaBonusExtra: Math.min(
+                      vidaMaxBonusTotal,
+                      Math.max(0, atual.vidaBonusExtra ?? 0) + BENCAO_VIDA_VALOR,
+                    ),
+                  }));
+                  mostrarAvisoHud(`Bênção recebida: +${BENCAO_VIDA_VALOR} de vida permanentemente!`);
+                } else if (tipo === 'dano') {
+                  engineRef.current?.definirMultDanoBencao(bonus.multDanoPermanente);
+                  mostrarAvisoHud(
+                    `Bênção recebida: +${Math.round(BENCAO_DANO_PCT * 100)}% de dano permanentemente!`,
+                  );
+                } else if (tipo === 'energia') {
+                  const inv = inventarioRef.current;
+                  const maxEfetiva =
+                    calcularEnergiaMaximaSobrevivencia({ fome: inv.fome, sono: inv.sono }) +
+                    obterEfeitosAdorno(inv.equipados.adorno).energiaMaxBonus +
+                    obterBonusEnergiaMaxCulinaria(estadoCulinariaRef.current) +
+                    bonus.energiaBonusPermanente;
+                  engineRef.current?.definirEnergiaMax(maxEfetiva);
+                  engineRef.current?.adicionarEnergia(BENCAO_ENERGIA_VALOR);
+                  setEnergiaFP((atual) => Math.min(maxEfetiva, atual + BENCAO_ENERGIA_VALOR));
+                  mostrarAvisoHud(
+                    `Bênção recebida: +${BENCAO_ENERGIA_VALOR} de energia permanentemente!`,
+                  );
+                }
+                const proxEvento: EstadoEventosNoturnos = {
+                  ...eventoNoturnoRef.current,
+                  anjoReclamado: true,
+                };
+                eventoNoturnoRef.current = proxEvento;
+                setEventoNoturno(proxEvento);
+                engineRef.current?.definirEventoNoturno(proxEvento);
+                setDialogoAnjoAberto(false);
+                tocarSfxUi('confirm');
               }}
             />
           )}

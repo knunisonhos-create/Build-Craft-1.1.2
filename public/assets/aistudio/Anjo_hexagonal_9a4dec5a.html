@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Anjo hexagonal</title>
+<meta name="claude:search" content="Modelo 3D interativo de um anjo adulto feito só com cilindros hexagonais, com grandes asas de penas brancas em várias camadas, auréola dourada, cabelo loiro e túnica branca longa com barra dourada. Texturas procedurais de 32x32 pixels com ruído e esqueleto pronto para animar, com poses de parado, andar e voar. Estilo low-poly parecido com voxel.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>
+:root{--bg:#e9eef5;--fg:#1d2733;--pn:#d3dce8;--ac:#b58412;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14202e;--fg:#eef3fa;--pn:#223347;--ac:#f1cf6a}}
+:root[data-theme="dark"]{--bg:#14202e;--fg:#eef3fa;--pn:#223347;--ac:#f1cf6a}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:15px/1.4 "Trebuchet MS",Verdana,sans-serif;overflow:hidden;position:relative}
+#stage{position:absolute;inset:0}
+canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}
+.ui{position:absolute;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;flex-wrap:wrap;gap:8px;justify-content:center;align-items:center;padding:0 12px}
+button{font:inherit;color:var(--fg);background:var(--pn);border:2px solid transparent;padding:8px 16px;cursor:pointer;clip-path:polygon(10px 0,calc(100% - 10px) 0,100% 50%,calc(100% - 10px) 100%,10px 100%,0 50%)}
+button[aria-pressed="true"]{background:var(--ac);color:#10170b;font-weight:bold}
+button:focus-visible{outline:3px solid var(--ac);outline-offset:2px}
+label{display:flex;gap:6px;align-items:center;margin-left:8px}
+h1{position:absolute;left:16px;top:calc(12px + env(safe-area-inset-top,0px));margin:0;font-size:22px}
+p.h{position:absolute;left:16px;top:calc(44px + env(safe-area-inset-top,0px));margin:0;font-size:13px;opacity:.75;max-width:60ch}
+</style>
+</head>
+<body>
+<div id="stage"></div>
+<h1>Anjo hexagonal</h1>
+<p class="h">Arraste para girar e role para aproximar. O console expõe <code>angel.bones</code> para animar à mão.</p>
+<div class="ui">
+<button data-m="idle" aria-pressed="false">Parado</button>
+<button data-m="walk" aria-pressed="false">Andar</button>
+<button data-m="fly" aria-pressed="true">Voar</button>
+<label><input type="checkbox" id="ax"> Mostrar ossos</label>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const T=THREE;
+let seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const n=a=>(rnd()-.5)*2*a;
+
+// ---------- texturas 32x32 com ruído ----------
+function tex(fn,rep){
+  const c=document.createElement('canvas');c.width=c.height=32;
+  const x=c.getContext('2d'),im=x.createImageData(32,32);
+  for(let j=0;j<32;j++)for(let i=0;i<32;i++){const p=fn(i,j),k=(j*32+i)*4;im.data[k]=p[0];im.data[k+1]=p[1];im.data[k+2]=p[2];im.data[k+3]=255}
+  x.putImageData(im,0,0);
+  const t=new T.CanvasTexture(c);
+  t.magFilter=t.minFilter=T.NearestFilter;t.wrapS=t.wrapT=T.RepeatWrapping;
+  t.repeat.set(rep||6,1);t.encoding=T.sRGBEncoding;return t;
+}
+const M=(fn,rep,o)=>new T.MeshPhongMaterial(Object.assign({map:tex(fn,rep),flatShading:true,shininess:0,specular:0},o));
+const skin=M((x,y)=>{let v=n(9);if(rnd()<.04)v-=18;return[236+v,194+v,164+v*.9]});
+const hair=M((x,y)=>{const v=n(14)+Math.sin(x*1.2)*8;return[236+v,196+v,84+v*.6]});
+const robe=M((x,y)=>{const v=n(7)+(x%5==0?-10:0);if(y>=29)return[226+v,184+v,60+v*.5];return[246+v,244+v,238+v]});
+const gold=M((x,y)=>{const v=n(12);return[226+v,184+v,60+v*.5]});
+const halo=M((x,y)=>{const v=n(10);return[255,224+v,110+v]},6,{emissive:0x7a5c00});
+const wingM=M((x,y)=>{const v=n(7),l=(x==15||x==16)?-34:((x+y*2)%7==0?-12:0);return[248+v+l,248+v+l,252+l]},6,{side:T.DoubleSide});
+const eyeSide=M((x,y)=>[238+n(6),236+n(6),230]);
+const eyeCap=M((x,y)=>{const dx=x-16,dy=y-16,q=dx*dx+dy*dy;if(q<18)return[12,10,8];if(q<80)return[70+n(8),120+n(8),190+n(8)];return[242+n(6),240+n(6),234+n(6)]},1);
+const lip=M((x,y)=>{const v=n(8);return[214+v,120+v*.6,120+v*.6]});
+const stone=M((x,y)=>{const v=n(8);const l=(y%11==0||(x+(Math.floor(y/11)%2)*8)%16==0)?-26:0;return[232+v+l,236+v+l,246+v+l]},8);
+
+// ---------- helpers de geometria (tudo hexagonal) ----------
+const scene=new T.Scene(),axes=[],B={};
+function hex(p,rt,rb,h,m,y,sx,sz){
+  const g=new T.CylinderGeometry(rt,rb,h,6);g.rotateY(Math.PI/6);
+  const s=new T.Mesh(g,m);s.position.y=y||0;s.scale.set(sx||1,1,sz||1);p.add(s);return s;
+}
+function J(name,parent,x,y,z){
+  const g=new T.Group();g.name=name;g.position.set(x||0,y||0,z||0);parent.add(g);B[name]=g;
+  const a=new T.AxesHelper(.09);a.visible=false;a.material.depthTest=false;a.renderOrder=10;g.add(a);axes.push(a);return g;
+}
+const hang=(j,rt,rb,len,m)=>hex(j,rt,rb,len,m,-len/2);
+
+// ---------- esqueleto ----------
+function feathers(bone,blen,cnt,l0,l1,s,off){
+  for(let i=0;i<cnt;i++){
+    const u=cnt>1?i/(cnt-1):0,len=l0+(l1-l0)*u,y=-(.04+i*(blen-.06)/Math.max(1,cnt-1));
+    for(const layer of[0,1]){
+      const g=new T.Group();g.position.set(0,y,layer?.012:-.006);
+      g.rotation.z=-s*(Math.PI/2-.3*(u-.5)-off);
+      const L=layer?len*.55:len;
+      hex(g,.05,.034,L,wingM,-L/2,1,.07);
+      bone.add(g);
+    }
+  }
+}
+const root=J('root',scene);
+const hips=J('hips',root,0,.85,0);
+hex(hips,.12,.13,.14,skin,0,1,.85);
+{const g=new T.CylinderGeometry(.13,.34,.8,6);g.rotateY(Math.PI/6);const m=new T.Mesh(g,robe);m.position.y=-.35;m.scale.set(1,1,.9);hips.add(m)}
+const spine=J('spine',hips,0,.06,0);hex(spine,.2,.11,.42,robe,.21,1,.8);
+hex(spine,.115,.115,.05,gold,.02,1,.82);
+const chest=J('chest',spine,0,.34,0);
+const neck=J('neck',chest,0,.04,0);hex(neck,.05,.055,.11,skin,.05);hex(neck,.11,.13,.04,gold,-.01,1,.85);
+const head=J('head',neck,0,.1,0);hex(head,.115,.105,.24,skin,.12,1,.95);
+// cabelo dourado
+hex(head,.128,.126,.065,hair,.2225,1.1,1).position.z=-.01;
+for(const s of[-1,1])hex(head,.05,.05,.09,hair,.2,1,1.4).position.set(s*.1,.2,-.03);
+hex(head,.12,.12,.1,hair,.14,1,.9).position.z=-.07;
+hex(head,.1,.075,.3,hair,-.05,1,.7).position.z=-.095;
+// auréola
+const haloJ=J('halo',head,0,.37,0);
+{const g=new T.TorusGeometry(.13,.013,4,6);g.rotateX(Math.PI/2);haloJ.add(new T.Mesh(g,halo))}
+// rosto
+for(const s of[-1,1]){
+  const g=new T.CylinderGeometry(.027,.027,.012,6);g.rotateX(Math.PI/2);
+  const e=new T.Mesh(g,[eyeSide,eyeCap,eyeSide]);e.position.set(s*.045,.14,.094);head.add(e);
+  const bg=new T.CylinderGeometry(.009,.009,.06,6);bg.rotateZ(Math.PI/2);
+  const br=new T.Mesh(bg,hair);br.position.set(s*.048,.175,.095);br.rotation.z=-s*.08;head.add(br);
+  const ear=J('ear'+(s<0?'L':'R'),head,s*.112,.12,0);ear.userData.base=0;hex(ear,.03,.03,.02,skin,0,1,1.3).rotation.z=Math.PI/2;
+}
+const nose=J('nose',head,0,.1,.09);
+{const g=new T.CylinderGeometry(.012,.026,.055,6);g.rotateX(Math.PI/2);const m=new T.Mesh(g,skin);m.position.z=.025;nose.add(m)}
+const jaw=J('jaw',head,0,.02,.02);
+{const g=new T.CylinderGeometry(.011,.011,.05,6);g.rotateZ(Math.PI/2);const m=new T.Mesh(g,lip);m.position.set(0,.04,.075);jaw.add(m)}
+for(const s of[-1,1]){
+  const S=s<0?'L':'R';
+  // braço com manga larga
+  const sh=J('shoulder'+S,chest,s*.26,.06,0);hang(sh,.03,.026,.27,skin);hang(sh,.05,.075,.18,robe);
+  const el=J('elbow'+S,sh,0,-.27,0);hang(el,.026,.02,.25,skin);
+  const hd=J('hand'+S,el,0,-.25,0);hex(hd,.03,.03,.07,skin,-.02);
+  // asa cheia de penas
+  const w1=J('wing'+S+'1',chest,s*.09,.08,-.12);w1.rotation.order='YXZ';hang(w1,.03,.024,.26,gold);feathers(w1,.26,4,.2,.28,s,.45);
+  const w2=J('wing'+S+'2',w1,0,-.26,0);hang(w2,.024,.018,.32,gold);feathers(w2,.32,6,.3,.42,s,.3);
+  [[-.6,.4],[-1.2,.44],[-1.75,.38]].forEach(([a,len],i)=>{
+    const f=J('wing'+S+'f'+(i+1),w2,0,-.32,0);f.rotation.z=s*a;hang(f,.016,.009,len,gold);feathers(f,len,7,.4,.46,s,.15);
+  });
+  // perna fina
+  const th=J('thigh'+S,hips,s*.08,-.05,0);hang(th,.045,.034,.38,skin);
+  const sn=J('shin'+S,th,0,-.38,0);hang(sn,.034,.026,.38,skin);
+  const ft=J('foot'+S,sn,0,-.38,0);
+  const fg=new T.CylinderGeometry(.025,.045,.2,6);fg.rotateX(Math.PI/2);
+  const f=new T.Mesh(fg,skin);f.position.set(0,0,.06);f.scale.y=.6;ft.add(f);
+}
+// chão
+{const g=new T.CylinderGeometry(1.1,1.1,.06,6);const p=new T.Mesh(g,stone);p.position.y=-.03;scene.add(p)}
+
+// ---------- cena ----------
+scene.add(new T.HemisphereLight(0xffffff,0x445533,.85));
+const sun=new T.DirectionalLight(0xfff0d0,.7);sun.position.set(2,3,2);scene.add(sun);
+const rim=new T.DirectionalLight(0x88aaff,.3);rim.position.set(-2,1,-2);scene.add(rim);
+const stage=document.getElementById('stage');
+const R=new T.WebGLRenderer({antialias:true,alpha:true});
+R.outputEncoding=T.sRGBEncoding;R.setClearColor(0,0);stage.appendChild(R.domElement);
+const cam=new T.PerspectiveCamera(40,1,.1,50);
+let th=.6,ph=1.4,rad=5.6;
+function place(){cam.position.set(rad*Math.sin(ph)*Math.sin(th),.9+rad*Math.cos(ph),rad*Math.sin(ph)*Math.cos(th));cam.lookAt(0,.9,0)}
+function size(){const w=stage.clientWidth,h=stage.clientHeight;R.setSize(w,h,false);R.setPixelRatio(Math.min(devicePixelRatio,2));cam.aspect=w/h;cam.updateProjectionMatrix()}
+addEventListener('resize',size);size();place();
+let drag=null;const cv=R.domElement;
+cv.addEventListener('pointerdown',e=>{drag=[e.clientX,e.clientY];cv.setPointerCapture(e.pointerId)});
+cv.addEventListener('pointermove',e=>{if(!drag)return;th-=(e.clientX-drag[0])*.008;ph=Math.min(2,Math.max(.4,ph-(e.clientY-drag[1])*.006));drag=[e.clientX,e.clientY];place()});
+cv.addEventListener('pointerup',()=>drag=null);
+cv.addEventListener('wheel',e=>{e.preventDefault();rad=Math.min(9,Math.max(1.8,rad*(1+e.deltaY*.001)));place()},{passive:false});
+
+// ---------- animação ----------
+const ez=x=>x*x*(3-2*x);
+function key(p,k){for(let i=1;i<k.length;i++)if(p<=k[i][0]){const a=k[i-1],b=k[i],u=ez((p-a[0])/(b[0]-a[0]));return a[1]+(b[1]-a[1])*u}return k[k.length-1][1]}
+let mode='fly';
+function rest(){
+  root.position.set(0,0,0);hips.position.y=.85;hips.rotation.set(0,0,0);spine.rotation.set(0,0,0);chest.rotation.set(.05,0,0);head.rotation.set(0,0,0);jaw.rotation.x=0;
+  for(const S of['L','R']){const k=S=='L'?-1:1;
+    B['thigh'+S].rotation.set(0,0,0);B['shin'+S].rotation.set(0,0,0);
+    B['shoulder'+S].rotation.set(.1,0,k*.12);B['elbow'+S].rotation.set(-.3,0,0);
+    B['wing'+S+'1'].rotation.set(0,k*.35,k*2);B['wing'+S+'2'].rotation.set(0,0,k*.5);
+  }
+}
+function tick(t){
+  rest();
+  chest.rotation.x+=Math.sin(t*2.2)*.02;head.rotation.y=Math.sin(t*.7)*.25;
+  haloJ.rotation.y=t*1.2;haloJ.position.y=.37+Math.sin(t*2)*.01;
+  const fl=Math.sin(t*1.6)*.07;
+  for(const S of['L','R']){const k=S=='L'?-1:1;B['wing'+S+'1'].rotation.z+=k*fl;B['wing'+S+'2'].rotation.z+=k*fl*.5}
+  if(mode=='walk'){
+    const a=t*5,sn=Math.sin(a);
+    hips.position.y=.85+Math.abs(Math.cos(a))*.025;hips.rotation.y=sn*.08;chest.rotation.y=-sn*.08;
+    B.thighL.rotation.x=-sn*.4;B.thighR.rotation.x=sn*.4;
+    B.shinL.rotation.x=Math.max(0,Math.cos(a))*.6;B.shinR.rotation.x=Math.max(0,-Math.cos(a))*.6;
+    B.shoulderL.rotation.x=.1+sn*.4;B.shoulderR.rotation.x=.1-sn*.4;
+  }else if(mode=='fly'){
+    const f=Math.sin(t*4.5);
+    root.position.y=.5+Math.sin(t*2)*.06;chest.rotation.x=.12;head.rotation.x=-.08;
+    for(const S of['L','R']){const k=S=='L'?-1:1;
+      B['wing'+S+'1'].rotation.z=k*(2+f*.45);B['wing'+S+'2'].rotation.z=k*(.5+Math.sin(t*4.5-1)*.22);
+      B['shoulder'+S].rotation.set(.6,k*.3,k*.1);B['elbow'+S].rotation.x=-1.3;
+      B['thigh'+S].rotation.x=S=='L'?.12:.2;B['shin'+S].rotation.x=.25;
+    }
+  }
+}
+const clk=new T.Clock();
+(function loop(){tick(clk.getElapsedTime());R.render(scene,cam);requestAnimationFrame(loop)})();
+
+// ---------- UI ----------
+document.querySelectorAll('button[data-m]').forEach(b=>b.addEventListener('click',()=>{
+  mode=b.dataset.m;document.querySelectorAll('button[data-m]').forEach(x=>x.setAttribute('aria-pressed',x==b));
+}));
+document.getElementById('ax').addEventListener('change',e=>axes.forEach(a=>a.visible=e.target.checked));
+window.angel={root,bones:B};
+</script>
+</body>
+</html>

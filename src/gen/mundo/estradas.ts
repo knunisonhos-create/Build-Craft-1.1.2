@@ -35,6 +35,7 @@ import {
   obterPlanoCavernasMundo,
   type ContextoGeracaoMundo,
 } from './alturaChunk';
+import { avaliarLagoaOuOasisNoPonto } from './aguaChunk';
 import { avaliarBiomaAncoras } from './biomasIlha';
 import { avaliarCampoRio } from './campoRios';
 import type { PlanoCavernasMundo } from './cavernas';
@@ -127,6 +128,8 @@ export interface AmostradoresTerrenoEstrada {
   amostrarAgua: (mx: number, mz: number) => boolean;
   ehTerraFirme: (mx: number, mz: number) => boolean;
   ehMontanha?: (mx: number, mz: number) => boolean;
+  /** Quando verdadeiro, indica lago/lagoa/oásis/poça — estradas devem contornar em vez de construir ponte. */
+  ehLago?: (mx: number, mz: number) => boolean;
 }
 
 const BIOMAS_MONTANHA_SET = new Set<number>([7, 16, 17, 21, 22]); // montanha_roxa, chapada, canion, pico_alpino, terras_vulcanicas
@@ -200,6 +203,7 @@ export function criarAmostradoresMacroMundo(
   avaliarCelulaAStar: (mx: number, mz: number) => {
     ehTerra: boolean;
     ehAgua: boolean;
+    ehLago: boolean;
     ehMontanha: boolean;
     alturaBlocos: number;
   };
@@ -216,7 +220,7 @@ export function criarAmostradoresMacroMundo(
       parametros.nivelMar,
     );
     if (!il.ehTerra || !il.ilhaPrincipal) {
-      return { ehTerra: false, ehAgua: true, ehMontanha: false, alturaBlocos: 0.25 };
+      return { ehTerra: false, ehAgua: true, ehLago: false, ehMontanha: false, alturaBlocos: 0.25 };
     }
     const amBioma = avaliarBiomaAncoras(
       il.ilhaPrincipal,
@@ -246,11 +250,24 @@ export function criarAmostradoresMacroMundo(
       amBioma.bioma,
       parametros.numRios,
     );
-    const ehAgua = rio.ehRioPrincipal || rio.ehAfluente || rio.influenciaCanal >= 0.45;
+    const resLago = avaliarLagoaOuOasisNoPonto(
+      ctx.ctxAgua.ruidoLago,
+      ctx.seedNum,
+      mx,
+      mz,
+      amBioma.bioma,
+      amBioma.umidade,
+      env.envelopeBlocos,
+      il.mascara,
+    );
+    const ehRio = rio.ehRioPrincipal || rio.ehAfluente || rio.influenciaCanal >= 0.45;
+    const ehLago = !ehRio && (resLago.ehLagoa || resLago.ehOasis);
+    const ehAgua = ehRio || ehLago;
     const ehMontanha = BIOMAS_MONTANHA_SET.has(amBioma.bioma) || env.mascaraEscarpa > 0.25;
     return {
       ehTerra: true,
       ehAgua,
+      ehLago,
       ehMontanha,
       alturaBlocos: Math.max(0.5, env.envelopeBlocos),
     };
@@ -270,6 +287,7 @@ export function criarAmostradoresMacroMundo(
     },
     amostrarAltura: (mx, mz) => avaliarPonto(mx, mz).alturaBlocos,
     amostrarAgua: (mx, mz) => avaliarPonto(mx, mz).ehAgua,
+    ehLago: (mx, mz) => avaliarPonto(mx, mz).ehLago,
     ehMontanha: (mx, mz) => avaliarPonto(mx, mz).ehMontanha,
     avaliarCelulaAStar: avaliarPonto,
   };
@@ -718,6 +736,7 @@ export interface OpcoesTracadoEstradas {
     avaliarCelulaAStar?: (mx: number, mz: number) => {
       ehTerra: boolean;
       ehAgua: boolean;
+      ehLago?: boolean;
       ehMontanha: boolean;
       alturaBlocos: number;
     };
@@ -843,7 +862,7 @@ export function tracarESuavizarTodasEstradas(
   const raioIsencaoSq = raioIsencao * raioIsencao;
 
   // Cache preguiçoso por célula da grade (~16 blocos)
-  // 0 = não avaliado, 1 = terra seca, 2 = água de rio, 3 = mar, 4 = obstáculo
+  // 0 = não avaliado, 1 = terra seca, 2 = água de rio, 3 = mar, 4 = obstáculo, 5 = lago/lagoa/poça
   const estado = new Uint8Array(totalCelulas);
   const altCel = new Float32Array(totalCelulas);
   const montanhaCel = new Uint8Array(totalCelulas);
@@ -869,6 +888,10 @@ export function tracarESuavizarTodasEstradas(
         estado[ci] = 4;
         return 4;
       }
+      if (r.ehLago) {
+        estado[ci] = 5;
+        return 5;
+      }
       estado[ci] = r.ehAgua ? 2 : 1;
       return estado[ci];
     }
@@ -886,11 +909,15 @@ export function tracarESuavizarTodasEstradas(
       estado[ci] = 4;
       return 4;
     }
+    if (am.ehLago?.(wx, wz)) {
+      estado[ci] = 5;
+      return 5;
+    }
     estado[ci] = am.amostrarAgua(wx, wz) ? 2 : 1;
     return estado[ci];
   };
 
-  // Cache leve para pontos médios (grade de 8 blocos): bit0=ehTerra, bit1=ehAgua
+  // Cache leve para pontos médios (grade de 8 blocos): bit0=ehTerra, bit1=ehRio, bit2=ehLago
   const cacheMeio = new Map<number, number>();
   const avaliarMeio = (mx: number, mz: number): number => {
     const hx = Math.round((mx - gx0) / (passo * 0.5));
@@ -902,10 +929,12 @@ export function tracarESuavizarTodasEstradas(
     if (am.avaliarCelulaAStar) {
       const r = am.avaliarCelulaAStar(mx, mz);
       if (r.ehTerra) flags |= 1;
-      if (r.ehAgua) flags |= 2;
+      if (r.ehLago) flags |= 4;
+      else if (r.ehAgua) flags |= 2;
     } else {
       if (am.ehTerraFirme(mx, mz)) flags |= 1;
-      if (am.amostrarAgua(mx, mz)) flags |= 2;
+      if (am.ehLago?.(mx, mz)) flags |= 4;
+      else if (am.amostrarAgua(mx, mz)) flags |= 2;
     }
     cacheMeio.set(key, flags);
     return flags;
@@ -976,6 +1005,7 @@ export function tracarESuavizarTodasEstradas(
       const x = ax + (bx - ax) * t;
       const z = az + (bz - az) * t;
       if (!pontoValidoSemObstaculo(x, z, sX, sZ, gX, gZ)) return false;
+      if (am.ehLago?.(x, z)) return false;
       if (exigirSeco && am.amostrarAgua(x, z)) return false;
       const h = am.amostrarAltura(x, z);
       if (h > hMax || h < hMin) return false;
@@ -1119,9 +1149,13 @@ export function tracarESuavizarTodasEstradas(
         const altAcima = Math.max(0, altV - 13);
         const custoMontanha = (montanhaCel[v] ? 44 : 0) + altAcima * 3.8;
 
+        const midLago = estadoV === 5 || (midFlags & 4) !== 0;
         const midAgua = estadoV === 2 || (midFlags & 2) !== 0;
         let custoAgua = 0;
-        if (midAgua) {
+        if (midLago && !pertoInicio && !pertoFim) {
+          // Estradas devem contornar lagos/lagoas/oásis/poças em vez de construir ponte através deles
+          custoAgua += 4800 * lenMul;
+        } else if (midAgua) {
           custoAgua += 280 * lenMul;
           if (estadoU !== 2) custoAgua += 140; // entrada na água
           if (dirU >= 0 && dirU !== d) custoAgua += 560; // força travessia em linha reta!

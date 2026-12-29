@@ -155,6 +155,13 @@ export interface CallbacksPrimeiraPessoa {
     footY: number,
     raioJogador: number,
   ) => number | null;
+  /** Retorna true se o jogador estiver sobre ponte, tabuleiro ou escada subível (sem drenar energia de inclinação). */
+  onAvaliarSobrePonte?: (
+    x: number,
+    z: number,
+    footY: number,
+    raioJogador: number,
+  ) => boolean;
   onConsultarEscadaParede?: (
     x: number,
     footY: number,
@@ -995,12 +1002,18 @@ export class ControladorPrimeiraPessoa {
       const d = distancias[k];
       const ax = this.posicao.x + _frente.x * d;
       const az = this.posicao.z + _frente.z * d;
+      if (this.callbacks.onAvaliarSobrePonte?.(ax, az, baseFootY, RAIO_JOGADOR)) {
+        continue;
+      }
       const hAlvo = this.avaliarAlturaSolo(ax, az);
       const subida = hAlvo - baseFootY;
       if (subida > minSubida && subida <= maxSubida) {
         // Garante que o topo do tile adjacente superior seja relativamente apoiável
         const alvoFinalX = this.posicao.x + _frente.x * Math.max(d, 0.85);
         const alvoFinalZ = this.posicao.z + _frente.z * Math.max(d, 0.85);
+        if (this.callbacks.onAvaliarSobrePonte?.(alvoFinalX, alvoFinalZ, baseFootY, RAIO_JOGADOR)) {
+          continue;
+        }
         const hFinal = this.avaliarAlturaSolo(alvoFinalX, alvoFinalZ);
         if (hFinal - hAlvo > 0.38) continue;
 
@@ -1033,7 +1046,7 @@ export class ControladorPrimeiraPessoa {
   }
 
   definirEnergiaMax(max: number): void {
-    this.energiaMax = clamp(max, 0, 140);
+    this.energiaMax = clamp(max, 0, 300);
     if (this.energia > this.energiaMax) {
       this.energia = this.energiaMax;
       this.emitirEnergia();
@@ -1432,12 +1445,18 @@ export class ControladorPrimeiraPessoa {
       : this.callbacks.onAvaliarAguaTerreno
         ? this.callbacks.onAvaliarAguaTerreno(this.posicao.x, this.posicao.z, this.footY)
         : hSoloAtual < ALTURA_AGUA_MAR - 0.03;
-    const naAgua = !this.voando && !emCavernaAtual && !emGelo && (naAguaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
+    const sobrePonte =
+      info.naPonte ||
+      (!emVooCruzeiro &&
+        !emCavernaAtual &&
+        Boolean(this.callbacks.onAvaliarSobrePonte?.(this.posicao.x, this.posicao.z, this.footY, RAIO_JOGADOR)));
+    const naAgua =
+      !this.voando && !emCavernaAtual && !emGelo && (naAguaTerreno || info.naAgua) && !sobrePonte && !info.naJangada;
     this.naAguaAtual = naAgua;
 
     const inclEfetiva = inclLajes / this.multiplicadorSubirEncostas;
-    const emInclinacao3 = !this.voando && !naAgua && inclEfetiva >= 2.55 && inclEfetiva < 3.55;
-    const emInclinacao4 = !this.voando && !naAgua && inclEfetiva >= 3.55;
+    const emInclinacao3 = !this.voando && !naAgua && !sobrePonte && inclEfetiva >= 2.55 && inclEfetiva < 3.55;
+    const emInclinacao4 = !this.voando && !naAgua && !sobrePonte && inclEfetiva >= 3.55;
 
     // 2. Energia e velocidade efetiva (na água nunca corre; mover na água gasta energia como corrida)
     if (this.energiaInfinita || this.modoVooPermitido) {
@@ -1483,8 +1502,8 @@ export class ControladorPrimeiraPessoa {
       }
     }
 
-    // 3. Escalada ao saltar + frente em paredes de até 6 tiles (consome toda a energia)
-    if (!this.voando && querPular && fwd > 0 && this.tentarIniciarEscalada(this.footY)) {
+    // 3. Escalada ao saltar + frente em paredes de até 6 tiles (consome toda a energia; desativada sobre pontes)
+    if (!this.voando && !sobrePonte && querPular && fwd > 0 && this.tentarIniciarEscalada(this.footY)) {
       return;
     }
 
@@ -1777,7 +1796,7 @@ export class ControladorPrimeiraPessoa {
       let melhorApoio = -Infinity;
       const checarApoio = (ox: number, oz: number) => {
         const h = this.avaliarAlturaSolo(this.posicao.x + ox, this.posicao.z + oz, this.footY);
-        const validoAgua = h >= ALTURA_AGUA_MAR - 0.03 || info.naPonte || info.naJangada;
+        const validoAgua = h >= ALTURA_AGUA_MAR - 0.03 || sobrePonte || info.naJangada;
         if (validoAgua && h >= this.footY - limQueda && h <= this.footY + 0.08 && h > melhorApoio) {
           melhorApoio = h;
         }
@@ -1803,6 +1822,11 @@ export class ControladorPrimeiraPessoa {
           this.footY,
           RAIO_JOGADOR,
         ) ?? null);
+    const sobrePonteNova =
+      info.naPonte ||
+      (!emVooCruzeiro &&
+        !dentroCavNova &&
+        Boolean(this.callbacks.onAvaliarSobrePonte?.(this.posicao.x, this.posicao.z, this.footY, RAIO_JOGADOR)));
 
     const alturaGeloNova = dentroCavNova
       ? null
@@ -1816,7 +1840,8 @@ export class ControladorPrimeiraPessoa {
       : this.callbacks.onAvaliarAguaTerreno
         ? this.callbacks.onAvaliarAguaTerreno(this.posicao.x, this.posicao.z, this.footY)
         : hSoloSuporte < ALTURA_AGUA_MAR - 0.03;
-    const naAguaNova = !emVooCruzeiro && !dentroCavNova && !emGeloNovo && (naAguaNovaTerreno || info.naAgua) && !info.naPonte && !info.naJangada;
+    const naAguaNova =
+      !emVooCruzeiro && !dentroCavNova && !emGeloNovo && (naAguaNovaTerreno || info.naAgua) && !sobrePonteNova && !info.naJangada;
     this.naAguaAtual = this.voando ? false : naAguaNova;
     const pisoTerreno = naAguaNova
       ? Math.max(hSoloSuporte, ALTURA_AGUA_MAR - PROFUNDIDADE_AGUA_CORPO)

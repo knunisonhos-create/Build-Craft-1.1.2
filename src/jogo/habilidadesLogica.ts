@@ -192,6 +192,7 @@ const CRIATURAS_NOTURNAS = new Set<string>([
   'monstro_pantano',
   'troll',
   'slime_sombrio',
+  'diabrete',
 ]);
 
 export function ehMonstroForte(tipo: TipoCriatura | string): boolean {
@@ -1009,6 +1010,8 @@ export function calcularXpMonstro(tipo: TipoCriatura | string): number {
     case 'goblin_neve':
     case 'cacto':
       return 26;
+    case 'diabrete':
+      return 30;
     case 'esqueleto':
     case 'lobo':
     case 'goblin':

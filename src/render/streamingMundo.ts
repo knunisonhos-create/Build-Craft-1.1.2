@@ -48,6 +48,7 @@ import {
   type PlanoEstradasMundo,
 } from '../gen/mundo/estradas';
 import {
+  criarAmostradorCampoAbertoComContexto,
   criarAmostradorSecoComContexto,
   gerarZonasPerigoComRelatorio,
   type RelatorioZonasPerigo,
@@ -58,6 +59,9 @@ import { avancarOverviewMundoRgba, type EstadoOverviewMundo } from '../ui/mapaTe
 import { calcularRaioRenderEfetivo } from './vooLogica';
 import {
   limitarRaioChunks,
+  limitarRaioPreModeloChunks,
+  RAIO_CHUNKS_PADRAO,
+  RAIO_PRE_MODELO_PADRAO,
 } from './otimizacaoDinamicaLogica';
 import {
   DIST_MIN_SETTLE_OBJETOS_CHUNKS,
@@ -363,6 +367,7 @@ export class StreamingMundo {
   private parametros: ParametrosGeracao | null = null;
   private seedAtual = '';
   private ctxHorizonte: ContextoGeracaoMundo | null = null;
+  private amostradorCampoAberto: ((mx: number, mz: number) => boolean) | null = null;
   private overviewMundoCache: EstadoOverviewMundo | null = null;
   private planoEstradas: PlanoEstradasMundo | null = null;
   private estradaWorkerAtivo: Worker | null = null;
@@ -417,7 +422,8 @@ export class StreamingMundo {
 
   private offsetMundoX = 0;
   private offsetMundoZ = 0;
-  private raioRender = 15;
+  private raioRender = RAIO_CHUNKS_PADRAO;
+  private raioPreModelo = RAIO_PRE_MODELO_PADRAO;
   private uploadsPorFrame = 2;
   private usarSombras = false;
   private geometriasVivas = 0;
@@ -605,7 +611,10 @@ export class StreamingMundo {
 
     this.parametros = { ...parametros };
     this.seedAtual = parametros.seed;
-    this.raioRender = limitarRaioChunks(parametros.raioRenderChunks ?? 8);
+    this.raioRender = limitarRaioChunks(parametros.raioRenderChunks ?? RAIO_CHUNKS_PADRAO);
+    this.raioPreModelo = limitarRaioPreModeloChunks(
+      parametros.raioPreModeloChunks ?? RAIO_PRE_MODELO_PADRAO,
+    );
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(parametros.uploadsPorFrame ?? 2)));
     this.usarSombras = usarSombras;
     this.offsetMundoX = offsetCenaX;
@@ -617,6 +626,7 @@ export class StreamingMundo {
     if (mudouSeed) {
       this.limparTudo();
       this.ctxHorizonte = criarContextoGeracaoMundo(parametros.seed, hashSeed(parametros.seed), parametros);
+      this.amostradorCampoAberto = null;
       this.overviewMundoCache = null;
       this.ultimoHorizonteCx = Number.NaN;
       this.ultimoHorizonteCz = Number.NaN;
@@ -873,7 +883,12 @@ export class StreamingMundo {
     return !this.dentroExclusao(cx, cz);
   }
 
-  definirParametrosStreaming(raioRenderChunks: number, uploadsPorFrame: number, usarSombras: boolean): void {
+  definirParametrosStreaming(
+    raioRenderChunks: number,
+    uploadsPorFrame: number,
+    usarSombras: boolean,
+    raioPreModeloChunks?: number,
+  ): void {
     const novoRaio = limitarRaioChunks(raioRenderChunks);
     if (novoRaio !== this.raioRender) {
       this.raioRender = novoRaio;
@@ -881,6 +896,15 @@ export class StreamingMundo {
       this.ultimoCamCz = Number.NaN;
       this.ultimoHorizonteCx = Number.NaN;
       this.ultimoHorizonteCz = Number.NaN;
+    }
+    if (raioPreModeloChunks !== undefined) {
+      const novoPreModelo = limitarRaioPreModeloChunks(raioPreModeloChunks);
+      if (novoPreModelo !== this.raioPreModelo) {
+        this.raioPreModelo = novoPreModelo;
+        this.ultimoCamCx = Number.NaN;
+        this.ultimoCamCz = Number.NaN;
+        this.ultimoScanMs = 0;
+      }
     }
     this.uploadsPorFrame = Math.max(1, Math.min(8, Math.round(uploadsPorFrame)));
     if (usarSombras !== this.usarSombras) {
@@ -910,6 +934,7 @@ export class StreamingMundo {
     this.filaUploadSujo = false;
     this.emVoo.clear();
     this.emVooPorChave.clear();
+    this.amostradorCampoAberto = null;
     this.limparCacheWorkers();
     for (let i = 0; i < this.workerReqId.length; i++) this.workerReqId[i] = null;
     if (this.fallbackTimer !== null) {
@@ -1076,10 +1101,14 @@ export class StreamingMundo {
       temDetalhe ? dists.rochaDetalhe : 0,
       dists.rocha,
     );
-    const novoModoArbusto: ModoPropChunk =
-      this.modoVooAtivo || !temDetalhe
-        ? 'oculto'
-        : avaliarModoPropChunk(dist, entrada.modoArbustoAtual, dists.arbustoDetalhe, dists.arbusto);
+    const novoModoArbusto: ModoPropChunk = this.modoVooAtivo
+      ? 'oculto'
+      : avaliarModoPropChunk(
+          dist,
+          entrada.modoArbustoAtual,
+          temDetalhe ? dists.arbustoDetalhe : 0,
+          dists.arbusto,
+        );
 
     entrada.modoArvoreAtual = novoModoArvore;
     entrada.modoRochaAtual = novoModoRocha;
@@ -1477,7 +1506,12 @@ export class StreamingMundo {
 
       // 1. Agenda chunks ausentes ou que mudaram de LOD dentro do raio visível + pequena reserva,
       //    usando centro de prefetch deslocado pela velocidade para preparar terreno antes de entrar na visão
-      const { limLod1, limLod2 } = calcularLimitesLod(this.raioRender, raioEfetivo, this.modoVooAtivo);
+      const { limLod1, limLod2 } = calcularLimitesLod(
+        this.raioRender,
+        raioEfetivo,
+        this.modoVooAtivo,
+        this.raioPreModelo,
+      );
       const centroScanCx = pred.lookaheadChunks >= 0.75 ? pred.predCx : camCx;
       const centroScanCz = pred.lookaheadChunks >= 0.75 ? pred.predCz : camCz;
       const minScanCx = Math.min(camCx, centroScanCx) - raioGen;
@@ -1635,7 +1669,11 @@ export class StreamingMundo {
         }
       }
 
-      const distsVis = calcularDistanciasVisibilidadeObjetos(raioEfetivo, this.modoVooAtivo);
+      const distsVis = calcularDistanciasVisibilidadeObjetos(
+        raioEfetivo,
+        this.modoVooAtivo,
+        this.raioPreModelo,
+      );
       for (const [chave, entrada] of this.chunks.entries()) {
         const dx = entrada.cx - camCx;
         const dz = entrada.cz - camCz;
@@ -1816,7 +1854,11 @@ export class StreamingMundo {
     }
 
     // 4. Upload atômico para GPU a partir da fila dedicada, respeitando orçamento de tempo e FPS
-    const distsUpload = calcularDistanciasVisibilidadeObjetos(raioEfetivo, this.modoVooAtivo);
+    const distsUpload = calcularDistanciasVisibilidadeObjetos(
+      raioEfetivo,
+      this.modoVooAtivo,
+      this.raioPreModelo,
+    );
     const seedNumUpload = hashSeed(this.seedAtual);
 
     const tUploadInicio = performance.now();
@@ -3156,6 +3198,29 @@ export class StreamingMundo {
     out.biomaId = bDef?.id ?? 'planicie';
     out.tileId = tDef?.id ?? 'grama_baixa';
     return out;
+  }
+
+  /**
+   * Verifica deterministicamente se `(mundoX, mundoZ)` está em campo aberto e terra firme
+   * (longe de oceano, rios e encostas íngremes), funcionando inclusive a >1000 blocos em chunks não carregados.
+   */
+  ehCampoAbertoSecoGlobal(mundoX: number, mundoZ: number): boolean {
+    if (!this.parametros) return true;
+    if (!this.ctxHorizonte) {
+      this.ctxHorizonte = criarContextoGeracaoMundo(
+        this.parametros.seed,
+        hashSeed(this.parametros.seed),
+        this.parametros,
+      );
+      this.amostradorCampoAberto = null;
+    }
+    if (!this.amostradorCampoAberto) {
+      this.amostradorCampoAberto = criarAmostradorCampoAbertoComContexto(
+        this.ctxHorizonte,
+        this.parametros,
+      );
+    }
+    return this.amostradorCampoAberto(mundoX, mundoZ);
   }
 
   obterTelemetria(): TelemetriaStreaming {

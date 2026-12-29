@@ -174,3 +174,24 @@ test('constantes de vento e settle vertical são consistentes e finitas', () => 
   assert.ok(y0 < yMeio && yMeio < 0);
   assert.equal(yFim, 0);
 });
+
+test('raioPreModeloChunks define troca para modelos simplificados sem cortar visão total', () => {
+  const padrao = calcularDistanciasVisibilidadeObjetos(10, false, 6);
+  assert.equal(padrao.arvoreDetalhe, 6);
+  assert.equal(padrao.rochaDetalhe, 6);
+  assert.equal(padrao.arbustoDetalhe, 6);
+  assert.ok(padrao.arvore > 9, 'árvores simplificadas devem continuar visíveis até perto de 10 chunks');
+  assert.ok(padrao.rocha > 8, 'rochas simplificadas devem continuar visíveis até ~8.4 chunks');
+  assert.ok(padrao.arbusto > 7, 'arbustos simplificados devem continuar visíveis até ~7.2 chunks');
+
+  const curto = calcularDistanciasVisibilidadeObjetos(10, false, 2);
+  assert.equal(curto.arvoreDetalhe, 2);
+  assert.equal(curto.arvore, padrao.arvore, 'reduzir pré-modelo não pode encolher distância total');
+  assert.equal(curto.grama, padrao.grama, 'reduzir pré-modelo não pode cortar grama próxima');
+
+  const cheio = calcularDistanciasVisibilidadeObjetos(10, false, 10);
+  assert.equal(cheio.arvoreDetalhe, cheio.arvore);
+  assert.equal(cheio.rochaDetalhe, cheio.rocha);
+  assert.equal(cheio.arbustoDetalhe, cheio.arbusto);
+});
+

@@ -1019,6 +1019,7 @@ const SPRITES_BASE_32: Record<TipoItemId, SpritePixelArtDef> = {
   barra_ouro: pBarra(RAMPA.ouro, 564),
   moeda: pMoeda(565),
   pedra_lua: pCristal(RAMPA.lunar, RAMPA.lunar[3], 566),
+  fragmento_lua_sangue: pCristal(RAMPA.vermelho, RAMPA.fogo[3], 599),
   coracao_gelo: pCristal(RAMPA.gelo, RAMPA.gelo[3], 567),
   nucleo_azul: pCristal(RAMPA.azul, RAMPA.turquesa[3], 568),
   fragmento_sombrio: pCristal(RAMPA.sombrio, RAMPA.roxo[3], 569),

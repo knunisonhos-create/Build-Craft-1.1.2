@@ -40,6 +40,7 @@ import {
   criar_lobisomem_quad,
   criar_lobo,
 } from './modelos/monstrosNoiteModelos';
+import { criar_diabrete } from './modelos/eventosNoturnosModelos';
 
 export type TipoCriatura =
   | 'aldea'
@@ -74,7 +75,8 @@ export type TipoCriatura =
   | 'ladra'
   | 'lobo'
   | 'lobisomem_quad'
-  | 'lobisomem_bipe';
+  | 'lobisomem_bipe'
+  | 'diabrete';
 
 export type ComportamentoCriatura = 'passivo' | 'aldeao' | 'guarda' | 'hostil';
 export type HorarioCriatura = 'dia' | 'noite' | 'ambos';
@@ -516,7 +518,7 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     biomas: ['floresta_temperada', 'floresta_outonal', 'savana', 'floresta_bambu', 'estepe'],
     velocidade: 1.35,
     velocidadePerseguicao: 3.4,
-    dano: 4,
+    dano: 12,
     vida: 30,
     raioDeteccao: 11,
     raioAtaque: 1.9,
@@ -794,6 +796,29 @@ export const CATALOGO_CRIATURAS: Record<TipoCriatura, DefinicaoCriatura> = {
     escala: 1.12,
     tempoDesistenciaSeg: 40,
     criarModelo: criar_lobisomem_bipe,
+  },
+  diabrete: {
+    id: 'diabrete',
+    nome: 'Diabrete',
+    comportamento: 'hostil',
+    horario: 'noite',
+    raridade: 'muito_raro',
+    pesoSpawn: 0,
+    maxAtivos: 6,
+    biomas: 'todos',
+    velocidade: 2.35,
+    velocidadePerseguicao: 4.15,
+    dano: 10,
+    vida: 50,
+    raioDeteccao: 22,
+    raioAtaque: 3.8,
+    cooldownAtaque: 1.15,
+    escala: 1.05,
+    voa: true,
+    alturaVooMin: 2.2,
+    alturaVooMax: 6.2,
+    tempoDesistenciaSeg: 32,
+    criarModelo: criar_diabrete,
   },
 };
 

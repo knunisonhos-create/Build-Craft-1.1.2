@@ -355,8 +355,9 @@ export interface ParametrosGeracao {
   iniciarNaEntradaCaverna?: boolean;    // Inicia a janela e o spawn diretamente de frente à entrada da caverna
   /** Segmentos de estradas filtrados localmente para este chunk (enviados ao worker apenas quando próximos). */
   segmentosEstrada?: SegmentoEstradaLocal[];
-  raioRenderChunks?: number;   // Padrão 8 chunks
-  uploadsPorFrame?: number;    // Padrão 2 uploads de malha por frame
+  raioRenderChunks?: number;      // Padrão 10 chunks
+  raioPreModeloChunks?: number;   // Padrão 6 chunks
+  uploadsPorFrame?: number;       // Padrão 2 uploads de malha por frame
   zonasAplanadas?: ZonaAplanamento[]; // Zonas planas (acampamento inicial, vilas)
   zonasCidadeNivelada?: ZonaCidadeNivelada[]; // Grades terraceadas (cidades muradas)
 }
@@ -386,7 +387,8 @@ export const PARAMETROS_PADRAO: ParametrosGeracao = {
   direcaoVento: 40,
   temperaturaGlobal: 0.0,
   umidadeGlobal: 0.0,
-  raioRenderChunks: 8,
+  raioRenderChunks: 10,
+  raioPreModeloChunks: 6,
   uploadsPorFrame: 2,
 };
 

@@ -44,7 +44,7 @@ test('todos os 18 arquivos de monstros/combate e 4 trilhas ambiente em OGG exist
 
 test('NENHUM monstro hostil do catálogo fica sem sons de proximidade, combate e morte', () => {
   const tiposCatalogo = Object.keys(CATALOGO_CRIATURAS) as TipoCriatura[];
-  assert.equal(tiposCatalogo.length, 32);
+  assert.equal(tiposCatalogo.length, 34);
 
   for (const tipo of tiposCatalogo) {
     const def = CATALOGO_CRIATURAS[tipo];

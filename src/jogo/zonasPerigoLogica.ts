@@ -321,6 +321,86 @@ function criarAmostradorSecoReal(parametros: ParametrosGeracao): (mx: number, mz
   return criarAmostradorSecoComContexto(ctx, parametros);
 }
 
+/**
+ * Amostrador determinístico de campo aberto em terra firme (longe de oceano, rios e escarpas)
+ * para qualquer coordenada do mundo, mesmo em chunks ainda não carregados.
+ */
+export function criarAmostradorCampoAbertoComContexto(
+  ctx: ContextoGeracaoMundo,
+  parametros: ParametrosGeracao,
+): (mx: number, mz: number) => boolean {
+  const todasMassas = ctx.cacheMacro.mundoContinente.todasMassas;
+  const cache = new Map<string, boolean>();
+
+  const verificar = (qx: number, qz: number): boolean => {
+    const il = avaliarIlhasNoPonto(
+      todasMassas,
+      ctx.ctxIlhas,
+      qx,
+      qz,
+      parametros.escalaRuido,
+      parametros.nivelMar,
+    );
+    if (!il.ehTerra || !il.ilhaPrincipal || il.margemCosta < 14) return false;
+
+    const amBioma = avaliarBiomaAncoras(
+      il.ilhaPrincipal,
+      ctx.ctxBiomas,
+      qx,
+      qz,
+      il.mascara,
+      il.margemCosta,
+      parametros.temperaturaGlobal,
+      parametros.umidadeGlobal,
+    );
+    const env = avaliarEnvelopeNoPonto(
+      il.ilhaPrincipal,
+      ctx.ctxEnvelope,
+      qx,
+      qz,
+      il.mascara,
+      parametros.escalaRuido,
+      amBioma.altMaxRaroBioma,
+    );
+    if (env.mascaraEscarpa !== 0) return false;
+    if (Math.hypot(env.gradX, env.gradZ) > 0.25) return false;
+    if (env.envelopeBlocos < 1.5 || env.envelopeBlocos > 34) return false;
+
+    for (const [ox, oz] of [
+      [0, 0],
+      [8, 0],
+      [-8, 0],
+      [0, 8],
+      [0, -8],
+    ]) {
+      const amRio = avaliarCampoRio(
+        ctx.ctxCampoRios,
+        qx + ox,
+        qz + oz,
+        env.envelopeBlocos,
+        il.margemCosta,
+        amBioma.bioma,
+        parametros.numRios,
+      );
+      if (amRio.ehRioPrincipal || amRio.ehAfluente || amRio.influenciaCanal > 0.08) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  return (mx: number, mz: number): boolean => {
+    const qx = Math.round(mx);
+    const qz = Math.round(mz);
+    const chave = `${qx},${qz}`;
+    const cached = cache.get(chave);
+    if (cached !== undefined) return cached;
+    const ok = verificar(qx, qz);
+    if (cache.size < 20000) cache.set(chave, ok);
+    return ok;
+  };
+}
+
 const DIST_SEGURO_LEITO_MARGEM_PLACA = 2.25;
 const TAMANHO_CELULA_SEG_ESTRADA = 128;
 

@@ -39,6 +39,7 @@ export const POSTURA_POR_CRIATURA: Record<TipoCriatura, PosturaCriatura> = {
   esqueleto: 'bipede',
   ladra: 'bipede',
   lobisomem_bipe: 'bipede',
+  diabrete: 'bipede',
 
   // Quadrúpedes e rastejantes/baixos (caem de lado)
   coelho: 'quadrupede',

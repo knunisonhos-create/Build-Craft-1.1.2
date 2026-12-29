@@ -631,4 +631,29 @@ test('Etapa 4: ponte de madeira mesclada passa na guarda de peso, gera escadas e
   }
 });
 
+test('Etapa 2: A* contorna lago/poça sem gerar ponte sobre ele', () => {
+  const lugares: NoLugarEstrada[] = [
+    criarLugarTeste('vila:o', 'vila', -160, 0, 0),
+    criarLugarTeste('vila:l', 'vila', 160, 0, 0),
+  ];
+  const grafo = planejarGrafoLigacoesEstradas(lugares);
+  const ehLago = (x: number, z: number): boolean => Math.hypot(x, z) <= 56;
+  const plano = tracarESuavizarTodasEstradas(grafo, 'lago_contorno', {
+    limitesMundo: { minX: -256, maxX: 256, minZ: -256, maxZ: 256 },
+    amostradores: {
+      ehTerraFirme: () => true,
+      amostrarAgua: ehLago,
+      ehLago,
+      amostrarAltura: () => 5,
+    },
+  });
 
+  assert.equal(plano.estradas.length, 1);
+  assert.equal(plano.pontes.length, 0, 'estrada não deve construir ponte cruzando lago/poça');
+  const pts = plano.estradas[0].pontos;
+  const maxDesvioZ = Math.max(...pts.map((p) => Math.abs(p.z)));
+  assert.ok(maxDesvioZ >= 48, `estrada deve contornar o lago (desvioZ=${maxDesvioZ.toFixed(1)})`);
+  for (const p of pts) {
+    assert.equal(ehLago(p.x, p.z), false, `ponto da estrada (${p.x},${p.z}) atravessou o lago`);
+  }
+});

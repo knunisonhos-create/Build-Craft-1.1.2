@@ -18,7 +18,11 @@ import {
   type ConfigAudio,
 } from '../audio/configAudio';
 import type { QualidadeGrafica } from '../tipos';
-import { RAIO_CHUNKS_MAX } from '../render/otimizacaoDinamicaLogica';
+import {
+  RAIO_CHUNKS_MAX,
+  RAIO_PRE_MODELO_MAX,
+  RAIO_PRE_MODELO_MIN,
+} from '../render/otimizacaoDinamicaLogica';
 import type { IndiceSlotSave } from '../jogo/savesLogica';
 import type { ResumoSlotSave } from './TelaInicial';
 
@@ -33,6 +37,8 @@ interface PropsMenuPausa {
   onMudarQualidade: (q: QualidadeGrafica) => void;
   raioRenderChunks: number;
   onMudarRaioRender: (r: number) => void;
+  raioPreModeloChunks: number;
+  onMudarRaioPreModelo: (r: number) => void;
   hora: number;
   onMudarHora: (h: number) => void;
   cicloAutomatico: boolean;
@@ -56,6 +62,8 @@ export function MenuPausa({
   onMudarQualidade,
   raioRenderChunks,
   onMudarRaioRender,
+  raioPreModeloChunks,
+  onMudarRaioPreModelo,
   hora,
   onMudarHora,
   cicloAutomatico,
@@ -317,6 +325,29 @@ export function MenuPausa({
                 onChange={(e) => onMudarRaioRender(Number(e.target.value))}
                 className="w-full accent-[#e59d3a]"
               />
+            </div>
+
+            <div>
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="font-bold tracking-wider text-slate-300 uppercase">
+                  Distância de pré-modelos
+                </span>
+                <span className="font-mono text-[#f4c668] tabular-nums">
+                  {raioPreModeloChunks} chunks
+                </span>
+              </div>
+              <input
+                type="range"
+                min={RAIO_PRE_MODELO_MIN}
+                max={RAIO_PRE_MODELO_MAX}
+                step={1}
+                value={raioPreModeloChunks}
+                onChange={(e) => onMudarRaioPreModelo(Number(e.target.value))}
+                className="w-full accent-[#e59d3a]"
+              />
+              <p className="mt-1 text-[10px] text-slate-400">
+                Além deste raio, árvores, rochas e arbustos usam modelos simplificados.
+              </p>
             </div>
 
             <div>

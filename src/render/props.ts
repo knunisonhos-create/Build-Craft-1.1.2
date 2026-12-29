@@ -1801,6 +1801,8 @@ const _corVeioCobreProxy = new THREE.Color('#8e6e58');
 const _corVeioFerroProxy = new THREE.Color('#828b96');
 const _corVeioPrataProxy = new THREE.Color('#b4bcc6');
 const _corVeioOuroProxy = new THREE.Color('#a6966a');
+const _corArbustoProxy = new THREE.Color('#346c36');
+const _corArbustoCactoProxy = new THREE.Color('#4b7a3f');
 
 const _dummy = new THREE.Object3D();
 const _instCor = new THREE.Color();
@@ -2419,6 +2421,8 @@ export class GerenciadorProps {
           rochas.push(x, y, z, sx, sy, sz, rotY, cr, cg, cb);
         }
       } else if (cat === 'arbusto' && incluirArbustos) {
+        const corArbusto =
+          lote.tipo === 'arbusto_espinhos_cacto' ? _corArbustoCactoProxy : _corArbustoProxy;
         for (let i = 0; i < qtd; i++) {
           const o = i * 9;
           arbustos.push(
@@ -2427,9 +2431,9 @@ export class GerenciadorProps {
             dados[o + 2],
             dados[o + 3],
             dados[o + 4],
-            dados[o + 5],
-            dados[o + 6],
-            dados[o + 7],
+            corArbusto.r,
+            corArbusto.g,
+            corArbusto.b,
           );
         }
       }
@@ -2598,7 +2602,7 @@ export class GerenciadorProps {
     const grupo = new THREE.Group();
     const disposables: THREE.BufferGeometry[] = [];
     if (modoDetalhe === 'distante') {
-      this.anexarProxiesDistantes(lotes, grupo, false);
+      this.anexarProxiesDistantes(lotes, grupo, !modoVoo);
       return { grupo, disposables };
     }
     for (const lote of lotes) {
