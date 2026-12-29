@@ -543,7 +543,7 @@ export function MenuPausa({
               {
                 titulo: 'Menus e Exploração',
                 itens: [
-                  { tecla: 'Q', desc: 'Abrir ou fechar o Inventário e Equipamentos' },
+                  { tecla: 'Q', desc: 'Abrir ou fechar o Inventário e Equipamentos (pausa o mundo)' },
                   { tecla: 'F', desc: 'Abrir ou fechar o Menu de Criação de Itens' },
                   { tecla: 'H', desc: 'Abrir ou fechar a Árvore de Habilidades' },
                   { tecla: 'M', desc: 'Abrir ou fechar o Mapa Expandido' },

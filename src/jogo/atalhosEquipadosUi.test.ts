@@ -79,8 +79,16 @@ test('BarraAcoes inclui ícones clicáveis de Inventário e Habilidades (com bad
   }
 
   const app = readFileSync(new URL('../App.tsx', import.meta.url), 'utf8');
+  assert.ok(app.includes("ev.code === 'KeyQ'"));
   assert.ok(app.includes("ev.code === 'KeyF'"));
   assert.ok(app.includes("ev.code === 'KeyH'"));
   assert.ok(app.includes("ev.code === 'KeyL'"));
   assert.ok(app.includes("setAbaInventario('criar')"));
+  assert.ok(app.includes('definirMundoPausado(mundoPausado)'));
+  assert.ok(app.includes('if (mundoPausadoRef.current) return;'));
+
+  const engine = readFileSync(new URL('../render/engine.ts', import.meta.url), 'utf8');
+  assert.ok(engine.includes('definirMundoPausado(pausado: boolean)'));
+  assert.ok(engine.includes('const pausado = this.mundoPausado;'));
+  assert.ok(engine.includes('if (!pausado) {'));
 });

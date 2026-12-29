@@ -1249,6 +1249,7 @@ export class EngineIlha {
   private readonly corHemiSoloCaverna = new THREE.Color('#0b0c12');
   private readonly corAmbCaverna = new THREE.Color('#141724');
   private inputBloqueadoUI = false;
+  private mundoPausado = false;
   private ultimoSpawnTile: [number, number] | null = null;
   private readonly particulas: SistemaParticulas;
   private readonly chuva: SistemaChuva;
@@ -2716,6 +2717,10 @@ export class EngineIlha {
       this.ataquesCorpoACorpoPendentes = [];
     }
     this.cameraFP.definirBloqueadoInput(bloqueado);
+  }
+
+  definirMundoPausado(pausado: boolean): void {
+    this.mundoPausado = pausado;
   }
 
   definirBauAberto(aberto: boolean, bauId = 'inicial'): void {
@@ -9353,51 +9358,55 @@ export class EngineIlha {
     }
 
     const agora = performance.now();
-    const dt = Math.min(0.1, Math.max(0.001, (agora - this.tempoAnteriorMs) / 1000));
+    const dtBruto = Math.min(0.1, Math.max(0.001, (agora - this.tempoAnteriorMs) / 1000));
     this.tempoAnteriorMs = agora;
 
-    const animar = !this.reduzMovimento;
+    const pausado = this.mundoPausado;
+    const dt = pausado ? 0 : dtBruto;
+    const animar = !this.reduzMovimento && !pausado;
     if (animar) {
       this.tempoAcumulado += dt;
     }
 
     // Efeito especial da 4ª cidade desabitada: ao entrar pelos portões salva a hora atual,
     // acelera o tempo até meia-noite (00:00) e mantém lá; ao sair restaura a hora exata anterior.
-    let naCidadeDesabitadaAgora = false;
-    if (this.modoJogo && this.cidadesMuradas.size > 0) {
-      const jogMundoX = this.cameraFP.posicao.x - this.offsetCenaX;
-      const jogMundoZ = this.cameraFP.posicao.z - this.offsetCenaZ;
-      for (const entry of this.cidadesMuradas.values()) {
-        if (!entry.info.ehDesabitada) continue;
-        // Histerese leve: entra ao passar da linha da muralha (-1.5), sai ao passar para fora (+2.0)
-        const folga = this.dentroCidadeAmaldicoada ? 2.0 : -1.5;
-        if (estaDentroPoligonoCidade(entry.info, jogMundoX, jogMundoZ, folga)) {
-          naCidadeDesabitadaAgora = true;
-          break;
+    if (!pausado) {
+      let naCidadeDesabitadaAgora = false;
+      if (this.modoJogo && this.cidadesMuradas.size > 0) {
+        const jogMundoX = this.cameraFP.posicao.x - this.offsetCenaX;
+        const jogMundoZ = this.cameraFP.posicao.z - this.offsetCenaZ;
+        for (const entry of this.cidadesMuradas.values()) {
+          if (!entry.info.ehDesabitada) continue;
+          // Histerese leve: entra ao passar da linha da muralha (-1.5), sai ao passar para fora (+2.0)
+          const folga = this.dentroCidadeAmaldicoada ? 2.0 : -1.5;
+          if (estaDentroPoligonoCidade(entry.info, jogMundoX, jogMundoZ, folga)) {
+            naCidadeDesabitadaAgora = true;
+            break;
+          }
         }
       }
-    }
-    if (naCidadeDesabitadaAgora) {
-      if (!this.dentroCidadeAmaldicoada) {
-        this.dentroCidadeAmaldicoada = true;
-        this.horaAntesCidadeAmaldicoada = this.hora;
-      }
-      this.hora = avancarRelogioParaMeiaNoite(this.hora, dt, 14);
-      if (agora - this.ultimoSyncHoraAmaldicoadaMs > 80) {
-        this.ultimoSyncHoraAmaldicoadaMs = agora;
-        this.callbacks.onHoraAuto?.(this.hora);
-      }
-    } else if (this.dentroCidadeAmaldicoada) {
-      this.dentroCidadeAmaldicoada = false;
-      if (this.horaAntesCidadeAmaldicoada !== null) {
-        this.hora = this.horaAntesCidadeAmaldicoada;
-        this.horaAntesCidadeAmaldicoada = null;
-        this.callbacks.onHoraAuto?.(this.hora);
+      if (naCidadeDesabitadaAgora) {
+        if (!this.dentroCidadeAmaldicoada) {
+          this.dentroCidadeAmaldicoada = true;
+          this.horaAntesCidadeAmaldicoada = this.hora;
+        }
+        this.hora = avancarRelogioParaMeiaNoite(this.hora, dt, 14);
+        if (agora - this.ultimoSyncHoraAmaldicoadaMs > 80) {
+          this.ultimoSyncHoraAmaldicoadaMs = agora;
+          this.callbacks.onHoraAuto?.(this.hora);
+        }
+      } else if (this.dentroCidadeAmaldicoada) {
+        this.dentroCidadeAmaldicoada = false;
+        if (this.horaAntesCidadeAmaldicoada !== null) {
+          this.hora = this.horaAntesCidadeAmaldicoada;
+          this.horaAntesCidadeAmaldicoada = null;
+          this.callbacks.onHoraAuto?.(this.hora);
+        }
       }
     }
 
     // Ciclo automático contínuo de dia e noite (10 min de dia / 10 min de noite)
-    if (this.cicloAutomatico && !this.dentroCidadeAmaldicoada) {
+    if (!pausado && this.cicloAutomatico && !this.dentroCidadeAmaldicoada) {
       const horaAntes = this.hora;
       this.hora = avancarHoraCiclo(this.hora, dt);
       const deltaHoras = (this.hora - horaAntes + 24) % 24;
@@ -9439,13 +9448,15 @@ export class EngineIlha {
     // Atualiza câmera ativa (primeira pessoa em tempo real no jogo; isométrica na preparação)
     const emFP = this.modoJogo;
     if (emFP) {
-      if (!this.jogadorMorto) {
+      if (!this.jogadorMorto && !pausado) {
         this.cameraFP.atualizar(dt, this.isSoftwareGl);
       }
       this.atualizarVisualCordaGancho();
     } else {
       this.grupoCordaGancho.visible = false;
-      this.cameraCtrl.atualizar(dt, this.isSoftwareGl);
+      if (!pausado) {
+        this.cameraCtrl.atualizar(dt, this.isSoftwareGl);
+      }
     }
     const emVooAgora = emFP && this.cameraFP.estaVoando();
     if (emVooAgora !== this.otimizacaoVooAtiva) {
@@ -9515,43 +9526,45 @@ export class EngineIlha {
         resCavCheck?.emCaverna && resCavCheck.temTeto && !resCavCheck.ehAcessoExterior,
       );
     }
-    if (emFP && !this.jogadorMorto && !dentroCavernaCoberta) {
-      const camPos = this.cameraFP.camera.position;
-      const amCam = this.amostrarMundoCriatura(camPos.x, camPos.z, footYCavFrame);
-      const ehGeloCam = amCam?.tileId === 'rio_congelado';
-      const ehLavaCam = Boolean(amCam?.tileId?.includes('lava'));
-      const voandoAgora = this.cameraFP.estaVoando();
-      const naAguaCam = Boolean(
-        amCam?.ehAgua &&
-          !ehGeloCam &&
-          !ehLavaCam &&
-          (this.cameraFP.estaNaAgua() ||
-            (typeof amCam.alturaAgua === 'number' && camPos.y < amCam.alturaAgua && !voandoAgora)),
-      );
-      const submerso = estaCameraSubmersa({
-        naAgua: naAguaCam,
-        ehGelo: ehGeloCam,
-        voando: voandoAgora,
-        eyeY: camPos.y,
-        nivelAgua: amCam?.alturaAgua,
-        jaSubmerso: this.estadoMergulho.submerso,
-      });
-      const resMergulho = atualizarEstadoMergulho(this.estadoMergulho, submerso, dt);
-      this.estadoMergulho = resMergulho.estado;
-      if (resMergulho.danoAfogamento > 0) {
-        this.callbacks.onDanoJogador?.(resMergulho.danoAfogamento, 'Afogamento');
+    if (!pausado) {
+      if (emFP && !this.jogadorMorto && !dentroCavernaCoberta) {
+        const camPos = this.cameraFP.camera.position;
+        const amCam = this.amostrarMundoCriatura(camPos.x, camPos.z, footYCavFrame);
+        const ehGeloCam = amCam?.tileId === 'rio_congelado';
+        const ehLavaCam = Boolean(amCam?.tileId?.includes('lava'));
+        const voandoAgora = this.cameraFP.estaVoando();
+        const naAguaCam = Boolean(
+          amCam?.ehAgua &&
+            !ehGeloCam &&
+            !ehLavaCam &&
+            (this.cameraFP.estaNaAgua() ||
+              (typeof amCam.alturaAgua === 'number' && camPos.y < amCam.alturaAgua && !voandoAgora)),
+        );
+        const submerso = estaCameraSubmersa({
+          naAgua: naAguaCam,
+          ehGelo: ehGeloCam,
+          voando: voandoAgora,
+          eyeY: camPos.y,
+          nivelAgua: amCam?.alturaAgua,
+          jaSubmerso: this.estadoMergulho.submerso,
+        });
+        const resMergulho = atualizarEstadoMergulho(this.estadoMergulho, submerso, dt);
+        this.estadoMergulho = resMergulho.estado;
+        if (resMergulho.danoAfogamento > 0) {
+          this.callbacks.onDanoJogador?.(resMergulho.danoAfogamento, 'Afogamento');
+        }
+        const arDecimos = Math.round(this.estadoMergulho.arSeg * 10);
+        if (
+          this.estadoMergulho.submerso !== this.ultimoEmitSubmerso ||
+          arDecimos !== this.ultimoEmitArDecimos
+        ) {
+          this.ultimoEmitSubmerso = this.estadoMergulho.submerso;
+          this.ultimoEmitArDecimos = arDecimos;
+          this.callbacks.onMergulhoChange?.(this.estadoMergulho.submerso, this.estadoMergulho.arSeg);
+        }
+      } else if (this.estadoMergulho.submerso || this.estadoMergulho.arSeg < AR_MAX_SUBMERSO_SEG) {
+        this.resetarEstadoMergulho();
       }
-      const arDecimos = Math.round(this.estadoMergulho.arSeg * 10);
-      if (
-        this.estadoMergulho.submerso !== this.ultimoEmitSubmerso ||
-        arDecimos !== this.ultimoEmitArDecimos
-      ) {
-        this.ultimoEmitSubmerso = this.estadoMergulho.submerso;
-        this.ultimoEmitArDecimos = arDecimos;
-        this.callbacks.onMergulhoChange?.(this.estadoMergulho.submerso, this.estadoMergulho.arSeg);
-      }
-    } else if (this.estadoMergulho.submerso || this.estadoMergulho.arSeg < AR_MAX_SUBMERSO_SEG) {
-      this.resetarEstadoMergulho();
     }
 
     if (this.scene.fog instanceof THREE.Fog) {
@@ -9577,21 +9590,23 @@ export class EngineIlha {
     }
 
     // Escuridão noturna total dentro da caverna (contínua pela posição estável do corpo — zero piscada na boca)
-    let alvoEscuridaoCav = 0;
-    if (emFP) {
-      const planoCavLuz = this.streaming.obterPlanoCavernas();
-      const footYCav = this.cameraFP.posicao.y - 1.65;
-      alvoEscuridaoCav = calcularFatorEscuridaoCavernaPosicao(
-        planoCavLuz,
-        this.cameraFP.posicao.x - this.offsetCenaX,
-        footYCav,
-        this.cameraFP.posicao.z - this.offsetCenaZ,
-      );
-    }
-    const taxaCav = 1 - Math.exp(-Math.max(0.01, dt) * 4.2);
-    this.escuridaoCavernaAtual += (alvoEscuridaoCav - this.escuridaoCavernaAtual) * taxaCav;
-    if (this.escuridaoCavernaAtual < 0.002 && alvoEscuridaoCav === 0) {
-      this.escuridaoCavernaAtual = 0;
+    if (!pausado) {
+      let alvoEscuridaoCav = 0;
+      if (emFP) {
+        const planoCavLuz = this.streaming.obterPlanoCavernas();
+        const footYCav = this.cameraFP.posicao.y - 1.65;
+        alvoEscuridaoCav = calcularFatorEscuridaoCavernaPosicao(
+          planoCavLuz,
+          this.cameraFP.posicao.x - this.offsetCenaX,
+          footYCav,
+          this.cameraFP.posicao.z - this.offsetCenaZ,
+        );
+      }
+      const taxaCav = 1 - Math.exp(-Math.max(0.01, dt) * 4.2);
+      this.escuridaoCavernaAtual += (alvoEscuridaoCav - this.escuridaoCavernaAtual) * taxaCav;
+      if (this.escuridaoCavernaAtual < 0.002 && alvoEscuridaoCav === 0) {
+        this.escuridaoCavernaAtual = 0;
+      }
     }
     const eCav = this.escuridaoCavernaAtual;
     if (eCav > 0) {
@@ -9771,14 +9786,16 @@ export class EngineIlha {
         entry.estrutura.atualizarAnimacao(camXFrame, camZFrame);
       }
     }
-    for (const b of this.bausCavernas3D.values()) {
-      const dx = b.cenaX - camXFrame;
-      const dz = b.cenaZ - camZFrame;
-      if (dx * dx + dz * dz <= 16 * 16) {
-        const alvo = b.aberto ? -1.15 : 0;
-        if (Math.abs(alvo - b.anguloTampa) > 0.002) {
-          b.anguloTampa += (alvo - b.anguloTampa) * 0.16;
-          b.tampa.rotation.x = b.anguloTampa;
+    if (!pausado) {
+      for (const b of this.bausCavernas3D.values()) {
+        const dx = b.cenaX - camXFrame;
+        const dz = b.cenaZ - camZFrame;
+        if (dx * dx + dz * dz <= 16 * 16) {
+          const alvo = b.aberto ? -1.15 : 0;
+          if (Math.abs(alvo - b.anguloTampa) > 0.002) {
+            b.anguloTampa += (alvo - b.anguloTampa) * 0.16;
+            b.tampa.rotation.x = b.anguloTampa;
+          }
         }
       }
     }
@@ -9876,7 +9893,7 @@ export class EngineIlha {
           decay: 1.5,
         });
       }
-      if (this.fogueiraSacrificio) {
+      if (animar && this.fogueiraSacrificio) {
         for (let ci = 0; ci < this.fogueiraSacrificio.chamas.length; ci++) {
           const ch = this.fogueiraSacrificio.chamas[ci];
           ch.scale.y = 0.85 + Math.sin(this.tempoAcumulado * 11 + ci * 2.1) * 0.22;
@@ -9894,10 +9911,12 @@ export class EngineIlha {
       (eCav > 0.01 || dentroCavernaCoberta)
         ? 1.95 * clamp(Math.max(eCav, dentroCavernaCoberta ? 0.35 : 0) * 1.45, 0, 1)
         : 0;
-    const taxaLuzCav = 1 - Math.exp(-Math.max(0.01, dt) * 6.5);
-    this.intensidadeLuzCavernaSuave += (alvoLuzCavernaFallback - this.intensidadeLuzCavernaSuave) * taxaLuzCav;
-    if (this.intensidadeLuzCavernaSuave < 0.005 && alvoLuzCavernaFallback === 0) {
-      this.intensidadeLuzCavernaSuave = 0;
+    if (!pausado) {
+      const taxaLuzCav = 1 - Math.exp(-Math.max(0.01, dt) * 6.5);
+      this.intensidadeLuzCavernaSuave += (alvoLuzCavernaFallback - this.intensidadeLuzCavernaSuave) * taxaLuzCav;
+      if (this.intensidadeLuzCavernaSuave < 0.005 && alvoLuzCavernaFallback === 0) {
+        this.intensidadeLuzCavernaSuave = 0;
+      }
     }
 
     if (emFP && !this.jogadorMorto) {
@@ -9955,7 +9974,7 @@ export class EngineIlha {
     );
     this.fornos.atualizar(this.tempoAcumulado, animar);
     if (animar) this.forjas.atualizar(this.tempoAcumulado, this.cameraFP.posicao);
-    if (this.golpesPendentes.length > 0) {
+    if (!pausado && this.golpesPendentes.length > 0) {
       for (let i = this.golpesPendentes.length - 1; i >= 0; i--) {
         const g = this.golpesPendentes[i];
         g.decorrido += dt;
@@ -10021,10 +10040,10 @@ export class EngineIlha {
         }
       }
     }
-    if (emFP && modoNormal) {
+    if (emFP && modoNormal && !pausado) {
       this.verificarEspinhosAoAtravessar(agora);
     }
-    if (emFP) {
+    if (emFP && !pausado) {
       this.atualizarAlvoMira(agora);
     }
     if (emFP && this.construcao.ativo && this.mapaAtual) {
@@ -10230,85 +10249,87 @@ export class EngineIlha {
         this.cameraFP.camera.quaternion,
       );
       this.sincronizarCulturasSelvagens();
-      const jogadorNaAgua = this.jogadorEstaNaAgua();
-      this.peixes.atualizar(
-        dt,
-        this.tempoAcumulado,
-        this.cameraFP.posicao.x,
-        this.cameraFP.posicao.z,
-        (x, z) => this.amostrarMundoCriatura(x, z),
-        jogadorNaAgua,
-        (sx, syMin, syMax, sz, r) => this.colisaoProps.temObstaculoNoPonto(sx, syMin, syMax, sz, r),
-      );
-      if (this.pescaAtiva) {
-        const p = this.pescaAtiva;
-        const moveu = Math.hypot(this.cameraFP.posicao.x - p.origemX, this.cameraFP.posicao.z - p.origemZ) > 0.12;
-        if (
-          this.armaEquipadaAtual !== 'vara_pesca_simples' ||
-          this.inputBloqueadoUI ||
-          this.jogadorMorto ||
-          this.construcao.ativo ||
-          !this.mapaAtual
-        ) {
-          this.cancelarPesca();
-        } else if (moveu) {
-          this.cancelarPesca('Você se mexeu e cancelou a pesca.');
-        } else {
-          const metade = this.mapaAtual.tamanho * 0.5;
-          this.peixes.atrairPeixeParaBoia(p.gx, p.gz, metade);
-          this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
-          this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
-          // Calcula posição aproximada da ponta da vara à frente/direita da câmera
-          const dirX = this.tmpDirCombate.x;
-          const dirZ = this.tmpDirCombate.z;
-          const rightX = -dirZ;
-          const rightZ = dirX;
-          const rLen = Math.hypot(rightX, rightZ) || 1;
-          this.tmpPontaVara.set(
-            this.tmpOrigCombate.x + dirX * 1.15 + (rightX / rLen) * 0.36,
-            this.tmpOrigCombate.y + this.tmpDirCombate.y * 0.85 + 0.12,
-            this.tmpOrigCombate.z + dirZ * 1.15 + (rightZ / rLen) * 0.36,
-          );
-          this.boiaPesca.atualizar(this.tempoAcumulado, this.tmpPontaVara);
+      if (!pausado) {
+        const jogadorNaAgua = this.jogadorEstaNaAgua();
+        this.peixes.atualizar(
+          dt,
+          this.tempoAcumulado,
+          this.cameraFP.posicao.x,
+          this.cameraFP.posicao.z,
+          (x, z) => this.amostrarMundoCriatura(x, z),
+          jogadorNaAgua,
+          (sx, syMin, syMax, sz, r) => this.colisaoProps.temObstaculoNoPonto(sx, syMin, syMax, sz, r),
+        );
+        if (this.pescaAtiva) {
+          const p = this.pescaAtiva;
+          const moveu = Math.hypot(this.cameraFP.posicao.x - p.origemX, this.cameraFP.posicao.z - p.origemZ) > 0.12;
+          if (
+            this.armaEquipadaAtual !== 'vara_pesca_simples' ||
+            this.inputBloqueadoUI ||
+            this.jogadorMorto ||
+            this.construcao.ativo ||
+            !this.mapaAtual
+          ) {
+            this.cancelarPesca();
+          } else if (moveu) {
+            this.cancelarPesca('Você se mexeu e cancelou a pesca.');
+          } else {
+            const metade = this.mapaAtual.tamanho * 0.5;
+            this.peixes.atrairPeixeParaBoia(p.gx, p.gz, metade);
+            this.cameraFP.camera.getWorldPosition(this.tmpOrigCombate);
+            this.cameraFP.camera.getWorldDirection(this.tmpDirCombate);
+            // Calcula posição aproximada da ponta da vara à frente/direita da câmera
+            const dirX = this.tmpDirCombate.x;
+            const dirZ = this.tmpDirCombate.z;
+            const rightX = -dirZ;
+            const rightZ = dirX;
+            const rLen = Math.hypot(rightX, rightZ) || 1;
+            this.tmpPontaVara.set(
+              this.tmpOrigCombate.x + dirX * 1.15 + (rightX / rLen) * 0.36,
+              this.tmpOrigCombate.y + this.tmpDirCombate.y * 0.85 + 0.12,
+              this.tmpOrigCombate.z + dirZ * 1.15 + (rightZ / rLen) * 0.36,
+            );
+            this.boiaPesca.atualizar(this.tempoAcumulado, this.tmpPontaVara);
 
-          p.timerSeg += dt;
-          if (p.timerSeg >= INTERVALO_TENTATIVA_PESCA_SEG) {
-            p.timerSeg -= INTERVALO_TENTATIVA_PESCA_SEG;
-            if (Math.random() * 100 < p.chance) {
-              const capturado = this.peixes.capturarPeixePorPesca(p.gx, p.gz, metade);
-              const qtd = capturado?.quantidadePeixe ?? 1;
-              tocarSomFisgadaPeixe();
-              this.projeteis.emitirImpacto(p.cx, p.nivelAgua + 0.05, p.cz, 0x9bdaf5, 16);
-              this.callbacks.onAtaqueArma?.();
-              this.callbacks.onPeixePescado?.(qtd);
-              this.cancelarPesca();
-            } else {
-              p.chance = avancarChancePesca(p.chance);
-              this.callbacks.onEstadoPescaChange?.({
-                ativo: true,
-                chance: p.chance,
-                comMinhoca: p.comMinhoca,
-              });
+            p.timerSeg += dt;
+            if (p.timerSeg >= INTERVALO_TENTATIVA_PESCA_SEG) {
+              p.timerSeg -= INTERVALO_TENTATIVA_PESCA_SEG;
+              if (Math.random() * 100 < p.chance) {
+                const capturado = this.peixes.capturarPeixePorPesca(p.gx, p.gz, metade);
+                const qtd = capturado?.quantidadePeixe ?? 1;
+                tocarSomFisgadaPeixe();
+                this.projeteis.emitirImpacto(p.cx, p.nivelAgua + 0.05, p.cz, 0x9bdaf5, 16);
+                this.callbacks.onAtaqueArma?.();
+                this.callbacks.onPeixePescado?.(qtd);
+                this.cancelarPesca();
+              } else {
+                p.chance = avancarChancePesca(p.chance);
+                this.callbacks.onEstadoPescaChange?.({
+                  ativo: true,
+                  chance: p.chance,
+                  comMinhoca: p.comMinhoca,
+                });
+              }
             }
           }
         }
+        this.processarAtaquesCorpoACorpoPendentes(dt, emFP);
+        this.atualizarProjeteis(dt);
+        this.atualizarArmadilhasGaiola(agora);
+        const raioBlocosDrops =
+          calcularDistanciasVisibilidadeObjetos(
+            this.raioRenderAtual,
+            this.otimizacaoVooAtiva,
+            this.raioPreModeloAtual,
+          ).recursoPequeno *
+          TAMANHO_CHUNK;
+        this.recursosChao.atualizarDrops(
+          this.tempoAcumulado,
+          camXFrame,
+          camZFrame,
+          Math.min(55, raioBlocosDrops),
+        );
       }
-      this.processarAtaquesCorpoACorpoPendentes(dt, emFP);
-      this.atualizarProjeteis(dt);
-      this.atualizarArmadilhasGaiola(agora);
-      const raioBlocosDrops =
-        calcularDistanciasVisibilidadeObjetos(
-          this.raioRenderAtual,
-          this.otimizacaoVooAtiva,
-          this.raioPreModeloAtual,
-        ).recursoPequeno *
-        TAMANHO_CHUNK;
-      this.recursosChao.atualizarDrops(
-        this.tempoAcumulado,
-        camXFrame,
-        camZFrame,
-        Math.min(55, raioBlocosDrops),
-      );
       this.construcao.atualizarVisibilidadeDistancia(camXFrame, camZFrame);
     }
 
@@ -10321,18 +10342,20 @@ export class EngineIlha {
       this.ceu.estado.fatorNoite,
       mostrarEfeitos,
     );
-    this.particulas.atualizar(
-      this.tempoAcumulado,
-      alvoX,
-      alvoZ,
-      this.ventoX,
-      this.ventoZ,
-      dirVisao,
-      this.ceu.estado.fatorNoite,
-      zoom,
-      this.renderer.getPixelRatio(),
-      mostrarEfeitos && animar,
-    );
+    if (!pausado || !mostrarEfeitos || this.reduzMovimento) {
+      this.particulas.atualizar(
+        this.tempoAcumulado,
+        alvoX,
+        alvoZ,
+        this.ventoX,
+        this.ventoZ,
+        dirVisao,
+        this.ceu.estado.fatorNoite,
+        zoom,
+        this.renderer.getPixelRatio(),
+        mostrarEfeitos && !this.reduzMovimento,
+      );
+    }
     let intensidadeChuvaFrame = 0;
     const nZonasFrame = this.uniformsTerreno.uNumZonasChuva.value;
     const zonasVecFrame = this.uniformsTerreno.uZonasChuva.value;
@@ -10350,18 +10373,20 @@ export class EngineIlha {
       intensidadeChuvaFrame *= Math.max(0, 1 - this.escuridaoCavernaAtual * 2.2);
     }
     const alvoYChuva = emFP ? this.cameraFP.posicao.y : 4.0;
-    this.chuva.atualizar(
-      this.tempoAcumulado,
-      this.ventoX,
-      this.ventoZ,
-      zoom,
-      this.renderer.getPixelRatio(),
-      modoNormal && animar,
-      alvoX,
-      alvoYChuva,
-      alvoZ,
-      intensidadeChuvaFrame,
-    );
+    if (!pausado || !modoNormal || this.reduzMovimento) {
+      this.chuva.atualizar(
+        this.tempoAcumulado,
+        this.ventoX,
+        this.ventoZ,
+        zoom,
+        this.renderer.getPixelRatio(),
+        modoNormal && !this.reduzMovimento,
+        alvoX,
+        alvoYChuva,
+        alvoZ,
+        intensidadeChuvaFrame,
+      );
+    }
 
     if (this.callbacks.onAmbienteAudio && agora - this.ultimoSyncAudioMs > 450) {
       this.ultimoSyncAudioMs = agora;
@@ -10399,7 +10424,7 @@ export class EngineIlha {
         distMonstroMaisProximo: resumo.distMaisProximo,
         temMonstroPerseguindo: resumo.temMonstroPerseguindo,
         combateRecenteAtivo: agora < this.combatePorAcertoAteMs,
-        pausado: this.inputBloqueadoUI || !emFP || !animar,
+        pausado: this.inputBloqueadoUI || pausado || !emFP || !animar,
         camX: jx,
         camZ: jz,
         rightX: eMat[0] ?? 1,
@@ -10426,7 +10451,7 @@ export class EngineIlha {
     }
     if (this.mapaAtual) {
       // Spawn e respawn silencioso a cada 1 minuto dos monstros na área da missão ativa (sem UI)
-      if (emFP && this.spawnMissaoPendente && this.spawnMissaoPendente.quantidade > 0) {
+      if (!pausado && emFP && this.spawnMissaoPendente && this.spawnMissaoPendente.quantidade > 0) {
         const sp = this.spawnMissaoPendente;
         if (sp.spawnado) {
           sp.timerRespawnSeg += dt;
@@ -10456,7 +10481,7 @@ export class EngineIlha {
           }
         }
       }
-      if (this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
+      if (!pausado && this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
         this.grupoItemPerdido.rotation.y = this.tempoAcumulado * 1.3;
         if (this.ultimoItemPerdidoYMs < 0 || agora - this.ultimoItemPerdidoYMs >= 500) {
           this.ultimoItemPerdidoYMs = agora;

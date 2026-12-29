@@ -1221,6 +1221,7 @@ export default function App() {
   useEffect(() => {
     if (!algumTimerEfeitoAtivo || tela !== 'jogando') return;
     const id = window.setInterval(() => {
+      if (mundoPausadoRef.current) return;
       if (tochaAcesa) {
         const r = avancarTocha(tochaRef.current, 0.5);
         tochaRef.current = r.estado;
@@ -1695,6 +1696,7 @@ export default function App() {
   const abaInventarioRef = useRef(abaInventario);
   const habilidadesAbertoRef = useRef(habilidadesAberto);
   const menuPausaAbertoRef = useRef(menuPausaAberto);
+  const mundoPausadoRef = useRef(false);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
   const forjasRef = useRef(forjas);
@@ -2092,7 +2094,12 @@ export default function App() {
             ultimaHoraUiRef.current = h;
             setHora(h);
           }
-          if (telaRef.current === 'jogando' && !dormindoRef.current && !vidaMortaRef.current) {
+          if (
+            telaRef.current === 'jogando' &&
+            !dormindoRef.current &&
+            !vidaMortaRef.current &&
+            !mundoPausadoRef.current
+          ) {
             let deltaHoras = h - horaAnterior;
             if (deltaHoras < -12) deltaHoras += 24;
             if (deltaHoras > 0 && deltaHoras < 2) {
@@ -4059,18 +4066,32 @@ export default function App() {
     engine.definirEventoNoturno(eventoNoturnoRef.current);
     engine.definirJogadorMorto(vidaMortaRef.current);
     engine.definirBauAberto(bauAbertoRef.current);
-    engine.definirBloqueadoInput(
+    const travadoInicial =
       inventarioAbertoRef.current ||
-        menuPausaAbertoRef.current ||
-        bauAbertoRef.current ||
-        fornoAbertoIdRef.current !== null ||
-        forjaAbertoIdRef.current !== null ||
-        modalDormirRef.current ||
-        gaiolaAbertaRef.current !== null ||
-        cavaloAbertoRef.current !== null ||
-        dormindoRef.current ||
-        vidaMortaRef.current,
-    );
+      habilidadesAbertoRef.current ||
+      menuPausaAbertoRef.current ||
+      bauAbertoRef.current ||
+      fornoAbertoIdRef.current !== null ||
+      forjaAbertoIdRef.current !== null ||
+      modalDormirRef.current ||
+      gaiolaAbertaRef.current !== null ||
+      cavaloAbertoRef.current !== null ||
+      dormindoRef.current ||
+      vidaMortaRef.current;
+    const pausadoInicial =
+      inventarioAbertoRef.current ||
+      habilidadesAbertoRef.current ||
+      menuPausaAbertoRef.current ||
+      bauAbertoRef.current ||
+      modalDormirRef.current ||
+      gaiolaAbertaRef.current !== null ||
+      cavaloAbertoRef.current !== null ||
+      mapaExpandidoRef.current ||
+      dormindoRef.current ||
+      vidaMortaRef.current;
+    mundoPausadoRef.current = pausadoInicial;
+    engine.definirBloqueadoInput(travadoInicial);
+    engine.definirMundoPausado(pausadoInicial);
 
     engine.definirCallbacksPrimeiraPessoa({
       onTentarCruzarTile: () => true,
@@ -4741,6 +4762,7 @@ export default function App() {
   useEffect(() => {
     if (tela !== 'jogando' || vida.morto) return;
     const id = window.setInterval(() => {
+      if (mundoPausadoRef.current) return;
       const ef = obterEfeitosAdorno(inventarioRef.current.equipados.adorno);
       const intervalo = ef.regenVidaLenta ? INTERVALO_REGEN_VITAL_SEG : INTERVALO_REGEN_VIDA_SEG;
       // Veneno leve: 1 px a cada 2s quando desprotegido (encantamento Venenoso bloqueia tudo)
@@ -4797,6 +4819,10 @@ export default function App() {
     let ultimo = performance.now();
     const id = window.setInterval(() => {
       const agora = performance.now();
+      if (mundoPausadoRef.current) {
+        ultimo = agora;
+        return;
+      }
       const dt = Math.min(500, Math.max(0, agora - ultimo));
       ultimo = agora;
 
@@ -4933,7 +4959,29 @@ export default function App() {
       dormindo ||
       gerando ||
       vida.morto;
+    const mundoPausado =
+      inventarioAberto ||
+      habilidadesAberto ||
+      menuPausaAberto ||
+      bauAberto ||
+      lojaVilaAberto ||
+      lojaMercadorAmaldicoadoAberta ||
+      dialogoForasteiroAberto ||
+      dialogoMissaoAberto ||
+      ajudanteDialogo !== null ||
+      agricultorDialogoVilaId !== null ||
+      dialogoNecromanteAberto ||
+      dialogoAnjoAberto ||
+      modalDormirAberto ||
+      gaiolaAberta !== null ||
+      cavaloAberto !== null ||
+      mapaExpandidoAberto ||
+      dormindo ||
+      gerando ||
+      vida.morto;
+    mundoPausadoRef.current = mundoPausado;
     engineRef.current?.definirBloqueadoInput(travado);
+    engineRef.current?.definirMundoPausado(mundoPausado);
     if (travado) {
       engineRef.current?.sairPointerLock();
     }
@@ -5839,7 +5887,7 @@ export default function App() {
     const onKeyDown = (ev: KeyboardEvent) => {
       const alvo = ev.target as HTMLElement | null;
       if (alvo && (alvo.tagName === 'INPUT' || alvo.tagName === 'TEXTAREA')) return;
-      if (ev.repeat || dormindoRef.current || vidaMortaRef.current) return;
+      if (ev.repeat || dormindoRef.current || vidaMortaRef.current || menuPausaAbertoRef.current) return;
 
       if (ev.code === 'KeyM') {
         ev.preventDefault();
