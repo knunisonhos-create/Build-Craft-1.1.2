@@ -23,6 +23,8 @@ import type { ResolverChunkMinimap } from './Minimapa';
 import type { AreaMapaMissao } from '../jogo/missoesEventoLogica';
 import type { InfoVilaMapa } from '../jogo/distribuicaoVilasMundo';
 import type { InfoCidadeMapa } from '../jogo/distribuicaoCidadesMundo';
+import { filtrarSegmentosEstradaExplorados } from '../gen/mundo/estradas';
+import type { EstradaSerializada } from '../tipos';
 
 export interface MapaExpandidoProps {
   aberto: boolean;
@@ -63,6 +65,9 @@ export interface MapaExpandidoProps {
   onDesistirMissao?: () => void;
   /** Radar de monstros próximos quando Brincos de prata está equipado. */
   monstrosProximos?: Array<{ mundoX: number; mundoZ: number }>;
+  /** Estradas planejadas do mundo (somente os trechos já explorados são desenhados). */
+  estradas?: EstradaSerializada[];
+  versaoEstradas?: number;
 }
 
 const CATEGORIAS: ReadonlyArray<{ id: CategoriaMarcadorMapa; label: string; cor: string }> = [
@@ -92,6 +97,8 @@ export function MapaExpandido({
   missaoAtiva,
   onDesistirMissao,
   monstrosProximos,
+  estradas,
+  versaoEstradas,
 }: MapaExpandidoProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const areaMapaRef = useRef<HTMLDivElement | null>(null);
@@ -383,6 +390,53 @@ export function MapaExpandido({
       ctx.stroke();
     }
 
+    // Estradas mundiais: desenha SOMENTE os trechos já explorados (e abaixo da névoa de guerra)
+    if (estradas && estradas.length > 0 && celulasExploradas && celulasExploradas.size > 0) {
+      const trechos = filtrarSegmentosEstradaExplorados(estradas, celulasExploradas, TAMANHO_CELULA_NEVOA);
+      if (trechos.length > 0) {
+        const largBase = Math.max(1.8, Math.min(7, 3.0 * pxPorTile));
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+
+        // Contorno escuro para legibilidade em qualquer bioma
+        ctx.strokeStyle = 'rgba(15, 23, 42, 0.78)';
+        ctx.lineWidth = largBase + 1.6;
+        ctx.beginPath();
+        for (let i = 0; i < trechos.length; i++) {
+          const t = trechos[i];
+          ctx.moveTo(mundoParaTelaX(t.ax), mundoParaTelaY(t.az));
+          ctx.lineTo(mundoParaTelaX(t.bx), mundoParaTelaY(t.bz));
+        }
+        ctx.stroke();
+
+        // Miolo de pedra cinza para leito em terra
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = largBase;
+        ctx.beginPath();
+        for (let i = 0; i < trechos.length; i++) {
+          const t = trechos[i];
+          if (t.ehAgua) continue;
+          ctx.moveTo(mundoParaTelaX(t.ax), mundoParaTelaY(t.az));
+          ctx.lineTo(mundoParaTelaX(t.bx), mundoParaTelaY(t.bz));
+        }
+        ctx.stroke();
+
+        // Miolo de madeira para pontes sobre rios
+        ctx.strokeStyle = '#c0844e';
+        ctx.lineWidth = largBase;
+        ctx.beginPath();
+        for (let i = 0; i < trechos.length; i++) {
+          const t = trechos[i];
+          if (!t.ehAgua) continue;
+          ctx.moveTo(mundoParaTelaX(t.ax), mundoParaTelaY(t.az));
+          ctx.lineTo(mundoParaTelaX(t.bx), mundoParaTelaY(t.bz));
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Névoa de guerra real: oculta todo o mapa e revela apenas células já exploradas
     if (!fogCanvasRef.current) {
       fogCanvasRef.current = document.createElement('canvas');
@@ -457,13 +511,17 @@ export function MapaExpandido({
         ctx.restore();
       }
       const corMissao =
-        areaMissao.tipoVisual === 'outra_vila'
-          ? '#38bdf8'
-          : areaMissao.tipoVisual === 'item_perdido'
-            ? '#facc15'
-            : areaMissao.tipoVisual === 'coleta_recurso'
-              ? '#10b981'
-              : '#f97316';
+        areaMissao.tipoVisual === 'chefe'
+          ? '#ef4444'
+          : areaMissao.tipoVisual === 'escolta'
+            ? '#a855f7'
+            : areaMissao.tipoVisual === 'outra_vila'
+              ? '#38bdf8'
+              : areaMissao.tipoVisual === 'item_perdido'
+                ? '#facc15'
+                : areaMissao.tipoVisual === 'coleta_recurso'
+                  ? '#10b981'
+                  : '#f97316';
       desenharPino(areaMissao.mundoX, areaMissao.mundoZ, corMissao, areaMissao.rotulo);
     }
 
@@ -520,6 +578,8 @@ export function MapaExpandido({
     resolverChunk,
     obterOverviewMundo,
     refinarChunk,
+    estradas,
+    versaoEstradas,
   ]);
 
   desenharRef.current = desenhar;

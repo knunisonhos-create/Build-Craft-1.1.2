@@ -25,6 +25,7 @@ import {
   avancarTempoMissoesEvento,
   criarEstadoMissoesInicial,
   sanitizarEstadoMissoesEvento,
+  type ContextoLocaisEspeciaisMissao,
   type EstadoMissoesEvento,
 } from './missoesEventoLogica';
 import {
@@ -182,9 +183,10 @@ export function xpParaProximoNivelVila(nivel: number): number {
   return 200 + (n - 3) * 50;
 }
 
-/** XP concedido à vila ao concluir uma missão de evento. */
-export function xpRecompensaMissao(nivelMissao: 1 | 2): number {
-  return nivelMissao === 1 ? 60 : 100;
+/** XP concedido à vila ao concluir uma missão de evento (Nível 1: 60, Nível 2: 100, Nível 3: 180). */
+export function xpRecompensaMissao(nivelMissao: 1 | 2 | 3): number {
+  if (nivelMissao === 3) return 180;
+  return nivelMissao === 2 ? 100 : 60;
 }
 
 /** Seed independente por vila para que cada vila sorteie seu próprio esquema de missões. */
@@ -312,7 +314,15 @@ export function criarProgressoVilaInicial(
 ): EstadoProgressoVila {
   const seedVila = seedMissaoParaVila(seedMundo, vilaId);
   const missao =
-    missaoExistente ?? criarEstadoMissoesInicial(seedVila, vilaMundoX, vilaMundoZ, params);
+    missaoExistente ??
+    criarEstadoMissoesInicial(
+      seedVila,
+      vilaMundoX,
+      vilaMundoZ,
+      params,
+      1,
+      vilaId === 'principal',
+    );
   return {
     vilaId,
     nomeVila,
@@ -948,6 +958,7 @@ export function avancarTempoVila(
   biomaId?: string,
   temFornoNaVila = false,
   plantacaoMult = 1,
+  contextoLocais?: ContextoLocaisEspeciaisMissao,
 ): { vila: EstadoProgressoVila; novoDia: boolean; substitutosChegados: string[] } {
   const seedVila = seedMissaoParaVila(seedMundo, vila.vilaId);
   const av = avancarTempoMissoesEvento(
@@ -958,6 +969,7 @@ export function avancarTempoVila(
     vilaMundoX,
     vilaMundoZ,
     params,
+    contextoLocais,
   );
   const novaHora = ((horaAnterior + deltaHoras) % 24 + 24) % 24;
   const diasPulados = Math.max(0, av.estado.diaAtual - vila.missao.diaAtual);

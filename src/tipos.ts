@@ -3,6 +3,8 @@
  * Web Worker, renderizador Three.js e interface de usuário.
  */
 
+import type { PontoProtegidoZona, RelatorioZonasPerigo } from './jogo/zonasPerigoLogica';
+
 export type TamanhoMapa = 128 | 256 | 512;
 
 export type FormatoIlha = 'unica' | 'duas' | 'arquipelago';
@@ -233,6 +235,109 @@ export interface ZonaCidadeNivelada {
   peso: Uint8Array;
 }
 
+export interface SegmentoEstradaLocal {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  lajeA: number;
+  lajeB: number;
+  sobreAgua: boolean;
+}
+
+export interface EntradaRequisicaoEstradas {
+  parametros: ParametrosGeracao;
+  vilas: Array<{
+    vilaId: string;
+    nome: string;
+    mundoX: number;
+    mundoZ: number;
+    alturaBase: number;
+    biomaId: string;
+    ehPrincipal: boolean;
+    corMapa: string;
+  }>;
+  cidades: Array<{
+    cidadeId: string;
+    nome: string;
+    arquetipo: 'rio' | 'montanha' | 'floresta_plana' | 'desabitada' | 'costeira';
+    ehDesabitada?: boolean;
+    direcaoMarX?: number;
+    direcaoMarZ?: number;
+    mundoX: number;
+    mundoZ: number;
+    alturaBase: number;
+    biomaId: string;
+    corMapa: string;
+    raioMedio: number;
+    rotacaoRad: number;
+    radiosPoligono: number[];
+    semear: number;
+  }>;
+  obstaculos: Array<{
+    x: number;
+    z: number;
+    raio: number;
+  }>;
+  caixasObstaculos?: Array<{
+    minX: number;
+    maxX: number;
+    minZ: number;
+    maxZ: number;
+  }>;
+  zonasPerigo?: {
+    spawnX: number;
+    spawnZ: number;
+    vilas: PontoProtegidoZona[];
+    estruturas: PontoProtegidoZona[];
+  };
+}
+
+export interface PontoEstradaSerializado {
+  x: number;
+  z: number;
+  laje: number;
+  ehAgua: boolean;
+  alturaNatural: number;
+}
+
+export interface PonteEstradaSerializada {
+  id: string;
+  estradaId: string;
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+  largura: number;
+  comprimento: number;
+  yTabuleiro: number;
+  yBaseA: number;
+  yBaseB: number;
+  yFundoMin: number;
+  dirX: number;
+  dirZ: number;
+}
+
+export interface EstradaSerializada {
+  id: string;
+  deId: string;
+  paraId: string;
+  motivo: 'pedido_vila' | 'pedido_cidade' | 'mutua' | 'unir_rede';
+  pontos: PontoEstradaSerializado[];
+  comprimentoTotal: number;
+  pontes: PonteEstradaSerializada[];
+}
+
+export interface PlanoEstradasSerializado {
+  seed: string;
+  estradas: EstradaSerializada[];
+  pontes: PonteEstradaSerializada[];
+  comprimentoTotal: number;
+  tempoCalculoMs: number;
+  lugaresCount: number;
+  arestasCount: number;
+}
+
 export interface ParametrosGeracao {
   seed: string;
   tamanho: TamanhoMapa;
@@ -248,6 +353,8 @@ export interface ParametrosGeracao {
   biomaInicial?: number;       // Índice do bioma inicial escolhido (0..8)
   iniciarPertoCidadeCosteira?: boolean; // Inicia a janela e o spawn próximos à 5ª cidade costeira
   iniciarNaEntradaCaverna?: boolean;    // Inicia a janela e o spawn diretamente de frente à entrada da caverna
+  /** Segmentos de estradas filtrados localmente para este chunk (enviados ao worker apenas quando próximos). */
+  segmentosEstrada?: SegmentoEstradaLocal[];
   raioRenderChunks?: number;   // Padrão 8 chunks
   uploadsPorFrame?: number;    // Padrão 2 uploads de malha por frame
   zonasAplanadas?: ZonaAplanamento[]; // Zonas planas (acampamento inicial, vilas)
@@ -690,6 +797,11 @@ export type MensagemParaWorker =
       tipo: 'gerar';
       idRequisicao: number;
       parametros: ParametrosGeracao;
+    }
+  | {
+      tipo: 'planejarEstradas';
+      idRequisicao: number;
+      entrada: EntradaRequisicaoEstradas;
     };
 
 export type MensagemDoWorker =
@@ -709,6 +821,12 @@ export type MensagemDoWorker =
       tipo: 'concluido';
       idRequisicao: number;
       resultado: ResultadoGeracaoWorker;
+    }
+  | {
+      tipo: 'estradasProntas';
+      idRequisicao: number;
+      plano: PlanoEstradasSerializado;
+      relatorioZonasPerigo?: RelatorioZonasPerigo;
     }
   | {
       tipo: 'erro';

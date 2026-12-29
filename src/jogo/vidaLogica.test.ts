@@ -150,3 +150,19 @@ test('regeneração de vida lenta: taxa nova é 4x mais lenta e respeita o atras
   t = regenerarVidaSegundo(t);
   assert.equal(calcularVidaTotal(t), 40);
 });
+
+test('dano decimal não é arredondado e explode coração ao cruzar múltiplo de 10', () => {
+  const danoComArmadura = (13 * 25) / (25 + 37); // ≈ 5.241935...
+  let s = criarEstadoVidaInicial();
+  s = aplicarDanoVida(s, danoComArmadura, 'troll');
+  assert.ok(Math.abs(s.ultimoDanoValor - danoComArmadura) < 1e-6);
+  assert.ok(Math.abs(calcularVidaTotal(s) - (40 - danoComArmadura)) < 1e-6);
+  assert.equal(s.explodido[3], false);
+
+  s = aplicarDanoVida(s, danoComArmadura, 'troll');
+  assert.ok(Math.abs(calcularVidaTotal(s) - (40 - danoComArmadura * 2)) < 1e-6);
+  assert.equal(s.explodido[3], true);
+  assert.equal(s.explodido[2], false);
+  assert.equal(contarCoracoesVivos(s), 3);
+});
+

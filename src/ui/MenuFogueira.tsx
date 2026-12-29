@@ -186,15 +186,15 @@ export function MenuFogueira({
                       <div className="min-w-0 flex-1">
                         <div className="text-sm font-semibold text-slate-100">{defRes.nome}</div>
                         <p className="mt-0.5 text-xs text-amber-200/90">{receitaAtiva.descricao}</p>
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs tabular-nums">
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs tabular-nums">
                           <span
-                            className={`inline-flex items-center gap-1 ${
+                            className={`inline-flex items-center gap-2 ${
                               temIng >= receitaAtiva.ingredienteQtd
                                 ? 'text-emerald-300'
                                 : 'text-rose-300'
                             }`}
                           >
-                            <IconeItem itemId={defIng.id} className="h-4 w-4" />
+                            <IconeItem itemId={defIng.id} className="h-8 w-8 shrink-0" />
                             {receitaAtiva.ingredienteQtd} {defIng.nome} ({temIng}/
                             {receitaAtiva.ingredienteQtd})
                           </span>
@@ -204,11 +204,11 @@ export function MenuFogueira({
                             return (
                               <span
                                 key={ex.itemId}
-                                className={`inline-flex items-center gap-1 ${
+                                className={`inline-flex items-center gap-2 ${
                                   temEx >= ex.qtd ? 'text-emerald-300' : 'text-rose-300'
                                 }`}
                               >
-                                <IconeItem itemId={defEx.id} className="h-4 w-4" />
+                                <IconeItem itemId={defEx.id} className="h-8 w-8 shrink-0" />
                                 {ex.qtd} {defEx.nome} ({temEx}/{ex.qtd})
                               </span>
                             );

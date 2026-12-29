@@ -83,12 +83,19 @@ import {
 import {
   MULTIPLICADOR_ESCALA_CORROMPIDO,
   RAIO_AURA_CRISTAL_SOMBRIO,
-  calcularDanoCorrompido,
   calcularEscalaCorrompida,
   entidadeElegivelCorrupcaoCristal,
   pontoDentroAuraCristalSombrio,
   type PosicaoCristalSombrio,
 } from '../jogo/cristalSombrioLogica';
+import {
+  calcularDanoEfetivoCriatura,
+  calcularVidaMaximaCriatura,
+  obterAmeacaNoPonto,
+  obterMultiplicadoresAmeaca,
+  type IndiceZonasPerigo,
+  type NivelAmeaca,
+} from '../jogo/zonasPerigoLogica';
 import {
   NOMES_ESPECIALIDADE_AJUDANTE,
   chaveNpcAjudante,
@@ -244,6 +251,10 @@ interface EntidadeAtiva {
   z: number;
   yaw: number;
   vida: number;
+  vidaMax: number;
+  multDanoZona: number;
+  multVidaZona: number;
+  ameacaZona: NivelAmeaca;
   ehAldeia: boolean;
   faseAnim: number;
   modoAnim: ModoAnimacaoCriatura;
@@ -379,6 +390,11 @@ interface EntidadeAtiva {
   ehCriaturaMissao?: boolean;
   /** Identificador da missão de evento à qual esta criatura pertence. */
   missaoId?: string;
+  /** Dados de chefe fortalecido de missão Nível 3 (vida ×2, dano ×1.5, escala ×1.5). */
+  nomeChefe?: string;
+  vidaMaxChefe?: number;
+  multDanoChefe?: number;
+  multEscalaChefe?: number;
   /** Marcador 3D de ponto de exclamação amarelo ('!') ou triângulo verde flutuando sobre a cabeça do NPC. */
   marcadorExclamacao?: THREE.Group;
   /** Estado de lã das ovelhas (true = pronta para podar, false = tosquiada). */
@@ -552,6 +568,9 @@ export class GerenciadorCriaturas {
   private habDanoChefeMult = 1;
   private ehNoiteAtual = false;
   private domadorMult = 1;
+  private indiceZonasPerigo: IndiceZonasPerigo | null = null;
+  private offsetCenaX = 0;
+  private offsetCenaZ = 0;
   private exibirBarrasVidaInimigos = false;
   private alcanceBarrasVida = 20;
   private readonly grupoBarrasVida = new THREE.Group();
@@ -697,7 +716,7 @@ export class GerenciadorCriaturas {
       const d2 = dx * dx + dz * dz;
       if (d2 > alcance2) continue;
 
-      const vidaMax = Math.max(1, e.def.vida);
+      const vidaMax = Math.max(1, e.vidaMaxChefe ?? e.vidaMax ?? e.def.vida);
       const pct = Math.max(0, Math.min(1, e.vida / vidaMax));
       const dist = Math.sqrt(d2);
       const escalaDist = Math.max(0.85, Math.min(1.5, 0.8 + dist * 0.025));
@@ -755,6 +774,33 @@ export class GerenciadorCriaturas {
 
   definirDomadorMult(mult: number): void {
     this.domadorMult = Number.isFinite(mult) && mult >= 1 ? mult : 1;
+  }
+
+  definirZonasPerigo(
+    indice: IndiceZonasPerigo | null,
+    offsetCenaX = 0,
+    offsetCenaZ = 0,
+  ): void {
+    this.indiceZonasPerigo = indice;
+    this.offsetCenaX = offsetCenaX;
+    this.offsetCenaZ = offsetCenaZ;
+  }
+
+  atualizarOffsetCenaZonas(offsetCenaX: number, offsetCenaZ: number): void {
+    this.offsetCenaX = offsetCenaX;
+    this.offsetCenaZ = offsetCenaZ;
+  }
+
+  private calcularDanoAtaque(
+    e: EntidadeAtiva,
+    danoBase = e.def.dano,
+    forcarCorrompido = false,
+  ): number {
+    return calcularDanoEfetivoCriatura(danoBase, {
+      multDanoZona: e.multDanoZona,
+      multDanoChefe: e.multDanoChefe,
+      corrompidoCristal: forcarCorrompido || Boolean(e.corrompidoCristal),
+    });
   }
 
   private calcularDanoContraEntidade(danoBase: number, e: EntidadeAtiva): number {
@@ -931,6 +977,18 @@ export class GerenciadorCriaturas {
     inst.root.rotation.y = yaw;
     this.grupo.add(inst.root);
 
+    const ameacaZona: NivelAmeaca =
+      def.comportamento === 'hostil'
+        ? obterAmeacaNoPonto(
+            this.indiceZonasPerigo,
+            x - this.offsetCenaX,
+            z - this.offsetCenaZ,
+          )
+        : 0;
+    const { multVida: multVidaZona, multDano: multDanoZona } =
+      obterMultiplicadoresAmeaca(ameacaZona);
+    const vidaMaxInicial = calcularVidaMaximaCriatura(def.vida, { multVidaZona });
+
     const entidade: EntidadeAtiva = {
       uid: this.proximoUid++,
       def,
@@ -939,7 +997,11 @@ export class GerenciadorCriaturas {
       y,
       z,
       yaw,
-      vida: def.vida,
+      vida: vidaMaxInicial,
+      vidaMax: vidaMaxInicial,
+      multDanoZona,
+      multVidaZona,
+      ameacaZona,
       ehAldeia,
       faseAnim: Math.random() * 100,
       modoAnim: voandoInicial ? 'fly' : 'idle',
@@ -1053,7 +1115,7 @@ export class GerenciadorCriaturas {
   }
 
   private obterEscalaEfetiva(e: EntidadeAtiva): number {
-    return calcularEscalaCorrompida(e.def.escala, Boolean(e.corrompidoCristal));
+    return calcularEscalaCorrompida(e.def.escala, Boolean(e.corrompidoCristal)) * (e.multEscalaChefe ?? 1);
   }
 
   private obterMaterialCorrompido(matBase: THREE.Material): THREE.Material {
@@ -1480,7 +1542,7 @@ export class GerenciadorCriaturas {
       const acertouNecroOuAmigo = Boolean(e.ehNpcNecromante || e.ehEsqueletoAmigoNecromante);
       if (e.ehEsqueletoAmigoNecromante) {
         // Antes de sofrer dano real, sai da vida simbólica (9999) para a vida normal de esqueleto
-        e.vida = Math.min(e.vida, e.def.vida);
+        e.vida = Math.min(e.vida, e.vidaMax);
       }
       e.vida -= danoFinal;
       if (e.vida <= 0) e.mortoPeloJogador = true;
@@ -1579,7 +1641,7 @@ export class GerenciadorCriaturas {
     const danoFinal = this.calcularDanoContraEntidade(dano, melhor);
     const acertouNecroOuAmigo = Boolean(melhor.ehNpcNecromante || melhor.ehEsqueletoAmigoNecromante);
     if (melhor.ehEsqueletoAmigoNecromante) {
-      melhor.vida = Math.min(melhor.vida, melhor.def.vida);
+      melhor.vida = Math.min(melhor.vida, melhor.vidaMax);
     }
     melhor.vida -= danoFinal;
     if (melhor.vida <= 0) melhor.mortoPeloJogador = true;
@@ -3246,7 +3308,7 @@ export class GerenciadorCriaturas {
     if (d <= alcanceCaca && e.cooldownAtaque <= 0) {
       e.cooldownAtaque = e.def.cooldownAtaque;
       e.tempoAtaqueAnim = 0.55;
-      const danoCaca = Math.max(6, e.def.dano);
+      const danoCaca = Math.max(6, this.calcularDanoAtaque(e));
       presa.vida -= danoCaca;
       presa.danoFlash = 0.22;
       this.aplicarMaterialFlash(presa);
@@ -3414,7 +3476,7 @@ export class GerenciadorCriaturas {
             e.ataqueJaAcertou = true;
             e.tempoSemAcertarGolpe = 0;
             this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
-            ctx.onDanoJogador(calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal)), e.def.nome);
+            ctx.onDanoJogador(this.calcularDanoAtaque(e), e.nomeChefe ?? e.def.nome);
           }
         }
         if (e.ataqueProgresso >= 1) {
@@ -3876,9 +3938,9 @@ export class GerenciadorCriaturas {
       if (!melhor || dist < melhor.dist) {
         melhor = {
           uid: e.uid,
-          nome: e.def.nome,
+          nome: e.nomeChefe ?? e.def.nome,
           vida: Math.max(1, Math.round(e.vida)),
-          vidaMax: e.def.vida,
+          vidaMax: e.vidaMaxChefe ?? e.vidaMax ?? e.def.vida,
           dist,
         };
       }
@@ -4503,6 +4565,8 @@ export class GerenciadorCriaturas {
     amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
     usarSombras: boolean,
     missaoId?: string,
+    buffChefe?: { nomeProprio: string; multVida: number; multDano: number; multEscala: number },
+    acompanhante?: { tipo: TipoCriatura; qtd: number },
   ): { criados: number; terrenoCarregado: boolean } {
     // Conta quantas criaturas vivas de missão desse tipo já estão naquela área
     let existentes = 0;
@@ -4558,6 +4622,19 @@ export class GerenciadorCriaturas {
       const ent = this.criarEntidade(tipo, sx, sz, altura, false, usarSombras);
       ent.ehCriaturaMissao = true;
       ent.missaoId = missaoId;
+      if (buffChefe && k === 0) {
+        ent.nomeChefe = buffChefe.nomeProprio;
+        ent.vidaMaxChefe = calcularVidaMaximaCriatura(ent.def.vida, {
+          multVidaZona: ent.multVidaZona,
+          multVidaChefe: buffChefe.multVida,
+        });
+        ent.vidaMax = ent.vidaMaxChefe;
+        ent.vida = ent.vidaMax;
+        ent.multDanoChefe = buffChefe.multDano;
+        ent.multEscalaChefe = buffChefe.multEscala;
+        ent.inst.root.scale.setScalar(this.obterEscalaEfetiva(ent));
+        ent.raioCorpo = calcularRaioCorpo(ent.def) * buffChefe.multEscala;
+      }
       ent.origemX = centroX;
       ent.origemZ = centroZ;
       ent.ultSecoX = sx;
@@ -4565,6 +4642,17 @@ export class GerenciadorCriaturas {
       ent.alvoX = sx;
       ent.alvoZ = sz;
       criados++;
+    }
+    if (criados > 0 && acompanhante && acompanhante.qtd > 0) {
+      this.spawnarGrupoMissao(
+        acompanhante.tipo,
+        acompanhante.qtd,
+        centroX,
+        centroZ,
+        amostrarMundo,
+        usarSombras,
+        missaoId ? missaoId + '_acomp' : undefined,
+      );
     }
     return { criados, terrenoCarregado: algumTerrenoCarregado };
   }
@@ -6386,10 +6474,7 @@ export class GerenciadorCriaturas {
       e.cooldownAtaque = e.def.cooldownAtaque;
       e.tempoAtaqueAnim = 0.55;
       e.modoAnim = 'atk';
-      const danoNpc = calcularDanoCorrompido(
-        Math.max(5, Math.round(e.def.dano * 0.85)),
-        Boolean(e.corrompidoCristal),
-      );
+      const danoNpc = this.calcularDanoAtaque(e, Math.max(5, e.def.dano * 0.85));
       alvoAldeia.vida -= danoNpc;
       alvoAldeia.danoFlash = 0.25;
       this.aplicarMaterialFlash(alvoAldeia);
@@ -6498,7 +6583,7 @@ export class GerenciadorCriaturas {
         if (!e.arremessoTrollJaLancou && !ctx.jogadorMorto && e.arremessoTrollProgresso >= 0.72) {
           e.arremessoTrollJaLancou = true;
           e.tempoSemAcertarGolpe = 0;
-          const danoPedra = calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal));
+          const danoPedra = this.calcularDanoAtaque(e);
           ctx.onDisparoProjetilMonstro?.({
             tipo: 'pedra_troll',
             origemX: e.x + fwdX * 0.7 * esc + leftX * 0.45 * esc,
@@ -6535,7 +6620,7 @@ export class GerenciadorCriaturas {
                   ? 'espinho_cacto'
                   : 'acido_inseto';
               const danoBase = ehRangedInseto ? Math.max(4, e.def.dano + 2) : e.def.dano;
-              const danoProj = calcularDanoCorrompido(danoBase, Boolean(e.corrompidoCristal));
+              const danoProj = this.calcularDanoAtaque(e, danoBase);
               const fwdX = Math.sin(e.yaw);
               const fwdZ = Math.cos(e.yaw);
               const altOrig = ehRangedInseto ? 0.55 * esc : ehRangedCacto ? 1.05 * esc : 1.35 * esc;
@@ -6569,7 +6654,7 @@ export class GerenciadorCriaturas {
               e.ataqueJaAcertou = true;
               e.tempoSemAcertarGolpe = 0;
               this.cooldownGlobalDano = COOLDOWN_DANO_JOGADOR;
-              ctx.onDanoJogador(calcularDanoCorrompido(e.def.dano, Boolean(e.corrompidoCristal)), e.def.nome);
+              ctx.onDanoJogador(this.calcularDanoAtaque(e), e.nomeChefe ?? e.def.nome);
             }
           }
         }
@@ -6727,7 +6812,7 @@ export class GerenciadorCriaturas {
 
     const velPerseg = Math.max(3.6, e.def.velocidadePerseguicao * 1.18);
     const alcanceAtk = Math.max(2.05, e.def.raioAtaque * 1.35 + e.raioCorpo * 0.35);
-    const danoCorrompido = calcularDanoCorrompido(e.def.dano, true);
+    const danoCorrompido = this.calcularDanoAtaque(e, e.def.dano, true);
 
     if (alvoEnt) {
       e.estadoHostil = 'perseguindo';
@@ -6968,7 +7053,7 @@ export class GerenciadorCriaturas {
         o.alvoZ = jogadorZ;
       } else if (o.ehEsqueletoAmigoNecromante) {
         o.ehEsqueletoAmigoNecromante = false;
-        if (o.vida > o.def.vida) o.vida = o.def.vida;
+        if (o.vida > o.vidaMax) o.vida = o.vidaMax;
         if (o.vida > 0) {
           o.estadoHostil = 'perseguindo';
           o.tempoProvocado = 99999;
@@ -7198,7 +7283,7 @@ export class GerenciadorCriaturas {
   ): void {
     if (this.casasNecromanteHostis.has(e.casaNecromanteId ?? 'necromante_0')) {
       e.ehEsqueletoAmigoNecromante = false;
-      if (e.vida > e.def.vida) e.vida = e.def.vida;
+      if (e.vida > e.vidaMax) e.vida = e.vidaMax;
       return;
     }
     e.vida = 9999;

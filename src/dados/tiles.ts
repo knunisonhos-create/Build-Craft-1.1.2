@@ -597,14 +597,22 @@ export const TILE_LATERAL_LIN: Float32Array = (() => {
 /** Índice da célula extra reservada no atlas para a textura estratificada neutra (fallback/rocha). */
 export const INDICE_TEXTURA_PAREDE = LISTA_TILES.length * 2;
 
-/** Dimensão dinâmica (colunas = linhas) do atlas de texturas: N topos + N lados + 1 parede extra. */
-export const ATLAS_COLUNAS = Math.ceil(Math.sqrt(LISTA_TILES.length * 2 + 1));
+/** Dimensão potência de 2 (colunas = linhas) do atlas: garante alinhamento exato de mipmaps até 1×1 por célula. */
+export const ATLAS_COLUNAS = (() => {
+  const minCol = Math.ceil(Math.sqrt(LISTA_TILES.length * 2 + 1));
+  let p = 1;
+  while (p < minCol) p *= 2;
+  return p;
+})();
 
-/** Tamanho em pixels de cada célula do atlas procedural (64px úteis + 4px de sangria por lado). */
-export const ATLAS_CELULA_PX = 72;
-export const ATLAS_SANGRIA_PX = 4;
+/** Tamanho em pixels (potência de 2) de cada célula do atlas procedural (32 × 64 = 2048 px). */
+export const ATLAS_CELULA_PX = 64;
+export const ATLAS_SANGRIA_PX = 0;
+export const ATLAS_TAMANHO_PX = ATLAS_COLUNAS * ATLAS_CELULA_PX;
+/** Nível máximo de mipmap em que cada célula ainda é isolada (1×1 pixel = log2(ATLAS_CELULA_PX)). */
+export const ATLAS_MAX_MIP_CELULA = Math.log2(ATLAS_CELULA_PX);
 
-/** Retorna [u0, v0, u1, v1] com recuo interno para evitar vazamento de mipmap entre células. */
+/** Retorna [u0, v0, u1, v1] com recuo de meio-texel interno para evitar erro de borda entre células. */
 export function obterUvCelula(indice: number): [number, number, number, number] {
   const col = indice % ATLAS_COLUNAS;
   const lin = (indice / ATLAS_COLUNAS) | 0;

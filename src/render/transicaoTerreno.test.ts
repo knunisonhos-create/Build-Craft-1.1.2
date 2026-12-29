@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { indiceTile } from '../dados/tiles';
+import {
+  ATLAS_CELULA_PX,
+  ATLAS_COLUNAS,
+  ATLAS_MAX_MIP_CELULA,
+  ATLAS_SANGRIA_PX,
+  ATLAS_TAMANHO_PX,
+  INDICE_TEXTURA_PAREDE,
+  LISTA_TILES,
+  indiceTile,
+  obterUvCelula,
+} from '../dados/tiles';
 import {
   FAMILIA_AREIA,
   FAMILIA_GRAMA,
@@ -52,4 +62,86 @@ test('malha de chunk carrega atributos de transição com vértices finitos', ()
   for (const v of m!.transTopo!) if (v > 0.5) topo++;
   assert.ok(topo > 0);
   for (const p of m!.positions) assert.ok(Number.isFinite(p));
+});
+
+test('atlas potência de 2 não vaza entre células vizinhas em nenhum mipmap até 1×1', () => {
+  const ehPot2 = (n: number) => n > 0 && (n & (n - 1)) === 0;
+  assert.equal(ehPot2(ATLAS_COLUNAS), true);
+  assert.equal(ehPot2(ATLAS_CELULA_PX), true);
+  assert.equal(ehPot2(ATLAS_TAMANHO_PX), true);
+  assert.equal(ATLAS_SANGRIA_PX, 0);
+  assert.ok(INDICE_TEXTURA_PAREDE < ATLAS_COLUNAS * ATLAS_COLUNAS);
+
+  const totalCelulas = INDICE_TEXTURA_PAREDE + 1;
+  const tamanho = ATLAS_TAMANHO_PX;
+  const base = new Float32Array(tamanho * tamanho * 3);
+  const corCelula = (idx: number): [number, number, number] => [
+    ((idx * 73 + 19) % 256),
+    ((idx * 137 + 53) % 256),
+    ((idx * 199 + 11) % 256),
+  ];
+
+  for (let i = 0; i < totalCelulas; i++) {
+    const [r, g, b] = corCelula(i);
+    const col = i % ATLAS_COLUNAS;
+    const lin = (i / ATLAS_COLUNAS) | 0;
+    const x0 = col * ATLAS_CELULA_PX;
+    const y0 = lin * ATLAS_CELULA_PX;
+    for (let y = 0; y < ATLAS_CELULA_PX; y++) {
+      for (let x = 0; x < ATLAS_CELULA_PX; x++) {
+        const o = ((y0 + y) * tamanho + (x0 + x)) * 3;
+        base[o] = r;
+        base[o + 1] = g;
+        base[o + 2] = b;
+      }
+    }
+  }
+
+  const mips: Array<{ w: number; d: Float32Array }> = [{ w: tamanho, d: base }];
+  for (let lvl = 1; lvl <= ATLAS_MAX_MIP_CELULA; lvl++) {
+    const prev = mips[lvl - 1];
+    const nw = prev.w >> 1;
+    const nd = new Float32Array(nw * nw * 3);
+    for (let y = 0; y < nw; y++) {
+      for (let x = 0; x < nw; x++) {
+        const o = (y * nw + x) * 3;
+        for (let c = 0; c < 3; c++) {
+          nd[o + c] = 0.25 * (
+            prev.d[((y * 2) * prev.w + x * 2) * 3 + c] +
+            prev.d[((y * 2) * prev.w + x * 2 + 1) * 3 + c] +
+            prev.d[((y * 2 + 1) * prev.w + x * 2) * 3 + c] +
+            prev.d[((y * 2 + 1) * prev.w + x * 2 + 1) * 3 + c]
+          );
+        }
+      }
+    }
+    mips.push({ w: nw, d: nd });
+  }
+
+  // Confirma zero diferença em todos os 4 lados + centro de cada tile em todos os níveis 0..ATLAS_MAX_MIP_CELULA
+  for (let i = 0; i < totalCelulas; i++) {
+    const [u0, v0, u1, v1] = obterUvCelula(i);
+    const col = i % ATLAS_COLUNAS;
+    const lin = (i / ATLAS_COLUNAS) | 0;
+    const passo = 1 / ATLAS_COLUNAS;
+    assert.ok(u0 > col * passo && u1 < (col + 1) * passo);
+    assert.ok(v0 > 1 - (lin + 1) * passo && v1 < 1 - lin * passo);
+
+    const [er, eg, eb] = corCelula(i);
+    const um = (u0 + u1) * 0.5;
+    const vm = (v0 + v1) * 0.5;
+    const pontos: Array<[number, number]> = [[um, vm], [um, v1], [um, v0], [u0, vm], [u1, vm]];
+    for (let lvl = 0; lvl <= ATLAS_MAX_MIP_CELULA; lvl++) {
+      const m = mips[lvl];
+      for (const [u, v] of pontos) {
+        const px = Math.min(m.w - 1, Math.max(0, Math.floor(u * m.w)));
+        const py = Math.min(m.w - 1, Math.max(0, Math.floor((1 - v) * m.w)));
+        const o = (py * m.w + px) * 3;
+        assert.equal(m.d[o], er, `tile ${i} mip ${lvl} R vazou`);
+        assert.equal(m.d[o + 1], eg, `tile ${i} mip ${lvl} G vazou`);
+        assert.equal(m.d[o + 2], eb, `tile ${i} mip ${lvl} B vazou`);
+      }
+    }
+  }
+  assert.ok(LISTA_TILES.length > 0);
 });

@@ -263,8 +263,11 @@ import {
   deveMostrarExclamacaoNpc,
   formatarResumoHudMissao,
   garantirAreaMissaoColeta,
+  pularTutorialMissaoEvento,
   registrarAbateCriaturaMissao,
+  registrarBauRuinaMissao,
   registrarColetaItemPerdidoMissao,
+  registrarCristalSombrioDestruidoMissao,
   registrarEntregaMensagemOutraVilaMissao,
   registrarEstacaoConstruidaMissao,
   registrarVendaLojaMissao,
@@ -301,14 +304,26 @@ import {
 import { MenuHabilidades } from './ui/MenuHabilidades';
 import { Minimapa, type HandleMinimapa, type MarcadoresMinimapa } from './ui/Minimapa';
 import {
+  BIOMA_INICIAL_LIBERADO,
+  TOTAL_SLOTS_SAVE,
+  adicionarBiomaExplorado,
+  analisarBiomasDesbloqueadosDosSaves,
+  coletarBiomasDeSave,
+  ehBiomaDesbloqueado,
+  migrarSaveLegadoParaSlot0,
+  obterChaveSlot,
+  preservarBiomasAntesDeSobrescrever,
+  registrarBiomasDesbloqueados,
+  type IndiceSlotSave,
+} from './jogo/savesLogica';
+import {
   BIOMAS_SELECIONAVEIS,
-  OPCAO_BIOMA_DUNAS,
+  OPCAO_BIOMA_PLANICIE,
   TelaInicial,
   type OpcaoBiomaInicial,
+  type ResumoSlotSave,
   type TelaMenu,
 } from './ui/TelaInicial';
-
-const CHAVE_SAVE_LIMPO = 'build_craft_save_v1';
 
 const PREFIXOS_SEED = [
   'vale',
@@ -334,6 +349,7 @@ interface SaveLimpo {
   parametros: ParametrosGeracao;
   biomaId: string;
   biomaNome: string;
+  biomasExplorados?: string[];
   posX: number;
   posZ: number;
   yaw?: number;
@@ -357,6 +373,7 @@ interface SaveLimpo {
   nodosEsgotados?: string[];
   recursosChaoColetados?: string[];
   gramaColetada?: string[];
+  esqueletosPerigoColetados?: string[];
   fome?: number;
   sono?: number;
   celulasExploradas?: string[];
@@ -642,9 +659,9 @@ function sortearSeed(prefixo?: string): string {
   return `${base}-${n}`;
 }
 
-function carregarSaveLimpo(): SaveLimpo | null {
+function carregarSaveSlot(slotIdx: IndiceSlotSave): SaveLimpo | null {
   try {
-    const raw = window.localStorage.getItem(CHAVE_SAVE_LIMPO);
+    const raw = window.localStorage.getItem(obterChaveSlot(slotIdx));
     if (!raw) return null;
     const data = JSON.parse(raw) as Partial<SaveLimpo>;
     if (
@@ -730,10 +747,15 @@ function carregarSaveLimpo(): SaveLimpo | null {
             comprados: data.estoqueLojaLegumes.comprados,
           }
         : undefined;
+    const biomaIdSalvo = typeof data.biomaId === 'string' ? data.biomaId : BIOMA_INICIAL_LIBERADO;
     return {
       parametros: { ...PARAMETROS_PADRAO, ...data.parametros },
-      biomaId: typeof data.biomaId === 'string' ? data.biomaId : 'floresta_temperada',
+      biomaId: biomaIdSalvo,
       biomaNome: typeof data.biomaNome === 'string' ? data.biomaNome : 'Mundo Salvo',
+      biomasExplorados: adicionarBiomaExplorado(
+        Array.isArray(data.biomasExplorados) ? data.biomasExplorados : [],
+        biomaIdSalvo,
+      ),
       posX: data.posX,
       posZ: data.posZ,
       yaw: typeof data.yaw === 'number' && Number.isFinite(data.yaw) ? data.yaw : undefined,
@@ -759,6 +781,9 @@ function carregarSaveLimpo(): SaveLimpo | null {
       nodosEsgotados: Array.isArray(data.nodosEsgotados) ? data.nodosEsgotados : [],
       recursosChaoColetados: Array.isArray(data.recursosChaoColetados) ? data.recursosChaoColetados : [],
       gramaColetada: Array.isArray(data.gramaColetada) ? data.gramaColetada : [],
+      esqueletosPerigoColetados: Array.isArray(data.esqueletosPerigoColetados)
+        ? data.esqueletosPerigoColetados.filter((v): v is string => typeof v === 'string')
+        : [],
       fome,
       sono,
       celulasExploradas: Array.isArray(data.celulasExploradas) ? data.celulasExploradas : [],
@@ -843,12 +868,20 @@ function carregarSaveLimpo(): SaveLimpo | null {
   }
 }
 
-function gravarSaveLimpo(save: SaveLimpo): void {
+function gravarSaveSlot(slotIdx: IndiceSlotSave, save: SaveLimpo): void {
   try {
-    window.localStorage.setItem(CHAVE_SAVE_LIMPO, JSON.stringify(save));
+    window.localStorage.setItem(obterChaveSlot(slotIdx), JSON.stringify(save));
   } catch {
     // ignora limite de storage
   }
+}
+
+function carregarTodosSlots(): Array<SaveLimpo | null> {
+  const lista: Array<SaveLimpo | null> = [];
+  for (let i = 0; i < TOTAL_SLOTS_SAVE; i++) {
+    lista.push(carregarSaveSlot(i as IndiceSlotSave));
+  }
+  return lista;
 }
 
 const BadgeFpsIsolado = memo(function BadgeFpsIsolado({
@@ -903,6 +936,7 @@ export default function App() {
   const carregarAposGeracaoRef = useRef<{
     tipo: 'novo' | 'save';
     params: ParametrosGeracao;
+    slotIdx: IndiceSlotSave;
     bioma?: OpcaoBiomaInicial;
     save?: SaveLimpo;
     modoVoo?: boolean;
@@ -1178,6 +1212,7 @@ export default function App() {
   ]);
   const [mapaExpandidoAberto, setMapaExpandidoAberto] = useState(false);
   const [celulasExploradas, setCelulasExploradas] = useState<Set<string>>(() => new Set());
+  const [versaoEstradas, setVersaoEstradas] = useState(0);
   const [marcadoresMapa, setMarcadoresMapa] = useState<MarcadorMapa[]>([]);
   const [posJogadorMapa, setPosJogadorMapa] = useState<{ x: number; z: number; yaw: number }>({
     x: 0,
@@ -1233,10 +1268,19 @@ export default function App() {
   const rafSonoRef = useRef<number | null>(null);
   const contadorFornoRef = useRef(1);
   const contadorForjaRef = useRef(1);
-  const [saveExistente, setSaveExistente] = useState<SaveLimpo | null>(null);
+  const [slotsSave, setSlotsSave] = useState<Array<SaveLimpo | null>>([null, null, null]);
+  const [slotAtivo, setSlotAtivo] = useState<IndiceSlotSave>(0);
+  const slotAtivoRef = useRef<IndiceSlotSave>(0);
+  const [slotSelecionadoNovo, setSlotSelecionadoNovo] = useState<IndiceSlotSave>(0);
+  const [modoVooPendente, setModoVooPendente] = useState(false);
+  const [biomasDesbloqueados, setBiomasDesbloqueados] = useState<Set<string>>(
+    () => new Set<string>([BIOMA_INICIAL_LIBERADO]),
+  );
+  const biomasDesbloqueadosRef = useRef<Set<string>>(new Set<string>([BIOMA_INICIAL_LIBERADO]));
+  const biomasExploradosRef = useRef<string[]>([BIOMA_INICIAL_LIBERADO]);
   const [biomaAtual, setBiomaAtual] = useState<{ id: string; nome: string }>({
-    id: BIOMAS_SELECIONAVEIS[0].id,
-    nome: BIOMAS_SELECIONAVEIS[0].nome,
+    id: OPCAO_BIOMA_PLANICIE.id,
+    nome: OPCAO_BIOMA_PLANICIE.nome,
   });
   const [filtroAmbiente, setFiltroAmbiente] = useState<EstadoFiltroAmbiente>(FILTRO_AMBIENTE_NEUTRO);
 
@@ -1373,7 +1417,7 @@ export default function App() {
   const raioRenderChunksRef = useRef(raioRenderChunks);
   const cicloAutomaticoRef = useRef(cicloAutomatico);
   const ambienteAudioRef = useRef<{ biomaId: string; ehAgua: boolean; intensidadeChuva: number }>({
-    biomaId: BIOMAS_SELECIONAVEIS[0].id,
+    biomaId: OPCAO_BIOMA_PLANICIE.id,
     ehAgua: false,
     intensidadeChuva: 0,
   });
@@ -1585,9 +1629,14 @@ export default function App() {
     engineRef.current.definirZonasChuva(calcularZonasChuva(mapa, hora));
   }, [tela, mapa, hora]);
 
-  // Lê o save limpo da sessão anterior
+  // Migra save legado (se houver), carrega os 3 slots e analisa biomas desbloqueados
   useEffect(() => {
-    setSaveExistente(carregarSaveLimpo());
+    migrarSaveLegadoParaSlot0();
+    const carregados = carregarTodosSlots();
+    setSlotsSave(carregados);
+    const desbloqueados = analisarBiomasDesbloqueadosDosSaves(carregados);
+    biomasDesbloqueadosRef.current = desbloqueados;
+    setBiomasDesbloqueados(new Set(desbloqueados));
   }, []);
 
   const solicitarGeracao = useCallback((params: ParametrosGeracao) => {
@@ -1674,6 +1723,9 @@ export default function App() {
             }
           }
         },
+        onEstradasProntas: () => {
+          setVersaoEstradas((v) => v + 1);
+        },
         onContextoPerdido: (perdido) => setContextoPerdido(perdido),
         onHoraAuto: (h) => {
           const horaAnterior = horaRef.current;
@@ -1754,6 +1806,12 @@ export default function App() {
                     engineRef.current?.obterBiomaVila(vid) ?? v.biomaId,
                     engineRef.current?.temFornoNaVila(vid) ?? false,
                     bonusHabilidadesRef.current.plantacaoVilaMult,
+                    engineRef.current?.obterContextoLocaisMissoes(
+                      cx,
+                      cz,
+                      contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
+                        Object.keys(forjasRef.current).length > 0,
+                    ),
                   );
                   if (av.vila !== v) {
                     proxVilas[vid] = av.vila;
@@ -1808,13 +1866,13 @@ export default function App() {
             escudoFisicoAtivo && bh.escudoReducaoExtraPct > 0
               ? protecaoBase * (1 + bh.escudoReducaoExtraPct / 100)
               : protecaoBase;
-          let danoMitigado = Math.max(1, dano - Math.floor(protecao * 0.5));
-          danoMitigado = Math.max(1, Math.round(danoMitigado * bh.danoRecebidoMult));
+          let danoMitigado = (dano * 25) / (25 + Math.max(0, protecao));
+          danoMitigado = danoMitigado * bh.danoRecebidoMult;
           const ehNoite = horaRef.current < 6 || horaRef.current >= 18;
           if (ehNoite) {
             const redNoite = calcularReducaoDanoNoiteArmadura(inventarioRef.current.equipados);
             if (redNoite > 0) {
-              danoMitigado = Math.max(1, Math.round(danoMitigado * (1 - redNoite)));
+              danoMitigado = danoMitigado * (1 - redNoite);
             }
           }
           setVida((atual) => {
@@ -2429,6 +2487,27 @@ export default function App() {
             const proxExtras = { ...bausExtrasRef.current, [bauId]: loot };
             bausExtrasRef.current = proxExtras;
             setBausExtras(proxExtras);
+            // Atualiza missão "Herança nas ruínas" ao abrir o baú da ruína
+            const pvMapR = progressoVilasRef.current;
+            let mudouR = false;
+            const proxMapR = { ...pvMapR };
+            for (const [vid, v] of Object.entries(pvMapR)) {
+              if (v.missao.status !== 'ativa') continue;
+              const proxM = registrarBauRuinaMissao(v.missao, bauId);
+              if (proxM !== v.missao) {
+                proxMapR[vid] = { ...v, missao: proxM };
+                mudouR = true;
+                if (vid === 'principal') {
+                  missoesEventoRef.current = proxM;
+                  setMissoesEvento(proxM);
+                }
+                mostrarAvisoHud('Relíquia das Ruínas encontrada! Volte ao aldeão da vila.');
+              }
+            }
+            if (mudouR) {
+              progressoVilasRef.current = proxMapR;
+              setProgressoVilas(proxMapR);
+            }
           } else if (bauId.startsWith(PREFIXO_BAU_CAVERNA) && !bausExtrasRef.current[bauId]) {
             const infoCav = engineRef.current?.obterInfoBauCaverna(bauId);
             const prof = infoCav?.profundidade ?? 1;
@@ -2455,6 +2534,49 @@ export default function App() {
           }
           if (!forjasRef.current[forjaId]) return;
           setForjaAbertoId(forjaId);
+        },
+        onCristalSombrioDestruido: (cristalId) => {
+          const pvMapC = progressoVilasRef.current;
+          let mudouC = false;
+          const proxMapC = { ...pvMapC };
+          for (const [vid, v] of Object.entries(pvMapC)) {
+            if (v.missao.status !== 'ativa') continue;
+            const proxM = registrarCristalSombrioDestruidoMissao(v.missao, cristalId);
+            if (proxM !== v.missao) {
+              proxMapC[vid] = { ...v, missao: proxM };
+              mudouC = true;
+              if (vid === 'principal') {
+                missoesEventoRef.current = proxM;
+                setMissoesEvento(proxM);
+              }
+              mostrarAvisoHud('Cristal Sombrio destruído! Volte ao aldeão para receber sua recompensa.');
+            }
+          }
+          if (mudouC) {
+            progressoVilasRef.current = proxMapC;
+            setProgressoVilas(proxMapC);
+          }
+        },
+        onLerPlacaPerigo: (placa) => {
+          tocarSfxUi('click');
+          mostrarAvisoHud(placa.mensagem);
+        },
+        onColetarEsqueletoPerigo: (placa) => {
+          const { itemId, quantidade } = placa.loot;
+          const res = adicionarItemNaMochila(inventarioRef.current, itemId, quantidade);
+          if (res.adicionados < quantidade) {
+            tocarSfxUi('denied');
+            mostrarAvisoHud('Mochila cheia! O item continua no esqueleto.');
+            return false;
+          }
+          inventarioRef.current = res.inv;
+          setInventario(res.inv);
+          const nomeItem = CATALOGO_ITENS[itemId]?.nome ?? itemId;
+          tocarSfxUi('gather');
+          mostrarAvisoHud(
+            quantidade > 1 ? `Encontrou ${quantidade}× ${nomeItem}!` : `Encontrou ${nomeItem}!`,
+          );
+          return true;
         },
         onVerificarEspacoNodo: (drops) => {
           if (drops.length === 0) return true;
@@ -2975,12 +3097,25 @@ export default function App() {
         },
         onAmbienteAudio: (info) => {
           ambienteAudioRef.current = info;
-          if (telaRef.current === 'jogando' && info.biomaId && info.biomaId !== biomaAtualRef.current.id) {
-            const nomeBioma = BIOMAS[info.biomaId]?.nome;
-            if (nomeBioma) {
-              const proxBioma = { id: info.biomaId, nome: nomeBioma };
-              biomaAtualRef.current = proxBioma;
-              setBiomaAtual(proxBioma);
+          if (telaRef.current === 'jogando' && info.biomaId) {
+            if (info.biomaId !== biomaAtualRef.current.id) {
+              const nomeBioma = BIOMAS[info.biomaId]?.nome;
+              if (nomeBioma) {
+                const proxBioma = { id: info.biomaId, nome: nomeBioma };
+                biomaAtualRef.current = proxBioma;
+                setBiomaAtual(proxBioma);
+              }
+            }
+            if (!biomasExploradosRef.current.includes(info.biomaId)) {
+              biomasExploradosRef.current = adicionarBiomaExplorado(
+                biomasExploradosRef.current,
+                info.biomaId,
+              );
+            }
+            if (!biomasDesbloqueadosRef.current.has(info.biomaId)) {
+              const atualizados = registrarBiomasDesbloqueados([info.biomaId]);
+              biomasDesbloqueadosRef.current = atualizados;
+              setBiomasDesbloqueados(new Set(atualizados));
             }
           }
           sistemaTrilha.atualizarContexto({
@@ -3120,6 +3255,13 @@ export default function App() {
 
       if (pendente.tipo === 'save' && pendente.save) {
         const s = pendente.save;
+        slotAtivoRef.current = pendente.slotIdx;
+        setSlotAtivo(pendente.slotIdx);
+        const exploradosLoad = adicionarBiomaExplorado(s.biomasExplorados, s.biomaId);
+        biomasExploradosRef.current = exploradosLoad;
+        const desbloqueadosLoad = registrarBiomasDesbloqueados(exploradosLoad);
+        biomasDesbloqueadosRef.current = desbloqueadosLoad;
+        setBiomasDesbloqueados(new Set(desbloqueadosLoad));
         const infoBioma = { id: s.biomaId, nome: s.biomaNome };
         biomaAtualRef.current = infoBioma;
         setBiomaAtual(infoBioma);
@@ -3226,6 +3368,7 @@ export default function App() {
           nodosEsgotados: s.nodosEsgotados,
           recursosChaoColetados: s.recursosChaoColetados,
           gramaColetada: s.gramaColetada,
+          esqueletosPerigoColetados: s.esqueletosPerigoColetados,
         });
         setAlvoMira({ tipo: 'nenhum' });
         setBauAberto(false);
@@ -3283,7 +3426,14 @@ export default function App() {
           };
           const estM =
             s.missoesEvento ??
-            criarEstadoMissoesInicial(res.parametros.seed, vPos.mundoX, vPos.mundoZ, res.parametros);
+            criarEstadoMissoesInicial(
+              res.parametros.seed,
+              vPos.mundoX,
+              vPos.mundoZ,
+              res.parametros,
+              1,
+              true,
+            );
           const vilasSalvas = s.progressoVilas;
           const mapVilas: EstadoProgressoVilas = vilasSalvas
             ? { ...vilasSalvas }
@@ -3483,16 +3633,40 @@ export default function App() {
         engine.prepararVilaPrincipalDoSave(null);
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoPrimeiraPessoa(spawnTileX, spawnTileZ, yawSpawnInicial);
+        const posVila = engine.posicionarJogadorNaPracaVilaPrincipal();
+        const spawnFinalX = posVila ? posVila.gx : spawnTileX;
+        const spawnFinalZ = posVila ? posVila.gz : spawnTileZ;
+        const yawFinal = posVila ? posVila.yaw : (yawSpawnInicial ?? engine.cameraFP.yaw);
+        const posMundoFinalX = spawnFinalX + origX + 0.5;
+        const posMundoFinalZ = spawnFinalZ + origZ + 0.5;
+        revelarAreaExplorada(celulasNovas, posMundoFinalX, posMundoFinalZ);
+        celulasExploradasRef.current = celulasNovas;
+        setCelulasExploradas(new Set(celulasNovas));
+        setPosJogadorMapa({
+          x: posMundoFinalX,
+          z: posMundoFinalZ,
+          yaw: yawFinal,
+        });
+        const exploradosNovo = adicionarBiomaExplorado(
+          [infoBioma.id],
+          biomaSpawn?.id,
+        );
+        biomasExploradosRef.current = exploradosNovo;
+        const desbloqueadosNovo = registrarBiomasDesbloqueados(exploradosNovo);
+        biomasDesbloqueadosRef.current = desbloqueadosNovo;
+        setBiomasDesbloqueados(new Set(desbloqueadosNovo));
         {
           const vPos = engine.obterPosicaoVilaMundo() ?? {
-            mundoX: spawnMundoX,
-            mundoZ: spawnMundoZ,
+            mundoX: posMundoFinalX,
+            mundoZ: posMundoFinalZ,
           };
           const estM = criarEstadoMissoesInicial(
             res.parametros.seed,
             vPos.mundoX,
             vPos.mundoZ,
             res.parametros,
+            1,
+            true,
           );
           const vPrincipal = criarProgressoVilaInicial(
             'principal',
@@ -3513,13 +3687,16 @@ export default function App() {
         }
         agendarAberturaJogo(idReqInicio);
 
+        slotAtivoRef.current = pendente.slotIdx;
+        setSlotAtivo(pendente.slotIdx);
         const novoSave: SaveLimpo = {
           parametros: res.parametros,
           biomaId: infoBioma.id,
           biomaNome: infoBioma.nome,
-          posX: mundo.spawn.x,
-          posZ: mundo.spawn.y,
-          yaw: engine.cameraFP.yaw,
+          biomasExplorados: exploradosNovo,
+          posX: spawnFinalX,
+          posZ: spawnFinalZ,
+          yaw: yawFinal,
           horaDia: HORA_INICIAL_JOGO,
           horasDecorridas: 0,
           energia: 100,
@@ -3546,8 +3723,12 @@ export default function App() {
           cavaloMontado: null,
           modoVoo: mvNovo,
         };
-        gravarSaveLimpo(novoSave);
-        setSaveExistente(novoSave);
+        gravarSaveSlot(pendente.slotIdx, novoSave);
+        setSlotsSave((prev) => {
+          const prox = [...prev];
+          prox[pendente.slotIdx] = novoSave;
+          return prox;
+        });
       }
     };
 
@@ -4905,6 +5086,12 @@ export default function App() {
                 engineRef.current?.obterBiomaVila(vid) ?? v.biomaId,
                 engineRef.current?.temFornoNaVila(vid) ?? false,
                 bonusHabilidadesRef.current.plantacaoVilaMult,
+                engineRef.current?.obterContextoLocaisMissoes(
+                  cx,
+                  cz,
+                  contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
+                    Object.keys(forjasRef.current).length > 0,
+                ),
               );
               if (av.vila !== v) {
                 proxVilas[vid] = av.vila;
@@ -4957,20 +5144,36 @@ export default function App() {
     rafSonoRef.current = window.requestAnimationFrame(passo);
   }, []);
 
-  const iniciarNovoMundo = useCallback((bioma: OpcaoBiomaInicial, modoVoo: boolean) => {
+  const iniciarNovoMundo = useCallback((
+    bioma: OpcaoBiomaInicial,
+    modoVoo: boolean,
+    slotIdx: IndiceSlotSave,
+  ) => {
+    if (!ehBiomaDesbloqueado(biomasDesbloqueadosRef.current, bioma.id)) {
+      return;
+    }
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
     }
+    // Antes de sobrescrever um slot ocupado, preserva todos os biomas explorados do save antigo
+    const saveAntigo = carregarSaveSlot(slotIdx);
+    const desbloqueadosAtualizados = preservarBiomasAntesDeSobrescrever(saveAntigo);
+    biomasDesbloqueadosRef.current = desbloqueadosAtualizados;
+    setBiomasDesbloqueados(new Set(desbloqueadosAtualizados));
+
+    slotAtivoRef.current = slotIdx;
+    setSlotAtivo(slotIdx);
     const params: ParametrosGeracao = {
       ...PARAMETROS_PADRAO,
-      seed: sortearSeed('costa'),
+      seed: sortearSeed(bioma.id.slice(0, 8)),
+      biomaInicial: bioma.indice,
       temperaturaGlobal: 0,
       umidadeGlobal: 0,
       iniciarPertoCidadeCosteira: false,
-      iniciarNaEntradaCaverna: true,
+      iniciarNaEntradaCaverna: false,
       raioRenderChunks,
     };
-    carregarAposGeracaoRef.current = { tipo: 'novo', params, bioma, modoVoo };
+    carregarAposGeracaoRef.current = { tipo: 'novo', params, slotIdx, bioma, modoVoo };
     ultimoParamsRef.current = params;
     setGerando(true);
     setProgresso(0.05);
@@ -4985,27 +5188,42 @@ export default function App() {
     }
   }, [raioRenderChunks, solicitarGeracao]);
 
-  const handleEscolherBioma = useCallback((bioma: OpcaoBiomaInicial) => {
-    iniciarNovoMundo(bioma, false);
+  const handleSelecionarSlotNovo = useCallback((slotIdx: IndiceSlotSave, modoVoo: boolean) => {
+    setSlotSelecionadoNovo(slotIdx);
+    setModoVooPendente(modoVoo);
+    setTela('novo_jogo');
+  }, []);
+
+  const handleEscolherBioma = useCallback((
+    bioma: OpcaoBiomaInicial,
+    slotIdx: IndiceSlotSave,
+    modoVoo: boolean,
+  ) => {
+    iniciarNovoMundo(bioma, modoVoo, slotIdx);
   }, [iniciarNovoMundo]);
 
-  const handleIniciarModoVoo = useCallback(() => {
-    iniciarNovoMundo(OPCAO_BIOMA_DUNAS, true);
-  }, [iniciarNovoMundo]);
-
-  const handleCarregarJogo = useCallback(() => {
-    const salvo = carregarSaveLimpo();
+  const handleCarregarSlot = useCallback((slotIdx: IndiceSlotSave) => {
+    const salvo = carregarSaveSlot(slotIdx);
     if (!salvo) return;
     if (!document.fullscreenElement) {
       document.documentElement.requestFullscreen?.().catch(() => {});
     }
-    setSaveExistente(salvo);
+    slotAtivoRef.current = slotIdx;
+    setSlotAtivo(slotIdx);
+    setSlotsSave((prev) => {
+      const prox = [...prev];
+      prox[slotIdx] = salvo;
+      return prox;
+    });
+    const desbloqueadosAtual = registrarBiomasDesbloqueados(coletarBiomasDeSave(salvo));
+    biomasDesbloqueadosRef.current = desbloqueadosAtual;
+    setBiomasDesbloqueados(new Set(desbloqueadosAtual));
     const params: ParametrosGeracao = {
       ...PARAMETROS_PADRAO,
       ...salvo.parametros,
       raioRenderChunks,
     };
-    carregarAposGeracaoRef.current = { tipo: 'save', params, save: salvo };
+    carregarAposGeracaoRef.current = { tipo: 'save', params, slotIdx, save: salvo };
     ultimoParamsRef.current = params;
     setGerando(true);
     setProgresso(0.05);
@@ -5094,10 +5312,13 @@ export default function App() {
     };
 
     const montarFatiaExploracao = () => ({
+      biomasExplorados: biomasExploradosRef.current,
       celulasExploradas: Array.from(celulasExploradasRef.current),
       marcadoresMapa: marcadoresMapaRef.current,
       ...engine.exportarEstadoColeta(),
     });
+
+    const chaveSlot = obterChaveSlot(slotAtivoRef.current);
 
     if (parcial && fatia) {
       let novoFragmento = '';
@@ -5112,7 +5333,7 @@ export default function App() {
       cache[fatia] = novoFragmento;
       try {
         window.localStorage.setItem(
-          CHAVE_SAVE_LIMPO,
+          chaveSlot,
           `{${cache.jogador},${cache.mundo},${cache.exploracao},"atualizadoEm":${Date.now()}}`,
         );
       } catch {
@@ -5136,11 +5357,11 @@ export default function App() {
     };
     try {
       window.localStorage.setItem(
-        CHAVE_SAVE_LIMPO,
+        chaveSlot,
         `{${cache.jogador},${cache.mundo},${cache.exploracao},"atualizadoEm":${atualizadoEm}}`,
       );
     } catch {
-      gravarSaveLimpo(save);
+      gravarSaveSlot(slotAtivoRef.current, save);
     }
     return save;
   }, []);
@@ -5184,8 +5405,14 @@ export default function App() {
 
   const handleVoltarMenu = useCallback(() => {
     const engine = engineRef.current;
+    const slotAtual = slotAtivoRef.current;
     const salvo = salvarJogoAgora(true);
-    if (salvo) setSaveExistente(salvo);
+    const carregados = carregarTodosSlots();
+    if (salvo) carregados[slotAtual] = salvo;
+    setSlotsSave(carregados);
+    const desbloqueados = analisarBiomasDesbloqueadosDosSaves(carregados);
+    biomasDesbloqueadosRef.current = desbloqueados;
+    setBiomasDesbloqueados(new Set(desbloqueados));
 
     reqIdRef.current += 1;
     carregarAposGeracaoRef.current = null;
@@ -5294,10 +5521,37 @@ export default function App() {
     jogador: null,
   }), []);
 
-  const resumoSave = useMemo(() => {
-    if (!saveExistente) return undefined;
-    return `${saveExistente.biomaNome} · ${saveExistente.parametros.seed}`;
-  }, [saveExistente]);
+  const resumosSlots = useMemo<Array<ResumoSlotSave | null>>(() => {
+    return slotsSave.map((save, idx) => {
+      if (!save) return null;
+      const horasTotais =
+        typeof save.horasDecorridas === 'number'
+          ? save.horasDecorridas
+          : Math.max(0, save.horaDia - HORA_INICIAL_JOGO);
+      return {
+        slot: idx as IndiceSlotSave,
+        biomaId: save.biomaId,
+        biomaNome: save.biomaNome,
+        seed: save.parametros.seed,
+        dia: Math.max(1, Math.floor(horasTotais / 24) + 1),
+        biomasExploradosCount: coletarBiomasDeSave(save).length,
+        atualizadoEm: save.atualizadoEm,
+        modoVoo: Boolean(save.modoVoo),
+      };
+    });
+  }, [slotsSave]);
+
+  const handleCarregarOutroSlot = useCallback((slotIdx: IndiceSlotSave) => {
+    if (telaRef.current === 'jogando') {
+      const salvoAtual = salvarJogoAgora(true);
+      if (salvoAtual) {
+        const atualizados = registrarBiomasDesbloqueados(coletarBiomasDeSave(salvoAtual));
+        biomasDesbloqueadosRef.current = atualizados;
+        setBiomasDesbloqueados(new Set(atualizados));
+      }
+    }
+    handleCarregarSlot(slotIdx);
+  }, [salvarJogoAgora, handleCarregarSlot]);
 
   return (
     <div
@@ -5315,16 +5569,18 @@ export default function App() {
         />
       )}
 
-      {/* Tela inicial, menu central e seleção dos 6 biomas sortidos */}
+      {/* Tela inicial, menu central, 3 slots de save e seleção de todos os 25 biomas */}
       {tela !== 'jogando' && !diagnosticoWebGL && (
         <TelaInicial
           tela={tela}
           onMudarTela={setTela}
+          slots={resumosSlots}
+          biomasDesbloqueados={biomasDesbloqueados}
+          slotSelecionadoNovo={slotSelecionadoNovo}
+          modoVooPendente={modoVooPendente}
+          onSelecionarSlotNovo={handleSelecionarSlotNovo}
           onEscolherBioma={handleEscolherBioma}
-          onIniciarModoVoo={handleIniciarModoVoo}
-          temSave={Boolean(saveExistente)}
-          resumoSave={resumoSave}
-          onCarregarJogo={handleCarregarJogo}
+          onCarregarSlot={handleCarregarSlot}
           carregandoMundo={gerando}
           qualidade={qualidade}
           onMudarQualidade={setQualidade}
@@ -5451,10 +5707,10 @@ export default function App() {
 
           <MenuPausa
             aberto={menuPausaAberto}
-            temSave={Boolean(saveExistente)}
-            resumoSave={resumoSave}
+            slots={resumosSlots}
+            slotAtivo={slotAtivo}
             onFechar={() => setMenuPausaAberto(false)}
-            onCarregarOutroJogo={handleCarregarJogo}
+            onCarregarSlot={handleCarregarOutroSlot}
             onMenuPrincipal={handleVoltarMenu}
             qualidade={qualidade}
             onMudarQualidade={setQualidade}
@@ -5995,7 +6251,12 @@ export default function App() {
                 xpProximoNivel={xpParaProximoNivelVila(nivelV)}
                 onFechar={() => setDialogoMissaoAberto(false)}
                 onAceitar={() => {
-                  const prox = aceitarMissaoEvento(estadoMissaoDialogo);
+                  const resAceite = aceitarMissaoEvento(estadoMissaoDialogo, inventarioRef.current);
+                  const { apoioEntregue, invAtualizado, ...prox } = resAceite;
+                  if (invAtualizado) {
+                    inventarioRef.current = invAtualizado;
+                    setInventario(invAtualizado);
+                  }
                   if (vilaDialogoId === 'principal') {
                     missoesEventoRef.current = prox;
                     setMissoesEvento(prox);
@@ -6011,8 +6272,47 @@ export default function App() {
                   tocarSfxUi('confirm');
                   setDialogoMissaoAberto(false);
                   if (prox.missao) {
-                    mostrarAvisoHud('Missão aceita (' + nomeV + '): ' + prox.missao.titulo);
+                    mostrarAvisoHud(
+                      'Missão aceita (' +
+                        nomeV +
+                        '): ' +
+                        prox.missao.titulo +
+                        (apoioEntregue && apoioEntregue.length > 0
+                          ? ' · Apoio de material entregue!'
+                          : ''),
+                    );
                   }
+                }}
+                onPularTutorial={() => {
+                  const vPos = engineRef.current?.obterPosicaoVilaMundo() ?? { mundoX: 0, mundoZ: 0 };
+                  const seedM = ultimoParamsRef.current?.seed ?? 'mundo';
+                  const prox = pularTutorialMissaoEvento(
+                    estadoMissaoDialogo,
+                    seedM,
+                    vPos.mundoX,
+                    vPos.mundoZ,
+                    ultimoParamsRef.current ?? undefined,
+                    engineRef.current?.obterContextoLocaisMissoes(
+                      vPos.mundoX,
+                      vPos.mundoZ,
+                      contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
+                        Object.keys(forjasRef.current).length > 0,
+                    ),
+                  );
+                  if (vilaDialogoId === 'principal') {
+                    missoesEventoRef.current = prox;
+                    setMissoesEvento(prox);
+                  }
+                  if (vAtiva) {
+                    const proxMap = {
+                      ...progressoVilasRef.current,
+                      [vilaDialogoId]: { ...vAtiva, missao: prox },
+                    };
+                    progressoVilasRef.current = proxMap;
+                    setProgressoVilas(proxMap);
+                  }
+                  tocarSfxUi('confirm');
+                  mostrarAvisoHud('Etapa pulada! Próxima missão pronta.');
                 }}
                 onResgatar={() => {
                   const nivelMissao = estadoMissaoDialogo.missao?.nivel ?? 1;
@@ -6036,9 +6336,13 @@ export default function App() {
                     tipoMissaoEntregue === 'eliminar_goblins' ||
                     tipoMissaoEntregue === 'eliminar_lobos' ||
                     tipoMissaoEntregue === 'eliminar_monstros_fortes' ||
+                    tipoMissaoEntregue === 'rastros_trilha' ||
+                    tipoMissaoEntregue === 'ninho_monstros' ||
+                    tipoMissaoEntregue === 'caverna_que_respira' ||
+                    tipoMissaoEntregue === 'chefe_expedicao' ||
                     tipoMissaoEntregue === 'trazer_carne';
                   const xpJogadorMissao = Math.round(
-                    (nivelMissao >= 2 ? 95 : 45) *
+                    (nivelMissao >= 3 ? 160 : nivelMissao >= 2 ? 95 : 45) *
                       (ehMissaoCombate ? bhM.liderVilaXpMult : 1) *
                       bhM.heroiVilaXpMult,
                   );
@@ -7345,6 +7649,8 @@ export default function App() {
                 cidades={engineRef.current?.obterTodasCidadesMapa()}
                 acampamentosBandidos={engineRef.current?.obterTodosAcampamentosBandidosMapa()}
                 vilarejoRuinas={engineRef.current?.obterVilarejoRuinasMapa() ?? null}
+                estradas={engineRef.current?.obterEstradasMapa()}
+                versaoEstradas={versaoEstradas}
                 monstrosProximos={engineRef.current?.listarMonstrosProximosAdorno()}
                 celulasExploradas={celulasExploradas}
                 marcadores={marcadoresMapa}

@@ -998,7 +998,7 @@ export function gerarPlanoCavernasMundo(
   }
   const candidatos: CandidatoMacico[] = [];
 
-  // Prioriza montanhas mais próximas do spawn e sem viés excessivo para picos gigantes
+  // Seleciona montanhas proceduralmente por todo o continente (sem fixar caverna próxima ao spawn/Vila 1)
   for (let ii = 0; ii < todasMassas.length; ii++) {
     const ilha = todasMassas[ii];
     if (!ilha.ehContinente && ilha.raio < 220) continue;
@@ -1009,15 +1009,17 @@ export function gerarPlanoCavernasMundo(
       const mx = (m.x0 + m.x1) * 0.5;
       const mz = (m.z0 + m.z1) * 0.5;
       const distSpawn = Math.hypot(mx - spawnX, mz - spawnZ);
-      if (distSpawn < 56) continue;
-      const penDist = distSpawn < 70 ? (70 - distSpawn) * 5 : distSpawn * 0.14;
-      // Valoriza montanhas médias-altas (suficientes para cobrir a caverna) sem privilegiar topos extremos
+      // Mantém distância segura mínima do spawn/Vila 1 para não nascer colada à vila inicial
+      if (distSpawn < (parametros.iniciarNaEntradaCaverna ? 56 : 140)) continue;
       const bonusAltura = Math.min(34, m.alturaBlocos) * 0.55 - Math.max(0, m.alturaBlocos - 44) * 0.35;
       const bonusPerfil =
         m.perfil === 'macico_arredondado' || m.perfil === 'cordilheira_degraus' || m.perfil === 'serra_crista'
           ? 12
           : 4;
-      const jitter = hash2D(m.id, 71, seedNum ^ 0x913b) * 4;
+      const jitter = hash2D(m.id, 71, seedNum ^ 0x913b) * 32;
+      const penDist = parametros.iniciarNaEntradaCaverna
+        ? (distSpawn < 70 ? (70 - distSpawn) * 5 : distSpawn * 0.14)
+        : 0;
       candidatos.push({
         macico: m,
         score: bonusAltura + bonusPerfil + jitter - penDist,

@@ -16,7 +16,14 @@ import { anexarAtributosTransicao } from './atributosTransicao';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BIOMAS, LISTA_BIOMAS } from '../dados/biomas';
-import { LISTA_TILES, TILE_RGB } from '../dados/tiles';
+import {
+  ATLAS_CELULA_PX,
+  ATLAS_COLUNAS,
+  ATLAS_MAX_MIP_CELULA,
+  ATLAS_TAMANHO_PX,
+  LISTA_TILES,
+  TILE_RGB,
+} from '../dados/tiles';
 import { preencherMapaCoresModo } from '../gen/paletasDebug';
 import {
   avaliarAlturaSuperficieMapa,
@@ -50,6 +57,8 @@ import {
   MUNDO_MIN_Z,
   ModoVisualizacao,
   TAMANHO_CHUNK,
+  type DadosChunkPuro,
+  type EstradaSerializada,
   type InfoTileInspecionado,
   type LotePropInstancias,
   type QualidadeGrafica,
@@ -57,6 +66,7 @@ import {
   type TipoProp,
   type ZonaCidadeNivelada,
 } from '../tipos';
+import type { PlanoEstradasMundo } from '../gen/mundo/estradas';
 import {
   filtrarLotesPropsForaChunks,
   sincronizarChunksNoMapaInicial,
@@ -112,6 +122,12 @@ import {
   type TierRuina,
   type VilarejoRuinasPlanejado,
 } from '../jogo/vilarejoRuinasLogica';
+import {
+  criarIndiceZonasPerigo,
+  gerarZonasPerigoComRelatorio,
+  type PlacaZonaPerigo,
+} from '../jogo/zonasPerigoLogica';
+import { GerenciadorPlacasPerigo } from './placasZonasPerigo';
 import { corHexTelhadoVilaBioma, gerarNomeVilaPorBioma } from './vilaPaletasBioma';
 import {
   AcampamentoInicial,
@@ -154,6 +170,7 @@ import {
 import { GerenciadorFornos } from './forno';
 import { GerenciadorForjas } from './forjas';
 import { GerenciadorNodosColeta } from './nodosColeta';
+import { GerenciadorPontesEstrada } from './pontes';
 import {
   tocarSomBatidaMadeira,
   tocarSomBatidaRocha,
@@ -462,9 +479,12 @@ export interface CallbacksEngine {
     cultura: TipoItemId,
   ) => boolean;
   onColherCulturaSelvagem?: (cultura: TipoItemId) => boolean;
+  onCristalSombrioDestruido?: (cristalId: string) => void;
   onFimCombateVila?: () => void;
   onAldeaoMortoVila?: (evento: { vilaId: string; npcChave: string; nomeNpc: string }) => void;
   onColetarItemPerdidoMissao?: () => void;
+  onLerPlacaPerigo?: (placa: PlacaZonaPerigo) => void;
+  onColetarEsqueletoPerigo?: (placa: PlacaZonaPerigo) => boolean;
   onVerificarEspacoNodo?: (drops: DropColeta[]) => boolean;
   onColetarDropsNodo?: (drops: DropColeta[], nomeNodo: string) => void;
   onAvisoColeta?: (mensagem: string) => void;
@@ -504,6 +524,7 @@ export interface CallbacksEngine {
     intensidadeChuva: number;
     intensidadeChuvaVisual?: number;
   }) => void;
+  onEstradasProntas?: () => void;
   onDisparoFlecha?: () => void;
   onSomCriatura?: (evento: {
     fase: 'proximidade' | 'combate' | 'morte';
@@ -663,6 +684,7 @@ function criarMaterialTerreno(
         /* glsl */ `
         #include <common>
         varying vec2 vWorldXZ;
+        varying vec3 vWorldPosTerreno;
         varying float vNormalY;
         varying float vDistCam;
         attribute vec2 aTransLocal;
@@ -684,6 +706,7 @@ function criarMaterialTerreno(
         #include <begin_vertex>
         vec4 wpTerreno = modelMatrix * vec4(transformed, 1.0);
         vWorldXZ = wpTerreno.xz;
+        vWorldPosTerreno = wpTerreno.xyz;
         vNormalY = normal.y;
         vDistCam = length(wpTerreno.xyz - cameraPosition);
         vTransLocal = aTransLocal;
@@ -708,6 +731,7 @@ function criarMaterialTerreno(
         uniform float uNumZonasChuva;
         uniform vec4 uZonasChuva[${MAX_ZONAS_CHUVA}];
         varying vec2 vWorldXZ;
+        varying vec3 vWorldPosTerreno;
         varying float vNormalY;
         varying float vDistCam;
         varying vec2 vTransLocal;
@@ -720,6 +744,12 @@ function criarMaterialTerreno(
       .replace(
         '#include <map_pars_fragment>',
         /* glsl */ `#include <map_pars_fragment>
+        const float ATLAS_COLS = ${ATLAS_COLUNAS.toFixed(1)};
+        const float ATLAS_CELL_PX = ${ATLAS_CELULA_PX.toFixed(1)};
+        const float ATLAS_PX = ${ATLAS_TAMANHO_PX.toFixed(1)};
+        const float ATLAS_MAX_MIP = ${ATLAS_MAX_MIP_CELULA.toFixed(1)};
+        const float ATLAS_CELL_UV = 1.0 / ATLAS_COLS;
+
         float hashGradeTransicao(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453);
         }
@@ -736,19 +766,35 @@ function criarMaterialTerreno(
           return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
         }
 
-        // Amostra a célula vizinha com UV estritamente recuado dentro da área útil (respeita ATLAS_SANGRIA_PX)
-        vec3 amostrarVizinhoTransicao(vec4 rect, vec2 loc) {
+        // Amostra uma célula potência-de-2 do atlas limitando o mipmap ao máximo 1×1 por célula
+        // e recuando meio-texel do nível superior (ceil(lod)) para impedir vazamento entre tiles vizinhos.
+        vec4 amostrarAtlasIsolado(sampler2D tex, vec2 uv, vec2 celula, float lod) {
+          float texelNivelSeg = exp2(min(ceil(lod), ATLAS_MAX_MIP));
+          float meioTexel = 0.5 * texelNivelSeg / ATLAS_PX;
+          vec2 cellMin = celula * ATLAS_CELL_UV;
+          vec2 cellMax = cellMin + ATLAS_CELL_UV;
+          vec2 uvSeg = clamp(uv, cellMin + meioTexel, cellMax - meioTexel);
+          return textureLod(tex, uvSeg, lod);
+        }
+
+        // Amostra a célula vizinha com UV estritamente isolado e LOD contínuo vindo do espaço de mundo.
+        vec3 amostrarVizinhoTransicao(vec4 rect, vec2 loc, float lod) {
           vec2 locSeg = clamp(loc, ${ATLAS_MARGEM_LOCAL_UV.toFixed(4)}, ${(1 - ATLAS_MARGEM_LOCAL_UV).toFixed(4)});
           vec2 uvN = vec2(mix(rect.x, rect.z, locSeg.x), mix(rect.w, rect.y, locSeg.y));
-          return texture2D(map, uvN).rgb;
+          vec2 celulaN = floor((rect.xy + rect.zw) * 0.5 * ATLAS_COLS);
+          return amostrarAtlasIsolado(map, uvN, celulaN, lod).rgb;
         }
         `,
       )
       .replace(
         '#include <map_fragment>',
         /* glsl */ `
+        // Derivadas contínuas no espaço de mundo (nunca saltam na junção entre tiles nem dentro de branches).
+        float texelsPorPixelTerreno = max(length(dFdx(vWorldPosTerreno)), length(dFdy(vWorldPosTerreno))) * ATLAS_CELL_PX;
+        float lodAtlasTerreno = clamp(log2(max(texelsPorPixelTerreno, 1.0)), 0.0, ATLAS_MAX_MIP);
         #ifdef USE_MAP
-          vec4 sampledDiffuseColor = texture2D( map, vMapUv );
+          vec2 celulaAtualAtlas = floor(vMapUv * ATLAS_COLS);
+          vec4 sampledDiffuseColor = amostrarAtlasIsolado(map, vMapUv, celulaAtualAtlas, lodAtlasTerreno);
           // Em zoom muito distante, suaviza levemente para a cor média do mapa
           if (uLodDistante > 0.01 && vNormalY > 0.2 && uUsarDebug < 0.5) {
             vec2 uvLod = clamp((vWorldXZ + uTamanhoMapa * 0.5) / uTamanhoMapa, 0.0, 1.0);
@@ -792,7 +838,7 @@ function criarMaterialTerreno(
                 if (melhorLado == 1) rect = vTransViz[1];
                 else if (melhorLado == 2) rect = vTransViz[2];
                 else if (melhorLado == 3) rect = vTransViz[3];
-                diffuseColor.rgb = mix(diffuseColor.rgb, amostrarVizinhoTransicao(rect, loc), fatorMistura);
+                diffuseColor.rgb = mix(diffuseColor.rgb, amostrarVizinhoTransicao(rect, loc, lodAtlasTerreno), fatorMistura);
               }
             }
           }
@@ -844,7 +890,7 @@ function criarMaterialTerreno(
         `,
       );
   };
-  material.customProgramCacheKey = () => 'terreno-atlas-debug-transicao-lambert-v7';
+  material.customProgramCacheKey = () => 'terreno-atlas-debug-transicao-lambert-v8';
   return { material, uniforms };
 }
 
@@ -928,6 +974,8 @@ export class EngineIlha {
   >();
   private readonly bauRuinaParaRuinaId = new Map<string, string>();
   private ultimoCheckVilarejosRuinasMs = 0;
+  private planoEstradasAtual: PlanoEstradasMundo | null = null;
+  private sessaoEstradasId = 0;
   private recursosBauCaverna: RecursosBauPadrao | null = null;
   private readonly bausCavernas3D = new Map<
     string,
@@ -965,6 +1013,8 @@ export class EngineIlha {
     mundoZ: number;
     spawnado: boolean;
     timerRespawnSeg: number;
+    buffChefe?: { nomeProprio: string; multVida: number; multDano: number; multEscala: number };
+    acompanhante?: { tipo: TipoCriatura; qtd: number };
   } | null = null;
   private readonly acampamento = new AcampamentoInicial();
   private readonly construcao = new SistemaConstrucao();
@@ -1080,6 +1130,8 @@ export class EngineIlha {
   private ultimaPosFPTochaZ = NaN;
   private ultimaPosFPArmaZ = NaN;
   private readonly criaturas = new GerenciadorCriaturas();
+  private readonly placasPerigo = new GerenciadorPlacasPerigo();
+  private readonly pontesEstrada = new GerenciadorPontesEstrada();
   private readonly peixes = new GerenciadorPeixes();
   private readonly boiaPesca = new BoiaPesca3D();
   private buffMinhocaAtivo = false;
@@ -1359,6 +1411,8 @@ export class EngineIlha {
     this.scene.add(this.forjas.grupo);
     this.scene.add(this.nodosColeta.grupoRachaduras);
     this.scene.add(this.criaturas.grupo);
+    this.scene.add(this.placasPerigo.grupo);
+    this.scene.add(this.pontesEstrada.grupo);
     this.scene.add(this.peixes.grupo);
     this.scene.add(this.boiaPesca.grupo);
     this.scene.add(this.projeteis.grupo);
@@ -1678,6 +1732,7 @@ export class EngineIlha {
     const offsetCenaZ = -origZ - metade;
     this.offsetCenaX = offsetCenaX;
     this.offsetCenaZ = offsetCenaZ;
+    this.criaturas.atualizarOffsetCenaZonas(offsetCenaX, offsetCenaZ);
     const rad = (resultado.parametros.direcaoVento * Math.PI) / 180;
     this.ventoX = Math.cos(rad);
     this.ventoZ = Math.sin(rad);
@@ -1864,6 +1919,8 @@ export class EngineIlha {
     this.outraVilaConstruida = false;
     this.outraVilaInfo = null;
     this.infoVilaPrincipal = null;
+    this.planoEstradasAtual = null;
+    this.sessaoEstradasId++;
     this.areaMissaoAtiva = null;
     this.itemPerdidoAtivo = null;
     this.ultimoItemPerdidoYMs = -1;
@@ -1880,6 +1937,8 @@ export class EngineIlha {
     this.fornos.limpar();
     this.forjas.limpar();
     this.criaturas.limpar();
+    this.placasPerigo.configurar(null, []);
+    this.pontesEstrada.limpar(this.colisaoProps, (id) => this.removerZonaConstrucao(id));
     this.peixes.limpar();
     this.cancelarPesca();
     this.projeteis.limpar();
@@ -3539,12 +3598,14 @@ export class EngineIlha {
     nodosEsgotados: string[];
     recursosChaoColetados: string[];
     gramaColetada: string[];
+    esqueletosPerigoColetados: string[];
   } {
     const est = this.nodosColeta.exportarEstado();
     return {
       nodosEsgotados: est.esgotados,
       recursosChaoColetados: this.recursosChao.exportarColetados(),
       gramaColetada: this.coberturaGrama.exportarColetados(),
+      esqueletosPerigoColetados: this.placasPerigo.obterIdsColetados(),
     };
   }
 
@@ -3552,6 +3613,7 @@ export class EngineIlha {
     nodosEsgotados?: string[];
     recursosChaoColetados?: string[];
     gramaColetada?: string[];
+    esqueletosPerigoColetados?: string[];
   }): void {
     if (!dados) return;
     this.nodosColeta.importarEstado(dados.nodosEsgotados);
@@ -3560,6 +3622,9 @@ export class EngineIlha {
     }
     this.recursosChao.importarColetados(dados.recursosChaoColetados);
     this.coberturaGrama.importarColetados(dados.gramaColetada);
+    if (dados.esqueletosPerigoColetados) {
+      this.placasPerigo.definirColetados(dados.esqueletosPerigoColetados);
+    }
   }
 
     colocarFornoNaFrente(fornoId: string): boolean {
@@ -4017,6 +4082,40 @@ export class EngineIlha {
     if (bauRuinaClique) {
       this.callbacks.onInteragirBau?.(bauRuinaClique);
       return true;
+    }
+
+    // 2a-placas. Placas de aviso e esqueletos caídos das zonas de perigo
+    {
+      const alvosPerigo = this.placasPerigo.obterMeshesInterativos();
+      if (alvosPerigo.length > 0) {
+        this.raycasterInteracao.setFromCamera(this.ndcInteracao, this.cameraFP.camera);
+        this.raycasterInteracao.far = 4.8;
+        const hitsPerigo = this.raycasterInteracao.intersectObjects(
+          alvosPerigo as THREE.Object3D[],
+          false,
+        );
+        if (hitsPerigo.length > 0) {
+          const ud = hitsPerigo[0].object.userData as {
+            tipoInteracaoPerigo?: 'placa' | 'esqueleto';
+            placaPerigo?: PlacaZonaPerigo;
+          };
+          if (ud.placaPerigo && ud.tipoInteracaoPerigo === 'placa') {
+            this.callbacks.onLerPlacaPerigo?.(ud.placaPerigo);
+            return true;
+          }
+          if (
+            ud.placaPerigo &&
+            ud.tipoInteracaoPerigo === 'esqueleto' &&
+            !this.placasPerigo.jaColetado(ud.placaPerigo.id)
+          ) {
+            const coletou = this.callbacks.onColetarEsqueletoPerigo?.(ud.placaPerigo) ?? false;
+            if (coletou) {
+              this.placasPerigo.marcarColetado(ud.placaPerigo.id);
+            }
+            return true;
+          }
+        }
+      }
     }
 
     // 2a-combate. Em combate com inimigo por perto, o clique ataca em vez de coletar
@@ -5828,6 +5927,75 @@ export class EngineIlha {
     }
   }
 
+  private sincronizarChunksRegeneradosJanelaInicial(
+    chunksRegenerados: Array<{ cx: number; cz: number; dados: DadosChunkPuro }>,
+  ): void {
+    const m = this.mapaAtual;
+    if (!m || chunksRegenerados.length === 0) return;
+
+    sincronizarChunksNoMapaInicial(m, this.origemJanelaX, this.origemJanelaZ, chunksRegenerados);
+    if (this.mapaMetaTex) {
+      this.mapaMetaTex.needsUpdate = true;
+    }
+
+    const chavesRegeneradas = new Set<string>();
+    for (let i = 0; i < chunksRegenerados.length; i++) {
+      const c = chunksRegenerados[i];
+      const chave = `${c.cx},${c.cz}`;
+      chavesRegeneradas.add(chave);
+      this.chunksTerrenoJanelaRemovidos.add(chave);
+      this.chunksAguaJanelaRemovidos.add(chave);
+      this.streaming.liberarChunkJanelaInicial(c.cx, c.cz);
+    }
+
+    let removeuAlgumaMalhaJanela = false;
+    const grupos: Array<[THREE.Group, Set<string>]> = [
+      [this.grupoTerreno, this.chunksTerrenoJanelaRemovidos],
+      [this.grupoAgua, this.chunksAguaJanelaRemovidos],
+    ];
+    for (const [grp, removidos] of grupos) {
+      for (let i = grp.children.length - 1; i >= 0; i--) {
+        const obj = grp.children[i];
+        const centroCenaX = obj.userData.cx as number | undefined;
+        const centroCenaZ = obj.userData.cz as number | undefined;
+        if (centroCenaX === undefined || centroCenaZ === undefined) continue;
+        const centroGlobalX = centroGlobalChunkJanela(centroCenaX, this.offsetCenaX);
+        const centroGlobalZ = centroGlobalChunkJanela(centroCenaZ, this.offsetCenaZ);
+        const chave = `${Math.floor(centroGlobalX / TAMANHO_CHUNK)},${Math.floor(centroGlobalZ / TAMANHO_CHUNK)}`;
+        if (!chavesRegeneradas.has(chave)) continue;
+        grp.remove(obj);
+        if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+        removidos.add(chave);
+        removeuAlgumaMalhaJanela = true;
+      }
+    }
+
+    if (removeuAlgumaMalhaJanela) {
+      const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+      const lotesFiltrados = filtrarLotesPropsForaChunks(
+        this.lotesCenaJanela,
+        this.offsetCenaX,
+        this.offsetCenaZ,
+        this.chunksTerrenoJanelaRemovidos,
+      );
+      this.colisaoProps.definirJanelaInicial(lotesFiltrados, this.otimizacaoVooAtiva);
+      this.props.carregarLotes(lotesFiltrados, usarSombras, this.otimizacaoVooAtiva);
+      this.nodosColeta.removerChunk('inicial');
+      this.nodosColeta.registrarChunk('inicial', lotesFiltrados, this.props.grupo, this.horaTotalJogo);
+      if (this.otimizacaoVooAtiva) {
+        this.coberturaGrama.limpar(true);
+        this.recursosChao.limparItensChao(true);
+      } else {
+        this.coberturaGrama.carregarMapa(m, this.chunksTerrenoJanelaRemovidos, true);
+        this.recursosChao.carregarMapa(m, lotesFiltrados, this.chunksTerrenoJanelaRemovidos, true);
+      }
+      if (this.zonasConstrucao.length > 0) {
+        this.props.ocultarInstanciasEmZonas(this.zonasConstrucao);
+        this.colisaoProps.removerCilindrosPropEmZonas(this.zonasConstrucao, '__janela__');
+      }
+    }
+  }
+
   private registrarZonasConstrucao(zonas: readonly ZonaExclusaoConstrucao[]): void {
     if (zonas.length === 0) return;
     adicionarOuSubstituirZonas(this.zonasConstrucao, zonas);
@@ -5867,9 +6035,135 @@ export class EngineIlha {
     };
   }
 
+  /**
+   * Posiciona o jogador com segurança dentro da praça da Vila Principal (ao redor do poço central),
+   * sem colidir com o poço nem com as casas, olhando para o centro da vila.
+   */
+  posicionarJogadorNaPracaVilaPrincipal(): { gx: number; gz: number; yaw: number } | null {
+    const m = this.mapaAtual;
+    if (!m || !this.vila.ativa) return null;
+    const metade = m.tamanho * 0.5;
+    const cilindros = this.vila.obterCilindrosColisao();
+    const cx = this.vila.centroX;
+    const cz = this.vila.centroZ;
+    const raios = [3.9, 4.5, 5.1, 3.3, 5.8];
+    const angulos = [
+      0, 0.785, 1.57, 2.356, 3.142, 3.927, 4.712, 5.498,
+      0.393, 1.178, 1.963, 2.749, 3.534, 4.32, 5.105, 5.89,
+    ];
+
+    let gxEscolhido = Math.max(2, Math.min(m.tamanho - 3, Math.floor(cx + 4.0 + metade)));
+    let gzEscolhido = Math.max(2, Math.min(m.tamanho - 3, Math.floor(cz + metade)));
+    let encontrou = false;
+
+    for (const r of raios) {
+      for (const a of angulos) {
+        const px = cx + Math.cos(a) * r;
+        const pz = cz + Math.sin(a) * r;
+        const gxCand = Math.max(2, Math.min(m.tamanho - 3, Math.floor(px + metade)));
+        const gzCand = Math.max(2, Math.min(m.tamanho - 3, Math.floor(pz + metade)));
+        const tileX = gxCand - metade + 0.5;
+        const tileZ = gzCand - metade + 0.5;
+        if (Math.hypot(tileX - cx, tileZ - cz) < 2.15) continue;
+        const livre = cilindros.every((c) => Math.hypot(tileX - c.x, tileZ - c.z) >= c.raio + 0.85);
+        if (livre) {
+          gxEscolhido = gxCand;
+          gzEscolhido = gzCand;
+          encontrou = true;
+          break;
+        }
+      }
+      if (encontrou) break;
+    }
+
+    const finalX = gxEscolhido - metade + 0.5;
+    const finalZ = gzEscolhido - metade + 0.5;
+    const yaw = Math.atan2(-(cx - finalX), -(cz - finalZ));
+    this.cameraFP.posicionarNoTile(gxEscolhido, gzEscolhido, yaw, -0.02);
+    this.ultimoSpawnTile = [gxEscolhido, gzEscolhido];
+    return { gx: gxEscolhido, gz: gzEscolhido, yaw };
+  }
+
   /** Retorna o plano global determinístico de cavernas do mundo atual. */
   obterPlanoCavernas() {
     return this.streaming.obterPlanoCavernas();
+  }
+
+  /**
+   * Lista locais especiais reais próximos da vila (consultado apenas ao gerar/virar dia de missão,
+   * nunca por frame) para que o sistema nunca ofereça missão de local inexistente.
+   */
+  obterContextoLocaisMissoes(
+    vilaMundoX: number,
+    vilaMundoZ: number,
+    podeFabricarPicaretaFerro: boolean,
+  ): {
+    cavernasDisponiveis: Array<{ id: string; tema: string; mundoX: number; mundoZ: number }>;
+    ruinasDisponiveis: Array<{ ruinasId: string; bauId: string; mundoX: number; mundoZ: number }>;
+    acampamentosDisponiveis: Array<{ acampamentoId: string; mundoX: number; mundoZ: number }>;
+    cristaisDisponiveis: Array<{ id: string; mundoX: number; mundoZ: number }>;
+    podeFabricarPicaretaFerro: boolean;
+  } {
+    const raioMax = 420;
+    const plano = this.streaming.obterPlanoCavernas();
+    const cavernasDisponiveis = (plano?.cavernas ?? [])
+      .map((c) => ({
+        id: c.id,
+        tema: c.nomeTemaInimigoCaverna || c.temaInimigoCaverna || 'pedra',
+        mundoX: c.origemGx,
+        mundoZ: c.origemGz,
+        dist: Math.hypot(c.origemGx - vilaMundoX, c.origemGz - vilaMundoZ),
+      }))
+      .filter((c) => c.dist >= 50 && c.dist <= raioMax)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 6)
+      .map(({ id, tema, mundoX, mundoZ }) => ({ id, tema, mundoX, mundoZ }));
+
+    const ruinasDisponiveis = Array.from(this.vilarejosRuinas.values())
+      .map((entry) => ({
+        ruinasId: entry.info.ruinasId,
+        bauId: entry.info.bau.bauId,
+        mundoX: entry.info.mundoX,
+        mundoZ: entry.info.mundoZ,
+        dist: Math.hypot(entry.info.mundoX - vilaMundoX, entry.info.mundoZ - vilaMundoZ),
+      }))
+      .filter((r) => r.dist >= 60 && r.dist <= raioMax)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 6)
+      .map(({ ruinasId, bauId, mundoX, mundoZ }) => ({ ruinasId, bauId, mundoX, mundoZ }));
+
+    const acampamentosDisponiveis = Array.from(this.acampamentosBandidos.values())
+      .map((entry) => ({
+        acampamentoId: entry.info.acampamentoId,
+        mundoX: entry.info.mundoX,
+        mundoZ: entry.info.mundoZ,
+        dist: Math.hypot(entry.info.mundoX - vilaMundoX, entry.info.mundoZ - vilaMundoZ),
+      }))
+      .filter((a) => a.dist <= raioMax + 80)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 4)
+      .map(({ acampamentoId, mundoX, mundoZ }) => ({ acampamentoId, mundoX, mundoZ }));
+
+    const cristaisDisponiveis = this.nodosColeta
+      .listarCristaisSombriosAtivos()
+      .map((cr, i) => ({
+        id: `cristal_${i}_${Math.round(cr.x - this.offsetCenaX)}_${Math.round(cr.z - this.offsetCenaZ)}`,
+        mundoX: cr.x - this.offsetCenaX,
+        mundoZ: cr.z - this.offsetCenaZ,
+        dist: Math.hypot(cr.x - this.offsetCenaX - vilaMundoX, cr.z - this.offsetCenaZ - vilaMundoZ),
+      }))
+      .filter((cr) => cr.dist <= raioMax + 120)
+      .sort((a, b) => a.dist - b.dist)
+      .slice(0, 4)
+      .map(({ id, mundoX, mundoZ }) => ({ id, mundoX, mundoZ }));
+
+    return {
+      cavernasDisponiveis,
+      ruinasDisponiveis,
+      acampamentosDisponiveis,
+      cristaisDisponiveis,
+      podeFabricarPicaretaFerro,
+    };
   }
 
   private obterVilaPorId(vilaId: string): VilaHexagonal | null {
@@ -5991,6 +6285,11 @@ export class EngineIlha {
       lista.push(entry.info);
     }
     return lista;
+  }
+
+  /** Retorna as estradas já planejadas para o mundo atual (para desenho no mapa expandido). */
+  obterEstradasMapa(): EstradaSerializada[] {
+    return this.planoEstradasAtual?.estradas ?? this.streaming.obterPlanoEstradas()?.estradas ?? [];
   }
 
   private construirVilaRemota(vilaId: string): void {
@@ -7057,7 +7356,7 @@ export class EngineIlha {
       }
     }
 
-    // Spawn pendente de goblins / lobos / caça / monstros fortes na área laranja
+    // Spawn pendente de monstros/chefes/caça nas missões de Nível 1, 2 e 3
     if (
       ativa &&
       missao.criaturaAlvo &&
@@ -7065,6 +7364,10 @@ export class EngineIlha {
       (missao.tipo === 'eliminar_goblins' ||
         missao.tipo === 'eliminar_lobos' ||
         missao.tipo === 'eliminar_monstros_fortes' ||
+        missao.tipo === 'rastros_trilha' ||
+        missao.tipo === 'ninho_monstros' ||
+        missao.tipo === 'caverna_que_respira' ||
+        missao.tipo === 'chefe_expedicao' ||
         missao.tipo === 'trazer_carne')
     ) {
       const qtdRestante =
@@ -7080,6 +7383,8 @@ export class EngineIlha {
           mundoZ: missao.areaMapa.mundoZ,
           spawnado: false,
           timerRespawnSeg: 0,
+          buffChefe: missao.buffChefe,
+          acompanhante: missao.acompanhanteCriatura,
         };
       } else {
         this.spawnMissaoPendente.quantidade = qtdRestante;
@@ -7389,8 +7694,8 @@ export class EngineIlha {
     // Planeja ~100 Vilarejos em Ruínas pelo mundo (cada um com 4 casas, baú escondido e guardas variados)
     this.limparVilarejoRuinas();
     const pontosEvitarRuinas = [
-      ...pontosEvitarBandidos.map((p) => ({ x: p.x, z: p.z, distMin: 75 })),
-      ...acampamentosPlanejados.map((a) => ({ x: a.mundoX, z: a.mundoZ, distMin: 75 })),
+      ...pontosEvitarBandidos.map((p) => ({ x: p.x, z: p.z, distMin: 120 })),
+      ...acampamentosPlanejados.map((a) => ({ x: a.mundoX, z: a.mundoZ, distMin: 80 })),
     ];
     const ruinasPlanejadas = planejarVilarejosRuinasNoMundo(m.parametros, pontosEvitarRuinas);
     for (const r of ruinasPlanejadas) {
@@ -7401,6 +7706,18 @@ export class EngineIlha {
       });
       this.bauRuinaParaRuinaId.set(r.bau.bauId, r.ruinasId);
     }
+
+    // Proteções usadas ao posicionar as zonas de perigo nas estradas (Etapa 5, fora da thread principal)
+    const vilasProtegidas = [
+      { x: principalMundoX, z: principalMundoZ, raio: 45 },
+      ...planejadas.map((v) => ({ x: v.mundoX, z: v.mundoZ, raio: 45 })),
+    ];
+    const estruturasProtegidas = [
+      ...cidadesPlanejadas.map((c) => ({ x: c.mundoX, z: c.mundoZ, raio: 45 })),
+      ...casasPlanejadas.map((c) => ({ x: c.mundoX, z: c.mundoZ, raio: 25 })),
+      ...acampamentosPlanejados.map((a) => ({ x: a.mundoX, z: a.mundoZ, raio: 28 })),
+      ...ruinasPlanejadas.map((r) => ({ x: r.mundoX, z: r.mundoZ, raio: 28 })),
+    ];
 
     const amostrar = (x: number, z: number) => this.amostrarMundoCriatura(x, z);
     const resolverColisao = (x: number, z: number, footY: number, alt: number, raio: number) =>
@@ -7427,6 +7744,85 @@ export class EngineIlha {
       resolverColisao,
       onDanoJogador: (d, f) => this.aplicarDanoJogadorSeNaoImune(d, f),
     });
+
+    // Planeja estradas, pontes e zonas de perigo nas estradas (Etapas 1-5) fora da thread principal (Web Worker)
+    const sessaoSnap = ++this.sessaoEstradasId;
+    const seedSnap = m.parametros.seed;
+    const obstaculosEstrada: Array<{ x: number; z: number; raio: number }> = [
+      ...casasPlanejadas.map((c) => ({ x: c.mundoX, z: c.mundoZ, raio: 18 })),
+      ...acampamentosPlanejados.map((a) => ({ x: a.mundoX, z: a.mundoZ, raio: 26 })),
+      ...ruinasPlanejadas.map((r) => ({ x: r.mundoX, z: r.mundoZ, raio: 32 })),
+    ];
+    this.streaming.planejarEstradasOffMainThread(
+      {
+        parametros: m.parametros,
+        vilas: [this.infoVilaPrincipal, ...planejadas],
+        cidades: cidadesPlanejadas,
+        obstaculos: obstaculosEstrada,
+        zonasPerigo: {
+          spawnX: spawnMundoX,
+          spawnZ: spawnMundoZ,
+          vilas: vilasProtegidas,
+          estruturas: estruturasProtegidas,
+        },
+      },
+      (plano, chunksRegenerados, relatorioZonasPerigo) => {
+        if (
+          this.destruido ||
+          sessaoSnap !== this.sessaoEstradasId ||
+          this.mapaAtual?.parametros.seed !== seedSnap
+        ) {
+          return;
+        }
+        this.planoEstradasAtual = plano;
+        this.pontesEstrada.configurar(
+          plano.pontes,
+          this.colisaoProps,
+          (id) => this.removerZonaConstrucao(id),
+        );
+        this.sincronizarChunksRegeneradosJanelaInicial(chunksRegenerados);
+        this.pontesEstrada.atualizarProximidade(
+          performance.now(),
+          this.cameraFP.posicao.x,
+          this.cameraFP.posicao.z,
+          this.offsetCenaX,
+          this.offsetCenaZ,
+          (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+          !this.isSoftwareGl && this.qualidade !== 'baixa',
+          this.colisaoProps,
+          (zonas) => this.registrarZonasConstrucao(zonas),
+          (id) => this.removerZonaConstrucao(id),
+        );
+
+        const relZonas =
+          relatorioZonasPerigo ??
+          gerarZonasPerigoComRelatorio({
+            parametros: m.parametros,
+            spawnX: spawnMundoX,
+            spawnZ: spawnMundoZ,
+            vilas: vilasProtegidas,
+            estruturas: estruturasProtegidas,
+            estradas: plano.estradas,
+          });
+        const indiceZonasPerigo = criarIndiceZonasPerigo(relZonas.zonas);
+        this.criaturas.definirZonasPerigo(indiceZonasPerigo, this.offsetCenaX, this.offsetCenaZ);
+        this.placasPerigo.configurar(indiceZonasPerigo, this.placasPerigo.obterIdsColetados());
+        this.placasPerigo.atualizarProximidade(
+          performance.now(),
+          this.cameraFP.posicao.x,
+          this.cameraFP.posicao.z,
+          this.offsetCenaX,
+          this.offsetCenaZ,
+          (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+          !this.isSoftwareGl && this.qualidade !== 'baixa',
+        );
+        if (!relZonas.couberamTodas && relZonas.aviso) {
+          console.info('[ZonasPerigo]', relZonas.aviso);
+        }
+
+        this.callbacks.onEstradasProntas?.();
+      },
+    );
   }
 
   private resetarEstadoMergulho(): void {
@@ -8532,6 +8928,9 @@ export class EngineIlha {
               const drops = calcularDropsColetaNodo(finalizado.tipo, g.arma, Math.random(), extrasArv);
               const infoNodo = obterInfoNodoColeta(finalizado.tipo);
               this.callbacks.onColetarDropsNodo?.(drops, infoNodo?.nome ?? 'Recurso');
+              if (finalizado.tipo === 'cristal_sombrio') {
+                this.callbacks.onCristalSombrioDestruido?.(finalizado.id);
+              }
               this.ultimoCheckMiraMs = 0;
             }
           }
@@ -8579,6 +8978,27 @@ export class EngineIlha {
       }
     }
     if (emFP && animar) {
+      this.placasPerigo.atualizarProximidade(
+        agora,
+        this.cameraFP.posicao.x,
+        this.cameraFP.posicao.z,
+        this.offsetCenaX,
+        this.offsetCenaZ,
+        (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+        usarSombras,
+      );
+      this.pontesEstrada.atualizarProximidade(
+        agora,
+        this.cameraFP.posicao.x,
+        this.cameraFP.posicao.z,
+        this.offsetCenaX,
+        this.offsetCenaZ,
+        (x, z) => this.amostrarMundoCriatura(x, z)?.altura ?? 0,
+        usarSombras,
+        this.colisaoProps,
+        (zonas) => this.registrarZonasConstrucao(zonas),
+        (id) => this.removerZonaConstrucao(id),
+      );
       this.vilasExtrasTemp.length = 0;
       for (const [id, entry] of this.vilasRemotas.entries()) {
         if (entry.vila.ativa) {
@@ -8918,6 +9338,8 @@ export class EngineIlha {
             (x, z) => this.amostrarMundoCriatura(x, z),
             usarSombras,
             sp.missaoId,
+            sp.buffChefe,
+            sp.acompanhante,
           );
           if (resSpawn.terrenoCarregado || resSpawn.criados > 0) {
             sp.spawnado = true;
@@ -9195,6 +9617,8 @@ export class EngineIlha {
     this.construcao.dispose();
     this.fornos.dispose();
     this.forjas.dispose();
+    this.placasPerigo.dispose();
+    this.pontesEstrada.dispose(this.colisaoProps, (id) => this.removerZonaConstrucao(id));
     this.nodosColeta.dispose();
     this.scene.remove(this.grupoCordaGancho);
     for (const g of this.geosGanchoDisposables) g.dispose();

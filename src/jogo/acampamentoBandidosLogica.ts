@@ -258,55 +258,42 @@ export function planejarAcampamentosBandidosNoMundo(
 
   const escolhidos: Candidato[] = [];
 
-  // 1) Acampamento principal relativamente acessível a partir do spawn (120–320m)
-  if (referenciaSpawn) {
-    let melhorPerto: Candidato | null = null;
-    for (const [rMin, rMax, decliveMaior, evitarDist] of [
-      [125, 290, false, 95],
-      [110, 440, false, 85],
-      [95, 580, true, 75],
-    ] as const) {
-      for (let raio = rMin; raio <= rMax; raio += 24) {
-        const passos = Math.max(16, Math.round((2 * Math.PI * raio) / 36));
-        for (let k = 0; k < passos; k++) {
-          const ang = (k / passos) * Math.PI * 2 + hash2D(raio, k, seedNum) * 0.25;
-          const cand = avaliarPonto(
-            referenciaSpawn.x + Math.cos(ang) * raio,
-            referenciaSpawn.z + Math.sin(ang) * raio,
-            evitarDist,
-            decliveMaior,
-          );
-          if (cand && (!melhorPerto || cand.score > melhorPerto.score)) {
-            melhorPerto = cand;
-          }
-        }
-        if (melhorPerto && melhorPerto.score >= 135) break;
-      }
-      if (melhorPerto) break;
-    }
-    if (melhorPerto) {
-      escolhidos.push(melhorPerto);
-    }
-  }
-
-  // 2) Varredura pelo continente para garantir até MAX_ACAMPAMENTOS_BANDIDOS
+  // Distribuição 100% procedural pelo continente (sem gerar fixamente próximo da Vila 1 / spawn)
   const pool: Candidato[] = [];
-  for (let i = 0; i < 110; i++) {
+  for (let i = 0; i < 160; i++) {
     const ang = hash2D(i * 17 + 3, 29, seedNum ^ 0x2f6a1c) * Math.PI * 2;
-    const frac = 0.20 + hash2D(i * 11 + 7, 41, seedNum ^ 0x81b4d3) * 0.65;
+    const frac = 0.22 + hash2D(i * 11 + 7, 41, seedNum ^ 0x81b4d3) * 0.64;
     const r = continente.raio * frac;
     const lx = Math.cos(ang) * r * continente.escalaX;
     const lz = Math.sin(ang) * r * continente.escalaZ;
     const wx = continente.cx + (lx * continente.cosRot - lz * continente.sinRot);
     const wz = continente.cz + (lx * continente.sinRot + lz * continente.cosRot);
-    const cand = avaliarPonto(wx, wz, 110, false);
-    if (cand) pool.push(cand);
+    const cand = avaliarPonto(wx, wz, 140, i >= 110);
+    if (cand) {
+      const jitter = hash2D(cand.x, cand.z, seedNum ^ 0x71b3e9) * 28;
+      pool.push({ ...cand, score: cand.score + jitter });
+    }
   }
   pool.sort((a, b) => b.score - a.score);
 
+  // Fallback caso a seed seja muito acidentada e ainda falte acampamento
+  if (pool.length === 0 && referenciaSpawn) {
+    for (let i = 0; i < 80; i++) {
+      const ang = hash2D(i * 23 + 5, 61, seedNum ^ 0x19e2f4) * Math.PI * 2;
+      const raio = 220 + hash2D(i * 13 + 9, 47, seedNum ^ 0x62c4a1) * 900;
+      const cand = avaliarPonto(
+        referenciaSpawn.x + Math.cos(ang) * raio,
+        referenciaSpawn.z + Math.sin(ang) * raio,
+        110,
+        true,
+      );
+      if (cand) pool.push(cand);
+    }
+  }
+
   for (const cand of pool) {
     if (escolhidos.length >= MAX_ACAMPAMENTOS_BANDIDOS) break;
-    const pertoOutro = escolhidos.some((e) => Math.hypot(e.x - cand.x, e.z - cand.z) < 360);
+    const pertoOutro = escolhidos.some((e) => Math.hypot(e.x - cand.x, e.z - cand.z) < 380);
     if (pertoOutro) continue;
     escolhidos.push(cand);
   }

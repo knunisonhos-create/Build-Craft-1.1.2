@@ -11,6 +11,7 @@ import {
   ehAncoraCelula,
   LISTA_TILES,
   biomaPermiteCacto,
+  indiceTile,
   obterClusterEspecial,
   propInstanciaVisivel,
 } from '../../dados/tiles';
@@ -119,10 +120,10 @@ function escolherArvoreFlorestaSombria(
   seedNum: number,
 ): { tipo: TipoProp; corHex: string } {
   const r = hash2D(gx * 19 + 5, gz * 23 + 13, seedNum ^ 0x5c3e9a71);
-  if (r < 0.34) return { tipo: 'arvore_seca', corHex: '#2e2622' };
-  if (r < 0.48) return { tipo: 'arvore_morta', corHex: '#28211e' };
-  if (r < 0.72) return { tipo: 'arvore_sombria_cipo', corHex: '#192c1b' };
-  return { tipo: 'arvore_sombria', corHex: '#1a2e1b' };
+  if (r < 0.34) return { tipo: 'arvore_seca', corHex: '#685449' };
+  if (r < 0.48) return { tipo: 'arvore_morta', corHex: '#5d4c43' };
+  if (r < 0.72) return { tipo: 'arvore_sombria_cipo', corHex: '#3a613e' };
+  return { tipo: 'arvore_sombria', corHex: '#3d6641' };
 }
 
 /** Linha das árvores (em blocos) por índice de bioma. */
@@ -289,6 +290,7 @@ export function gerarPropsChunk(
   };
 
   const auxGeo = criarGeometriaTopTileVazia();
+  const idxEstradaPedraCinza = indiceTile('estrada_pedra_cinza');
 
   for (let lz = 0; lz < TAMANHO_CHUNK; lz++) {
     const gz = origemZ + lz;
@@ -297,7 +299,10 @@ export function gerarPropsChunk(
       const gx = origemX + lx;
       const hx = lx + 1;
       const i = lz * TAMANHO_CHUNK + lx;
-      const def = LISTA_TILES[tile[i]];
+      const tileIdIdx = tile[i];
+      const def = LISTA_TILES[tileIdIdx];
+      // Impede qualquer prop/objeto sobre o leito da estrada
+      if (tileIdIdx === idxEstradaPedraCinza || def.detalhe === 'trilha') continue;
       const bIdx = bioma[i];
       // Dunas do Deserto (24): areia pura e relevos — sem pedras, sem árvores, sem arbustos
       if (bIdx === 24) continue;
@@ -696,6 +701,7 @@ export function gerarPropsChunk(
       const i = lz * TAMANHO_CHUNK + lx;
       if (bioma[i] !== 1) return false;
       const def = LISTA_TILES[tile[i]];
+      if (tile[i] === idxEstradaPedraCinza || def.detalhe === 'trilha') return false;
       if (tipoAgua[i] !== AGUA_NENHUMA_LOCAL || def.ehAgua) return false;
       if (lajes[i] <= 0 || dados.escarpa[i] === 1) return false;
       if (exigeCaminhavel && !def.andavel) return false;
@@ -783,6 +789,7 @@ export function gerarPropsChunk(
       const i = lz * TAMANHO_CHUNK + lx;
       if (bioma[i] !== biomaEsperado) return false;
       const def = LISTA_TILES[tile[i]];
+      if (tile[i] === idxEstradaPedraCinza || def.detalhe === 'trilha') return false;
       if (tipoAgua[i] !== AGUA_NENHUMA_LOCAL || def.ehAgua) return false;
       if (lajes[i] <= 0 || dados.escarpa[i] === 1) return false;
       if (!def.andavel) return false;

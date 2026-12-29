@@ -340,13 +340,17 @@ export const Minimapa = forwardRef<HandleMinimapa, PropsMinimapa>(function Minim
           my = cpx + dy * s;
         }
         const corMarcador =
-          am.tipoVisual === 'outra_vila'
-            ? '#38bdf8'
-            : am.tipoVisual === 'item_perdido'
-              ? '#facc15'
-              : am.tipoVisual === 'coleta_recurso'
-                ? '#10b981'
-                : '#f97316';
+          am.tipoVisual === 'chefe'
+            ? '#ef4444'
+            : am.tipoVisual === 'escolta'
+              ? '#a855f7'
+              : am.tipoVisual === 'outra_vila'
+                ? '#38bdf8'
+                : am.tipoVisual === 'item_perdido'
+                  ? '#facc15'
+                  : am.tipoVisual === 'coleta_recurso'
+                    ? '#10b981'
+                    : '#f97316';
         ctx.beginPath();
         ctx.arc(mx, my, foraM ? 5.2 : 4.2, 0, Math.PI * 2);
         ctx.fillStyle = corMarcador;

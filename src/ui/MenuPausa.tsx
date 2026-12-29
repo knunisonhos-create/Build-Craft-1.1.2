@@ -19,13 +19,15 @@ import {
 } from '../audio/configAudio';
 import type { QualidadeGrafica } from '../tipos';
 import { RAIO_CHUNKS_MAX } from '../render/otimizacaoDinamicaLogica';
+import type { IndiceSlotSave } from '../jogo/savesLogica';
+import type { ResumoSlotSave } from './TelaInicial';
 
 interface PropsMenuPausa {
   aberto: boolean;
-  temSave: boolean;
-  resumoSave?: string;
+  slots: ReadonlyArray<ResumoSlotSave | null>;
+  slotAtivo: IndiceSlotSave;
   onFechar: () => void;
-  onCarregarOutroJogo: () => void;
+  onCarregarSlot: (slot: IndiceSlotSave) => void;
   onMenuPrincipal: () => void;
   qualidade: QualidadeGrafica;
   onMudarQualidade: (q: QualidadeGrafica) => void;
@@ -45,10 +47,10 @@ function formatarHora(h: number): string {
 
 export function MenuPausa({
   aberto,
-  temSave,
-  resumoSave,
+  slots,
+  slotAtivo,
   onFechar,
-  onCarregarOutroJogo,
+  onCarregarSlot,
   onMenuPrincipal,
   qualidade,
   onMudarQualidade,
@@ -59,8 +61,10 @@ export function MenuPausa({
   cicloAutomatico,
   onAlternarCiclo,
 }: PropsMenuPausa) {
-  const [subTela, setSubTela] = useState<'principal' | 'opcoes' | 'atalhos' | 'creditos'>('principal');
+  const [subTela, setSubTela] = useState<'principal' | 'carregar_slot' | 'opcoes' | 'atalhos' | 'creditos'>('principal');
   const [configAudio, setConfigAudio] = useState<ConfigAudio>(() => obterConfigAudio());
+  const temSave = slots.some((s) => s !== null);
+  const totalOcupados = slots.filter((s) => s !== null).length;
 
   useEffect(() => inscreverConfigAudio(setConfigAudio), []);
 
@@ -130,10 +134,7 @@ export function MenuPausa({
             <button
               type="button"
               disabled={!temSave}
-              onClick={() => {
-                onFechar();
-                onCarregarOutroJogo();
-              }}
+              onClick={() => setSubTela('carregar_slot')}
               className={`flex w-full flex-col items-center justify-center rounded-xl border px-4 py-2.5 text-sm font-semibold transition ${
                 temSave
                   ? 'border-slate-500/35 bg-[#232e3d] text-slate-100 hover:border-[#f4c668]/60 hover:bg-[#2c3a4d]'
@@ -144,16 +145,9 @@ export function MenuPausa({
                 <FolderOpen className="h-4 w-4 text-[#f4c668]" />
                 Carregar outro jogo
               </span>
-              {temSave && resumoSave && (
-                <span className="mt-0.5 text-[11px] font-normal text-slate-400">
-                  {resumoSave}
-                </span>
-              )}
-              {!temSave && (
-                <span className="mt-0.5 text-[11px] font-normal text-slate-500">
-                  Nenhum jogo salvo encontrado
-                </span>
-              )}
+              <span className={`mt-0.5 text-[11px] font-normal ${temSave ? 'text-slate-400' : 'text-slate-500'}`}>
+                {temSave ? `${totalOcupados} de 3 slots ocupados` : 'Nenhum jogo salvo encontrado'}
+              </span>
             </button>
 
             <button
@@ -197,6 +191,71 @@ export function MenuPausa({
               Menu principal
             </button>
           </div>
+        </div>
+      )}
+
+      {subTela === 'carregar_slot' && (
+        <div
+          className="w-full max-w-sm rounded-2xl border-2 border-[#94a3b8]/35 bg-[#18202b] p-6 shadow-2xl"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="mb-4 flex items-center justify-between">
+            <h3 className="text-lg font-black text-white">Carregar Slot</h3>
+            <button
+              type="button"
+              onClick={() => setSubTela('principal')}
+              aria-label="Voltar"
+              className="rounded-lg border border-white/15 bg-white/5 p-1.5 text-slate-300 transition hover:bg-white/10 hover:text-white"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex flex-col gap-2.5">
+            {([0, 1, 2] as IndiceSlotSave[]).map((idx) => {
+              const r = slots[idx] ?? null;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  disabled={!r}
+                  onClick={() => {
+                    onFechar();
+                    onCarregarSlot(idx);
+                  }}
+                  className={`flex flex-col rounded-xl border px-4 py-3 text-left transition ${
+                    r
+                      ? 'border-slate-500/35 bg-[#232e3d] text-slate-100 hover:border-[#f4c668]/70 hover:bg-[#2c3a4d]'
+                      : 'cursor-not-allowed border-slate-600/25 bg-[#1b2430] text-slate-500 opacity-60'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-extrabold tracking-wider text-[#f4c668] uppercase">
+                      Slot {idx + 1}
+                    </span>
+                    {idx === slotAtivo && r && (
+                      <span className="text-[10px] font-bold text-emerald-300 uppercase">
+                        Ativo
+                      </span>
+                    )}
+                  </div>
+                  {r ? (
+                    <span className="mt-1 text-xs text-slate-200">
+                      {r.biomaNome} · Dia {r.dia} · {r.biomasExploradosCount} biomas
+                    </span>
+                  ) : (
+                    <span className="mt-1 text-xs text-slate-500">Vazio</span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            onClick={() => setSubTela('principal')}
+            className="mt-5 w-full rounded-xl border border-slate-500/35 bg-[#232e3d] px-4 py-2 text-xs font-bold tracking-wide text-slate-200 uppercase transition hover:bg-[#2c3a4d]"
+          >
+            Voltar
+          </button>
         </div>
       )}
 

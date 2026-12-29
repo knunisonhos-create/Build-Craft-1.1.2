@@ -74,6 +74,7 @@ import {
   obterInfoEstradaEntradaCaverna,
   type PlanoCavernasMundo,
 } from './cavernas';
+import { aplicarEstradasNoTerrenoChunk, marcarTilesEstradaChunk } from './estradas';
 
 export interface ContextoGeracaoMundo {
   seedStr: string;
@@ -1498,6 +1499,23 @@ export function gerarDadosChunkPuro(
     }
   }
 
+  // 5d. Nivelamento determinístico das estradas mundiais (leito 3 blocos, declive <= 1 laje/bloco e taludes suaves)
+  if (parametros.segmentosEstrada && parametros.segmentosEstrada.length > 0) {
+    aplicarEstradasNoTerrenoChunk(
+      dim,
+      origemX,
+      origemZ,
+      ehTerra,
+      hidro.tipoAgua,
+      lajes,
+      mascaraEscarpa,
+      hidro.ehNascente,
+      hidro.ehAnelNascente,
+      parametros.segmentosEstrada,
+      zonasAplanadas,
+    );
+  }
+
   // Atualiza altitude normalizada após escavação de leitos de rios/lagoas e elevação do anel de nascentes
   for (let i = 0; i < n; i++) {
     if (!ehTerra[i]) continue;
@@ -1783,6 +1801,18 @@ export function gerarDadosChunkPuro(
         }
       }
     }
+  }
+  if (parametros.segmentosEstrada && parametros.segmentosEstrada.length > 0) {
+    marcarTilesEstradaChunk(
+      dim,
+      origemX,
+      origemZ,
+      ehTerra,
+      hidro.tipoAgua,
+      tile,
+      idxEstradaPedraCinza,
+      parametros.segmentosEstrada,
+    );
   }
   const posProcMs = agoraMs() - tPos0;
 

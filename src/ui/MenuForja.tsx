@@ -417,7 +417,7 @@ export function MenuForja({
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap gap-1.5">
+                  <div className="flex flex-wrap gap-2">
                     {receitaAtiva.ingredientes.map((ing) => {
                       const tem = contarItemNaMochila(inventario, ing.itemId);
                       const req = ing.quantidade * qtdEfetiva;
@@ -425,13 +425,13 @@ export function MenuForja({
                       return (
                         <span
                           key={ing.itemId}
-                          className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium tabular-nums ${
+                          className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium tabular-nums ${
                             okIng
                               ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
                               : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
                           }`}
                         >
-                          <IconeItem itemId={ing.itemId} className="h-4 w-4" />
+                          <IconeItem itemId={ing.itemId} className="h-8 w-8 shrink-0" />
                           {custoZero
                             ? `0 un. ${CATALOGO_ITENS[ing.itemId].nome} (grátis)`
                             : `${req} un. ${CATALOGO_ITENS[ing.itemId].nome} (${tem}/${req})`}

@@ -1,10 +1,23 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Coins, Home, MapPin, ScrollText, Sparkles, X, XCircle } from 'lucide-react';
 import {
+  CheckCircle2,
+  Coins,
+  Home,
+  MapPin,
+  ScrollText,
+  ShieldAlert,
+  SkipForward,
+  Sparkles,
+  UserRound,
+  X,
+  XCircle,
+} from 'lucide-react';
+import {
+  contarPosseParaRequisitoTutorial,
   missaoProntaParaEntrega,
   type EstadoMissoesEvento,
 } from '../jogo/missoesEventoLogica';
-import { contarItemNaMochila, type EstadoInventario } from '../jogo/inventarioLogica';
+import { contarItemNaMochila, type EstadoInventario, type TipoItemId } from '../jogo/inventarioLogica';
 import {
   obterDescricaoProximoNivelVila,
   xpParaProximoNivelVila,
@@ -15,6 +28,7 @@ export interface DialogoMissaoEventoProps {
   aberto: boolean;
   estado: EstadoMissoesEvento;
   inventario: EstadoInventario;
+  estacoesPresentes?: ReadonlySet<TipoItemId>;
   nomeVila?: string;
   nivelVila?: number;
   xpVila?: number;
@@ -22,6 +36,7 @@ export interface DialogoMissaoEventoProps {
   onFechar: () => void;
   onAceitar: () => void;
   onResgatar: () => void;
+  onPularTutorial?: () => void;
   onDesistir?: () => void;
   onAbrirMapa?: () => void;
 }
@@ -30,6 +45,7 @@ export function DialogoMissaoEvento({
   aberto,
   estado,
   inventario,
+  estacoesPresentes,
   nomeVila = 'Vila Principal',
   nivelVila = 1,
   xpVila = 0,
@@ -37,6 +53,7 @@ export function DialogoMissaoEvento({
   onFechar,
   onAceitar,
   onResgatar,
+  onPularTutorial,
   onDesistir,
   onAbrirMapa,
 }: DialogoMissaoEventoProps) {
@@ -49,7 +66,7 @@ export function DialogoMissaoEvento({
   if (!aberto) return null;
 
   const missao = estado.missao;
-  const pronta = missaoProntaParaEntrega(estado, inventario);
+  const pronta = missaoProntaParaEntrega(estado, inventario, estacoesPresentes);
   const xpNecessario = xpProximoNivel ?? xpParaProximoNivelVila(nivelVila);
   const pctXp = Math.min(100, Math.round((xpVila / Math.max(1, xpNecessario)) * 100));
   const xpMissao = missao ? xpRecompensaMissao(missao.nivel) : 0;
@@ -63,14 +80,25 @@ export function DialogoMissaoEvento({
   })();
 
   const dicaMapa = missao?.areaMapa
-    ? missao.areaMapa.tipoVisual === 'area_laranja'
-      ? 'Área laranja marcada no minimapa e no mapa (M)'
-      : missao.areaMapa.tipoVisual === 'coleta_recurso'
-        ? 'Área verde de coleta marcada no minimapa e no mapa (M)'
-        : missao.areaMapa.tipoVisual === 'outra_vila'
-          ? 'Outra vila marcada no minimapa e no mapa (M)'
-          : 'Local distante marcado no minimapa e no mapa (M)'
+    ? missao.areaMapa.tipoVisual === 'chefe'
+      ? 'Alvo de Nível 3 (vermelho) marcado no minimapa e no mapa (M)'
+      : missao.areaMapa.tipoVisual === 'escolta'
+        ? 'Pessoa para resgate (roxo) marcada no minimapa e no mapa (M)'
+        : missao.areaMapa.tipoVisual === 'area_laranja'
+          ? 'Área laranja marcada no minimapa e no mapa (M)'
+          : missao.areaMapa.tipoVisual === 'coleta_recurso'
+            ? 'Área verde de coleta marcada no minimapa e no mapa (M)'
+            : missao.areaMapa.tipoVisual === 'outra_vila'
+              ? 'Outra vila marcada no minimapa e no mapa (M)'
+              : 'Local distante marcado no minimapa e no mapa (M)'
     : null;
+
+  const badgeNivelCls =
+    missao?.nivel === 3
+      ? 'rounded-full border border-rose-400/50 bg-rose-500/20 px-2 py-0.5 text-[11px] font-bold text-rose-200'
+      : missao?.nivel === 2
+        ? 'rounded-full border border-orange-400/40 bg-orange-500/20 px-2 py-0.5 text-[11px] font-bold text-orange-200'
+        : 'rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200';
 
   return (
     <div
@@ -87,19 +115,15 @@ export function DialogoMissaoEvento({
               <ScrollText className="h-5 w-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-base font-bold text-amber-100">
                   {missao ? missao.titulo : 'Aldeão da Vila'}
                 </h2>
                 {missao && (
-                  <span
-                    className={
-                      missao.nivel === 2
-                        ? 'rounded-full border border-orange-400/40 bg-orange-500/20 px-2 py-0.5 text-[11px] font-bold text-orange-200'
-                        : 'rounded-full border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-200'
-                    }
-                  >
-                    Evento Nível {missao.nivel}
+                  <span className={badgeNivelCls}>
+                    {missao.tipo === 'tutorial_vila'
+                      ? 'Tutorial · Nível 1'
+                      : `Nível ${missao.nivel}`}
                   </span>
                 )}
                 <span className="rounded-full border border-slate-500/30 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
@@ -107,7 +131,8 @@ export function DialogoMissaoEvento({
                 </span>
               </div>
               <p className="text-xs text-slate-400">
-                {nomeVila} · Missão de Evento
+                {nomeVila}
+                {estado.scanBiomas?.nomeBiomaVila ? ` · ${estado.scanBiomas.nomeBiomaVila}` : ''}
               </p>
             </div>
           </div>
@@ -153,7 +178,7 @@ export function DialogoMissaoEvento({
           </div>
         </div>
 
-        {/* Corpo (sem rolagem, tudo visível de uma vez) */}
+        {/* Corpo */}
         {estado.status === 'desistida_dia' ? (
           <div className="mt-4 rounded-xl border border-slate-400/25 bg-slate-900/50 p-4">
             <div className="flex items-center gap-2 text-amber-300">
@@ -161,8 +186,8 @@ export function DialogoMissaoEvento({
               <span className="text-sm font-semibold">Missão abandonada por hoje</span>
             </div>
             <p className="mt-2 text-sm leading-relaxed text-slate-200">
-              “Sem problemas! Às vezes uma tarefa fica pesada demais. Descanse pelo resto do dia e
-              volte falar comigo amanhã — terei uma nova missão para você.”
+              “Sem problemas! Descanse pelo resto do dia e volte falar comigo amanhã — terei uma
+              nova missão para você.”
             </p>
             <div className="mt-4 flex justify-end">
               <button
@@ -171,6 +196,26 @@ export function DialogoMissaoEvento({
                 className="rounded-xl border border-slate-300/20 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
               >
                 Até amanhã!
+              </button>
+            </div>
+          </div>
+        ) : estado.status === 'falhou_dia' ? (
+          <div className="mt-4 rounded-xl border border-rose-400/30 bg-rose-950/30 p-4">
+            <div className="flex items-center gap-2 text-rose-300">
+              <ShieldAlert className="h-5 w-5" />
+              <span className="text-sm font-semibold">A escolta falhou</span>
+            </div>
+            <p className="mt-2 text-sm leading-relaxed text-slate-200">
+              “Infelizmente não conseguimos trazê-lo de volta em segurança. Volte amanhã que
+              surgirão novas missões para a vila.”
+            </p>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={onFechar}
+                className="rounded-xl border border-slate-300/20 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
+              >
+                Entendido
               </button>
             </div>
           </div>
@@ -195,13 +240,66 @@ export function DialogoMissaoEvento({
             </div>
           </div>
         ) : (
-          <div className="mt-4 space-y-4">
-            {/* História do NPC */}
+          <div className="mt-4 space-y-3.5">
+            {/* História */}
             <div className="rounded-xl border border-amber-200/15 bg-[#121e2b] p-4">
               <p className="text-sm leading-relaxed text-amber-50/95">“{missao.historia}”</p>
+              {missao.apoioAviso && !missao.apoioJaEntregue && (
+                <p className="mt-2 text-xs font-medium text-emerald-300">{missao.apoioAviso}</p>
+              )}
             </div>
 
-            {/* Objetivo + Recompensa lado a lado (sem rolagem) */}
+            {/* Requisitos detalhados do Tutorial */}
+            {missao.tipo === 'tutorial_vila' && missao.requisitosTutorial && (
+              <div className="flex flex-wrap gap-2">
+                {missao.requisitosTutorial.map((req) => {
+                  const qtd = contarPosseParaRequisitoTutorial(req, inventario, estacoesPresentes);
+                  const ok = qtd >= req.qtd;
+                  return (
+                    <span
+                      key={req.itemId}
+                      className={
+                        ok
+                          ? 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/35 bg-emerald-950/35 px-2.5 py-1 text-xs font-semibold text-emerald-200'
+                          : 'inline-flex items-center gap-1.5 rounded-lg border border-slate-400/20 bg-slate-900/60 px-2.5 py-1 text-xs font-medium text-slate-200'
+                      }
+                    >
+                      <span>{req.nome}:</span>
+                      <span>
+                        {Math.min(req.qtd, qtd)}/{req.qtd}
+                      </span>
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+
+            {/* Chefe Nível 3 */}
+            {missao.buffChefe && (
+              <div className="flex flex-wrap items-center gap-2 rounded-xl border border-rose-400/30 bg-rose-950/25 px-3.5 py-2 text-xs text-rose-200">
+                <ShieldAlert className="h-4 w-4 shrink-0 text-rose-300" />
+                <span className="font-bold">{missao.buffChefe.nomeProprio}</span>
+                <span className="text-rose-200/80">
+                  · Vida ×{missao.buffChefe.multVida} · Dano ×{missao.buffChefe.multDano} · Escala ×
+                  {missao.buffChefe.multEscala}
+                </span>
+              </div>
+            )}
+
+            {/* Escolta */}
+            {missao.escolta && (
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-violet-400/30 bg-violet-950/25 px-3.5 py-2 text-xs text-violet-200">
+                <span className="inline-flex items-center gap-1.5 font-semibold">
+                  <UserRound className="h-4 w-4 text-violet-300" />
+                  {missao.escolta.npcNome} ({missao.escolta.estado})
+                </span>
+                <span>
+                  Vida: {Math.round(missao.escolta.vida)}/{missao.escolta.vidaMax} HP
+                </span>
+              </div>
+            )}
+
+            {/* Objetivo + Recompensa */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <div className="sm:col-span-2 rounded-xl border border-slate-200/10 bg-[#0a1119] p-3.5">
                 <div className="flex items-center justify-between gap-2">
@@ -217,7 +315,7 @@ export function DialogoMissaoEvento({
                   >
                     {pronta
                       ? 'Pronto para entregar!'
-                      : missao.alvo > 1
+                      : missao.alvo > 1 && missao.tipo !== 'tutorial_vila'
                         ? progressoAtual +
                           '/' +
                           missao.alvo +
@@ -237,7 +335,11 @@ export function DialogoMissaoEvento({
                     className={
                       missao.areaMapa?.tipoVisual === 'coleta_recurso'
                         ? 'mt-2 flex items-center gap-1.5 text-xs text-emerald-300'
-                        : 'mt-2 flex items-center gap-1.5 text-xs text-orange-300'
+                        : missao.areaMapa?.tipoVisual === 'chefe'
+                          ? 'mt-2 flex items-center gap-1.5 text-xs text-rose-300'
+                          : missao.areaMapa?.tipoVisual === 'escolta'
+                            ? 'mt-2 flex items-center gap-1.5 text-xs text-violet-300'
+                            : 'mt-2 flex items-center gap-1.5 text-xs text-orange-300'
                     }
                   >
                     <MapPin className="h-3.5 w-3.5 shrink-0" />
@@ -303,7 +405,18 @@ export function DialogoMissaoEvento({
                       Ver no Mapa (M)
                     </button>
                   )}
+                  {missao.tipo === 'tutorial_vila' && onPularTutorial && (
+                    <button
+                      type="button"
+                      onClick={onPularTutorial}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3.5 py-2 text-xs font-semibold text-sky-200 hover:bg-sky-500/25"
+                    >
+                      <SkipForward className="h-3.5 w-3.5" />
+                      Pular etapa
+                    </button>
+                  )}
                   {onDesistir &&
+                    missao.tipo !== 'tutorial_vila' &&
                     (estado.status === 'ativa' || estado.status === 'pronta_entrega') && (
                       <button
                         type="button"

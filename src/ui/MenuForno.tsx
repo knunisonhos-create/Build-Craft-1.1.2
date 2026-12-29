@@ -218,7 +218,7 @@ export function MenuForno({
                   </div>
                 </div>
 
-                <div className="flex flex-wrap gap-1.5 text-[11px] tabular-nums">
+                <div className="flex flex-wrap gap-2 text-xs tabular-nums">
                   {receitaAtiva.ingredientes.map((ing) => {
                     const tem = contarItemNaMochila(inventario, ing.itemId);
                     const req = ing.quantidade * qtdEfetiva;
@@ -226,13 +226,13 @@ export function MenuForno({
                     return (
                       <span
                         key={ing.itemId}
-                        className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium ${
+                        className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 font-medium ${
                           ok
                             ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
                             : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
                         }`}
                       >
-                        <IconeItem itemId={ing.itemId} className="h-4 w-4" />
+                        <IconeItem itemId={ing.itemId} className="h-8 w-8 shrink-0" />
                         {custoZero
                           ? `${CATALOGO_ITENS[ing.itemId].nome} (grátis)`
                           : `${CATALOGO_ITENS[ing.itemId].nome} (${tem}/${req})`}
@@ -240,13 +240,13 @@ export function MenuForno({
                     );
                   })}
                   <span
-                    className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 font-medium ${
+                    className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 font-medium ${
                       custoZero || temPederneira
                         ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
                         : 'border-rose-400/30 bg-rose-500/10 text-rose-200'
                     }`}
                   >
-                    <IconeItem itemId="pederneira_pedra" className="h-4 w-4" />
+                    <IconeItem itemId="pederneira_pedra" className="h-8 w-8 shrink-0" />
                     {custoZero ? 'Pederneira (grátis)' : `Pederneira (${temPederneira ? 'OK' : 'Faltando'})`}
                   </span>
                 </div>

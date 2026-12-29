@@ -23,8 +23,16 @@ import {
   criarZonaCirculo,
   type ZonaExclusaoConstrucao,
 } from '../jogo/zonasExclusaoConstrucao';
+import {
+  calcularSilhuetaEPortaoCidade,
+} from '../gen/mundo/cidadePortao';
 import { ALTURA_AGUA_MAR, ALTURA_LAJE, type ZonaAplanamento, type ZonaCidadeNivelada } from '../tipos';
 import type { CilindroColisao3D } from './colisaoProps';
+import {
+  ALTURA_DEGRAU_PONTE,
+  PROF_DEGRAU_PONTE,
+  emitirGeometriaEColisaoPonte,
+} from './pontes';
 import {
   LARGURA_NAVIO_MEDIO,
   atualizarAnimacaoNaviosPorto,
@@ -1954,83 +1962,17 @@ export function planejarEstruturasCidadeMurada(
     info.mundoZ + lx * sinR + lz * cosR,
   ];
 
-  // 1. Vértices orgânicos exclusivos da muralha desta cidade
-  const nVerts = info.radiosPoligono.length;
-  const verticesMundo: Vertice2D[] = [];
-  for (let i = 0; i < nVerts; i++) {
-    const ang = (i / nVerts) * Math.PI * 2;
-    const r = info.radiosPoligono[i];
-    const [wx, wz] = localParaMundo(Math.cos(ang) * r, Math.sin(ang) * r);
-    verticesMundo.push({ x: wx, z: wz });
-  }
-
-  // Amostra o terreno natural seco dentro do polígono para conhecer a cota base real da montanha/região
-  const amostrasSecas: number[] = [];
-  let minVx = Infinity;
-  let maxVx = -Infinity;
-  let minVz = Infinity;
-  let maxVz = -Infinity;
-  for (let i = 0; i < verticesMundo.length; i++) {
-    const v = verticesMundo[i];
-    if (v.x < minVx) minVx = v.x;
-    if (v.x > maxVx) maxVx = v.x;
-    if (v.z < minVz) minVz = v.z;
-    if (v.z > maxVz) maxVz = v.z;
-  }
-  for (let sz = minVz; sz <= maxVz; sz += 3) {
-    for (let sx = minVx; sx <= maxVx; sx += 3) {
-      if (!pontoNoPoligono(sx, sz, verticesMundo)) continue;
-      if (amostrarAgua(sx, sz)) continue;
-      amostrasSecas.push(Math.max(0.5, amostrarAltura(sx, sz)));
-    }
-  }
-  amostrasSecas.sort((a, b) => a - b);
-  const altMedianaSeca =
-    amostrasSecas.length > 0 ? amostrasSecas[Math.floor(amostrasSecas.length * 0.5)] : info.alturaBase;
-  const altP65Seca =
-    amostrasSecas.length > 0 ? amostrasSecas[Math.floor(amostrasSecas.length * 0.65)] : info.alturaBase;
-  const altMaxSeca =
-    amostrasSecas.length > 0 ? amostrasSecas[amostrasSecas.length - 1] : info.alturaBase;
-
+  // 1. Vértices orgânicos, cota base e portão da frente determinísticos (compartilhados com estradas.ts)
+  const portaoCalc = calcularSilhuetaEPortaoCidade(info, amostrarAltura, amostrarAgua);
+  const verticesMundo: Vertice2D[] = portaoCalc.verticesMundo;
+  const nVerts = verticesMundo.length;
+  const altMedianaSeca = portaoCalc.altMedianaSeca;
   const ehMontanha = info.arquetipo === 'montanha';
   const ehCosteira = info.arquetipo === 'costeira';
-  const altBaseCidade = ehMontanha
-    ? Math.max(
-        altMedianaSeca,
-        Math.min(altMaxSeca, (Math.max(info.alturaBase, altP65Seca) + altP65Seca) * 0.5),
-      )
-    : altMedianaSeca;
-
-  // Para cidade costeira, determina a direção real do mar aberto e restringe a muralha à metade voltada para a terra
-  let marX = info.direcaoMarX ?? 0;
-  let marZ = info.direcaoMarZ ?? 0;
-  if (ehCosteira && Math.hypot(marX, marZ) < 0.2) {
-    let sx = 0;
-    let sz = 0;
-    for (let k = 0; k < 16; k++) {
-      const a = (k / 16) * Math.PI * 2;
-      const ux = Math.cos(a);
-      const uz = Math.sin(a);
-      let aguaPeso = 0;
-      for (const dist of [24, 42, 62]) {
-        if (amostrarAgua(info.mundoX + ux * dist, info.mundoZ + uz * dist)) aguaPeso++;
-      }
-      sx += ux * aguaPeso;
-      sz += uz * aguaPeso;
-    }
-    const norm = Math.hypot(sx, sz);
-    if (norm > 0.1) {
-      marX = sx / norm;
-      marZ = sz / norm;
-    } else {
-      marX = Math.cos(info.rotacaoRad);
-      marZ = Math.sin(info.rotacaoRad);
-    }
-  }
-  const lenMar = Math.hypot(marX, marZ) || 1;
-  marX /= lenMar;
-  marZ /= lenMar;
-
+  const altBaseCidade = portaoCalc.altBaseCidade;
+  const marX = portaoCalc.marX;
+  const marZ = portaoCalc.marZ;
+  const bordaTemMuralha = portaoCalc.bordaTemMuralha;
   const ehSegmentoNoMarCosteiro = (
     ax: number,
     az: number,
@@ -2040,110 +1982,21 @@ export function planejarEstruturasCidadeMurada(
     mz: number,
   ): boolean => {
     if (!ehCosteira) return false;
-    // Se qualquer ponto do segmento tocar terra firme, fecha com muralha (contorna toda parte de terra!).
     if (!amostrarAgua(mx, mz) || !amostrarAgua(ax, az) || !amostrarAgua(bx, bz)) {
       return false;
     }
     const projM = (mx - info.mundoX) * marX + (mz - info.mundoZ) * marZ;
-    // Água na metade da terra só é aberta se realmente der saída direta para o mar aberto.
     const aguaFrente =
       amostrarAgua(mx + marX * 6, mz + marZ * 6) &&
       amostrarAgua(mx + marX * 14, mz + marZ * 14);
     return projM >= 0 || aguaFrente;
   };
-
-  const bordaTemMuralha: boolean[] = new Array(nVerts).fill(true);
-  if (ehCosteira) {
-    for (let i = 0; i < nVerts; i++) {
-      const a = verticesMundo[i];
-      const b = verticesMundo[(i + 1) % nVerts];
-      const comp = Math.hypot(b.x - a.x, b.z - a.z);
-      const nSeg = Math.max(2, Math.ceil(comp / 2.6));
-      let temMuralha = false;
-      for (let k = 0; k < nSeg; k++) {
-        const t0 = k / nSeg;
-        const t1 = (k + 1) / nSeg;
-        const tm = (k + 0.5) / nSeg;
-        const ax = a.x + (b.x - a.x) * t0;
-        const az = a.z + (b.z - a.z) * t0;
-        const bx = a.x + (b.x - a.x) * t1;
-        const bz = a.z + (b.z - a.z) * t1;
-        const mx = a.x + (b.x - a.x) * tm;
-        const mz = a.z + (b.z - a.z) * tm;
-        if (!ehSegmentoNoMarCosteiro(ax, az, bx, bz, mx, mz)) {
-          temMuralha = true;
-          break;
-        }
-      }
-      bordaTemMuralha[i] = temMuralha;
-    }
-  }
-
-  // Escolhe a aresta de portão seca, com acesso externo suave (sem paredão subindo na frente!)
-  // e, em cidades de montanha, próxima da altura base da montanha (sem cair em um abismo de borda).
-  let idxPortao = 0;
-  let melhorScorePortao = Infinity;
-  let melhorOutX = 0;
-  let melhorOutZ = 1;
-  for (let i = 0; i < nVerts; i++) {
-    if (ehCosteira && !bordaTemMuralha[i]) continue;
-    const a = verticesMundo[i];
-    const b = verticesMundo[(i + 1) % nVerts];
-    const mx = (a.x + b.x) * 0.5;
-    const mz = (a.z + b.z) * 0.5;
-    const comp = Math.hypot(b.x - a.x, b.z - a.z);
-    if (comp < 9.0) continue;
-    const ovx = mx - info.mundoX;
-    const ovz = mz - info.mundoZ;
-    const olen = Math.hypot(ovx, ovz) || 1;
-    const ox = ovx / olen;
-    const oz = ovz / olen;
-    const molhado =
-      !discoSeco(mx, mz, 2.8, amostrarAgua) ||
-      amostrarAgua(mx + ox * 5, mz + oz * 5) ||
-      amostrarAgua(mx + ox * 10, mz + oz * 10) ||
-      amostrarAgua(mx + ox * 16, mz + oz * 16);
-    const h = amostrarAltura(mx, mz);
-    const hOut4 = amostrarAltura(mx + ox * 4, mz + oz * 4);
-    const hOut8 = amostrarAltura(mx + ox * 8, mz + oz * 8);
-    const hOut14 = amostrarAltura(mx + ox * 14, mz + oz * 14);
-    const hOut20 = amostrarAltura(mx + ox * 20, mz + oz * 20);
-    const decliveAcesso =
-      Math.abs(h - hOut4) * 2.2 +
-      Math.abs(hOut4 - hOut8) * 1.6 +
-      Math.abs(hOut8 - hOut14) * 1.1 +
-      Math.abs(hOut14 - hOut20) * 0.7;
-    const maxFora = Math.max(hOut4, hOut8, hOut14, hOut20);
-    const subidaFora = Math.max(0, maxFora - h - 1.5) * 7.5;
-    const dotMar = ox * marX + oz * marZ;
-    const penCosteiraPortao = ehCosteira && dotMar > -0.2 ? 400 + dotMar * 200 : 0;
-
-    let score: number;
-    if (ehMontanha) {
-      const penalBaixo = Math.max(0, altBaseCidade - h - 6.0) * 4.5;
-      const penalAlto = Math.max(0, h - altBaseCidade - 8.0) * 2.5;
-      score =
-        (molhado ? 800 : 0) +
-        decliveAcesso +
-        subidaFora +
-        penalBaixo +
-        penalAlto +
-        Math.abs(h - altBaseCidade) * 0.5;
-    } else {
-      score = (molhado ? 800 : 0) + penCosteiraPortao + h + decliveAcesso + subidaFora;
-    }
-    if (score < melhorScorePortao) {
-      melhorScorePortao = score;
-      idxPortao = i;
-      melhorOutX = ox;
-      melhorOutZ = oz;
-    }
-  }
-  const vPortaoA = verticesMundo[idxPortao];
-  const vPortaoB = verticesMundo[(idxPortao + 1) % nVerts];
-  const portaoMx = (vPortaoA.x + vPortaoB.x) * 0.5;
-  const portaoMz = (vPortaoA.z + vPortaoB.z) * 0.5;
-  const yawPortao = Math.atan2(vPortaoB.z - vPortaoA.z, vPortaoB.x - vPortaoA.x);
+  const idxPortao = portaoCalc.idxPortao;
+  const melhorOutX = portaoCalc.outX;
+  const melhorOutZ = portaoCalc.outZ;
+  const portaoMx = portaoCalc.portaoMx;
+  const portaoMz = portaoCalc.portaoMz;
+  const yawPortao = portaoCalc.yawPortao;
   const portao: PortaoCidade = {
     mundoX: portaoMx,
     mundoZ: portaoMz,
@@ -2395,9 +2248,6 @@ export function planejarEstruturasCidadeMurada(
 
   const cruzamentosRioEstrada: Array<{ ax: number; az: number; bx: number; bz: number; largura: number }> = [];
   const pontes: PonteRioCidade[] = [];
-
-  const ALTURA_DEGRAU_PONTE = 0.22;
-  const PROF_DEGRAU_PONTE = 0.58;
 
   const distanciaPontoSegmento2D = (
     px: number,
@@ -3890,153 +3740,25 @@ export class CidadeMurada {
     }
 
     // 8. Pontes de pedra perpendiculares ao rio com escadas dos dois lados descendo direto até o chão
-    const ALTURA_DEGRAU = 0.22;
-    const PROF_DEGRAU = 0.58;
     for (const pon of plano.pontes) {
-      const yTopo = pon.yTopoTabuleiro;
-      // Vetores unitários: (ux, uz) ao longo da ponte e (nx, nz) perpendicular à largura
-      const ux = Math.cos(pon.yaw);
-      const uz = -Math.sin(pon.yaw);
-      const nx = Math.sin(pon.yaw);
-      const nz = Math.cos(pon.yaw);
-
-      // Tabuleiro principal plano
-      addGeo(mPedra, caixa(pon.comprimento, 0.44, pon.largura), pon.mx, yTopo - 0.22, pon.mz, pon.yaw);
-
-      // Guarda-corpos laterais + pilaretes nos 4 cantos do tabuleiro
-      const offLat = pon.largura * 0.5 - 0.14;
-      for (const s of [-1, 1]) {
-        addGeo(
-          mMuro,
-          caixa(pon.comprimento, 0.62, 0.28),
-          pon.mx + nx * s * offLat,
-          yTopo + 0.31,
-          pon.mz + nz * s * offLat,
-          pon.yaw,
-        );
-        for (const endS of [-1, 1]) {
-          addGeo(
-            mPedra,
-            caixa(0.42, 0.88, 0.42),
-            pon.mx + ux * endS * (pon.comprimento * 0.5 - 0.21) + nx * s * offLat,
-            yTopo + 0.44,
-            pon.mz + uz * endS * (pon.comprimento * 0.5 - 0.21) + nz * s * offLat,
-            pon.yaw,
-          );
-        }
-      }
-
-      // Pilares de apoio entrando profundamente no leito do rio
-      const tsPilar = pon.comprimento > 12 ? [0.08, 0.36, 0.64, 0.92] : [0.08, 0.5, 0.92];
-      const yBasePilar = pon.yFundoRio - 1.5;
-      const yTopoPilar = yTopo - 0.4;
-      const hPilar = Math.max(1.2, yTopoPilar - yBasePilar);
-      for (const t of tsPilar) {
-        const px = pon.mx + ux * ((t - 0.5) * pon.comprimento);
-        const pz = pon.mz + uz * ((t - 0.5) * pon.comprimento);
-        addGeo(mMuro, caixa(0.65, hPilar, pon.largura + 0.2), px, (yTopoPilar + yBasePilar) * 0.5, pz, pon.yaw);
-      }
-
-      // Colisão subível no tabuleiro plano (cilindros compactos em grade para não transbordar sobre as escadas)
-      const larguraUtil = Math.max(1.2, pon.largura - 0.68);
-      const nLat = Math.max(3, Math.ceil(larguraUtil / 0.48));
-      const passosDeck = Math.max(2, Math.ceil((pon.comprimento - 0.4) / 0.58));
-      for (let s = 0; s < passosDeck; s++) {
-        const frac = (s + 0.5) / passosDeck - 0.5;
-        const along = frac * Math.max(0.4, pon.comprimento - 0.55);
-        for (let li = 0; li < nLat; li++) {
-          const latFrac = nLat > 1 ? li / (nLat - 1) - 0.5 : 0;
-          const latOff = latFrac * (larguraUtil - 0.2);
-          this.cilindrosColisao.push({
-            x: pon.mx + ux * along + nx * latOff + offsetCenaX,
-            z: pon.mz + uz * along + nz * latOff + offsetCenaZ,
-            yBase: yTopo - 0.45,
-            raio: 0.32,
-            altura: 0.45,
-            subivel: true,
-          });
-        }
-      }
-
-      // Colisão dos guarda-corpos laterais do tabuleiro (mantendo as entradas das escadas livres)
-      const passosGuarda = Math.max(2, Math.ceil(pon.comprimento / 0.65));
-      for (let s = 0; s < passosGuarda; s++) {
-        const along = ((s + 0.5) / passosGuarda - 0.5) * Math.max(0.5, pon.comprimento - 0.4);
-        for (const side of [-1, 1]) {
-          this.cilindrosColisao.push({
-            x: pon.mx + ux * along + nx * side * offLat + offsetCenaX,
-            z: pon.mz + uz * along + nz * side * offLat + offsetCenaZ,
-            yBase: yTopo - 0.2,
-            raio: 0.18,
-            altura: 0.9,
-          });
-        }
-      }
-
-      // Escadas de descida nos DOIS lados da ponte, passando direto pelo chão para conexão garantida
-      for (const esc of [pon.escadaA, pon.escadaB]) {
-        const yBaseFundacao = esc.ySoloMin - 1.1;
-        for (let k = 1; k <= esc.numDegraus; k++) {
-          const yDegrauTopo = yTopo - k * ALTURA_DEGRAU;
-          const yDegrauBase = Math.min(yBaseFundacao, yDegrauTopo - 0.45);
-          const hDegrau = Math.max(0.45, yDegrauTopo - yDegrauBase);
-          const dist = (k - 0.5) * PROF_DEGRAU;
-          const sx = esc.inicioX + esc.dirX * dist;
-          const sz = esc.inicioZ + esc.dirZ * dist;
-
-          // Bloco sólido do degrau (desce até abaixo do solo da margem)
-          addGeo(mPedra, caixa(PROF_DEGRAU + 0.04, hDegrau, pon.largura), sx, (yDegrauTopo + yDegrauBase) * 0.5, sz, pon.yaw);
-
-          // Meia-mureta lateral acompanhando os degraus
-          for (const side of [-1, 1]) {
-            addGeo(
-              mMuro,
-              caixa(PROF_DEGRAU + 0.02, 0.34, 0.26),
-              sx + nx * side * offLat,
-              yDegrauTopo + 0.17,
-              sz + nz * side * offLat,
-              pon.yaw,
-            );
-          }
-
-          // Cilindros subíveis para o jogador subir e descer suavemente pela escada
-          if (yDegrauTopo >= esc.ySoloMin - 0.5) {
-            for (let li = 0; li < nLat; li++) {
-              const latFrac = nLat > 1 ? li / (nLat - 1) - 0.5 : 0;
-              const latOff = latFrac * (larguraUtil - 0.2);
-              this.cilindrosColisao.push({
-                x: sx + nx * latOff + offsetCenaX,
-                z: sz + nz * latOff + offsetCenaZ,
-                yBase: yDegrauTopo - 0.45,
-                raio: 0.3,
-                altura: 0.45,
-                subivel: true,
-              });
-            }
-          }
-        }
-
-        // Zona de exclusão de props ao longo de toda a escada
-        const compEscada = esc.numDegraus * PROF_DEGRAU;
-        for (let d = 0; d <= compEscada + 0.5; d += 1.6) {
-          this.zonasConstrucao.push(
-            criarZonaCirculo(
-              esc.inicioX + esc.dirX * d + offsetCenaX,
-              esc.inicioZ + esc.dirZ * d + offsetCenaZ,
-              pon.largura * 0.65,
-            ),
-          );
-        }
-      }
-
-      // Zona de exclusão de props sobre o tabuleiro
-      const passosZona = Math.max(2, Math.ceil(pon.comprimento / 2.0));
-      for (let s = 0; s <= passosZona; s++) {
-        const along = (s / passosZona - 0.5) * pon.comprimento;
-        this.zonasConstrucao.push(
-          criarZonaCirculo(pon.mx + ux * along + offsetCenaX, pon.mz + uz * along + offsetCenaZ, pon.largura * 0.65),
-        );
-      }
+      emitirGeometriaEColisaoPonte(
+        {
+          ...pon,
+          estilo: 'pedra',
+          offsetCenaX,
+          offsetCenaZ,
+        },
+        {
+          mTabuleiro: mPedra,
+          mGuarda: mMuro,
+          mPilar: mMuro,
+          mPoste: mPedra,
+          mDegrau: mPedra,
+        },
+        addGeo,
+        this.cilindrosColisao,
+        this.zonasConstrucao,
+      );
     }
 
     // 9. Lampiões (com brilho quente à noite, ou totalmente apagados na cidade assombrada)

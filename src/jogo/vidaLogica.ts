@@ -46,15 +46,17 @@ function distribuirVidaNosCoracoes(
   explodido: readonly [boolean, boolean, boolean, boolean],
 ): [number, number, number, number] {
   const coracoes: [number, number, number, number] = [0, 0, 0, 0];
-  let restante = Math.max(0, Math.min(VIDA_MAX_BASE, Math.round(vidaBase)));
+  let restante = Math.max(0, Math.min(VIDA_MAX_BASE, vidaBase));
+  if (restante <= 1e-6) restante = 0;
+  else if (VIDA_MAX_BASE - restante <= 1e-6) restante = VIDA_MAX_BASE;
   for (let i = 0; i < TOTAL_CORACOES; i++) {
     if (explodido[i]) {
       coracoes[i] = 0;
       continue;
     }
     const fatia = Math.min(VIDA_POR_CORACAO, restante);
-    coracoes[i] = fatia;
-    restante -= fatia;
+    coracoes[i] = fatia <= 1e-6 ? 0 : fatia;
+    restante = Math.max(0, restante - fatia);
   }
   return coracoes;
 }
@@ -112,7 +114,7 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
     return estado;
   }
 
-  const danoBruto = Math.max(1, Math.round(dano));
+  const danoBruto = dano;
   let valor = danoBruto;
   let vidaBonusExtra = Math.max(0, estado.vidaBonusExtra ?? 0);
   if (vidaBonusExtra > 0) {
@@ -134,7 +136,8 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
   }
 
   const vidaAntes = calcularVidaBaseSemBonus(estado);
-  const vidaDepois = Math.max(0, vidaAntes - valor);
+  const vidaDepoisRaw = Math.max(0, vidaAntes - valor);
+  const vidaDepois = vidaDepoisRaw <= 1e-6 ? 0 : vidaDepoisRaw;
   const explodido: [boolean, boolean, boolean, boolean] = [...estado.explodido];
   let seqExplosao = estado.seqExplosao;
   const novasExplosoes: EventoExplosaoCoracao[] = [];
@@ -142,7 +145,7 @@ export function aplicarDanoVida(estado: EstadoVida, dano: number, fonte = ''): E
   // Cada coração representa uma faixa de 10 pontos na ordem visual:
   // coração 3 -> (30..40], coração 2 -> (20..30], coração 1 -> (10..20], coração 0 -> (0..10]
   // Sempre que a vida restante não alcança um coração ainda vivo, ele explode.
-  let coracoesNecessarios = Math.ceil(vidaDepois / VIDA_POR_CORACAO);
+  const coracoesNecessarios = vidaDepois <= 0 ? 0 : Math.ceil((vidaDepois - 1e-6) / VIDA_POR_CORACAO);
   for (let i = TOTAL_CORACOES - 1; i >= 0; i--) {
     if (explodido[i]) continue;
     let vivosAteAqui = 0;

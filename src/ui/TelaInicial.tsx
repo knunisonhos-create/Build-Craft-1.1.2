@@ -1,10 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BookOpen,
   Compass,
   Feather,
   FolderOpen,
+  Lock,
+  MapPin,
   Play,
   Settings,
   Shuffle,
@@ -18,8 +20,16 @@ import {
   obterConfigAudio,
   type ConfigAudio,
 } from '../audio/configAudio';
+import { LISTA_BIOMAS } from '../dados/biomas';
+import {
+  BIOMA_INICIAL_LIBERADO,
+  TOTAL_SLOTS_SAVE,
+  ehBiomaDesbloqueado,
+  type IndiceSlotSave,
+} from '../jogo/savesLogica';
 import type { QualidadeGrafica } from '../tipos';
 import { RAIO_CHUNKS_MAX } from '../render/otimizacaoDinamicaLogica';
+import { ArteBiomaSvg } from './ArteBiomaSvg';
 
 import imgFlorestaTemperada from '../assets/images/bioma_floresta_temperada_v3_1797801063852.jpg';
 import imgFlorestaTropical from '../assets/images/bioma_floresta_tropical_v2_1797801030530.jpg';
@@ -27,99 +37,107 @@ import imgSavana from '../assets/images/bioma_savana_hex_1797801014639.jpg';
 import imgDeserto from '../assets/images/bioma_deserto_hex_1797801015634.jpg';
 import imgTaiga from '../assets/images/bioma_taiga_v3_1797801046164.jpg';
 import imgMontanhaRoxa from '../assets/images/bioma_montanha_roxa_v3_1797801048058.jpg';
+import imgPlanicie from '../assets/images/bioma_planicie_1798498876580.jpg';
+import imgPantano from '../assets/images/bioma_pantano_1798498877396.jpg';
+import imgFlorestaOutonal from '../assets/images/bioma_floresta_outonal_1798498877615.jpg';
+import imgFlorestaSombria from '../assets/images/bioma_floresta_sombria_1798498879397.jpg';
+import imgTerrasVulcanicas from '../assets/images/bioma_terras_vulcanicas_1798498878890.jpg';
+import imgGeleira from '../assets/images/bioma_geleira_1798498878554.jpg';
 
 const LOGO_URL = '/assets/aistudio/image__3__df43c317.jpg';
 
-export type TelaMenu = 'titulo' | 'menu' | 'novo_jogo';
+export type TelaMenu =
+  | 'titulo'
+  | 'menu'
+  | 'escolher_slot_novo'
+  | 'escolher_slot_voo'
+  | 'carregar_jogo'
+  | 'novo_jogo';
 
 export interface OpcaoBiomaInicial {
   id: string;
   indice: number;
   nome: string;
   descricao: string;
-  imagem: string;
+  imagem?: string;
   temperaturaGlobal: number;
   umidadeGlobal: number;
   corDestaque: string;
 }
 
-export const OPCAO_BIOMA_DUNAS: OpcaoBiomaInicial = {
-  id: 'dunas_deserto',
-  indice: 24,
-  nome: 'Dunas do Deserto',
-  descricao: 'Mar infinito de dunas de areia pura, calor intenso, escorpiões e vermes da areia.',
-  imagem: imgDeserto,
-  temperaturaGlobal: 0.24,
-  umidadeGlobal: -0.26,
-  corDestaque: '#ecc979',
+export interface ResumoSlotSave {
+  slot: IndiceSlotSave;
+  biomaId: string;
+  biomaNome: string;
+  seed: string;
+  dia: number;
+  biomasExploradosCount: number;
+  atualizadoEm: number;
+  modoVoo: boolean;
+}
+
+const IMAGENS_BIOMAS: Partial<Record<string, string>> = {
+  planicie: imgPlanicie,
+  floresta_temperada: imgFlorestaTemperada,
+  floresta_tropical: imgFlorestaTropical,
+  savana: imgSavana,
+  deserto: imgDeserto,
+  pantano: imgPantano,
+  taiga: imgTaiga,
+  montanha_roxa: imgMontanhaRoxa,
+  floresta_outonal: imgFlorestaOutonal,
+  geleira: imgGeleira,
+  terras_vulcanicas: imgTerrasVulcanicas,
+  floresta_sombria: imgFlorestaSombria,
 };
 
-export const BIOMAS_SELECIONAVEIS: readonly OpcaoBiomaInicial[] = [
-  OPCAO_BIOMA_DUNAS,
-  {
-    id: 'floresta_temperada',
-    indice: 0,
-    nome: 'Floresta Temperada',
-    descricao: 'Carvalhos verdes, colinas suaves e rios cristalinos.',
-    imagem: imgFlorestaTemperada,
-    temperaturaGlobal: 0.0,
-    umidadeGlobal: 0.08,
-    corDestaque: '#5eb85b',
-  },
-  {
-    id: 'floresta_tropical',
-    indice: 1,
-    nome: 'Floresta Tropical',
-    descricao: 'Selva densa, cachoeiras altas e vegetação vibrante.',
-    imagem: imgFlorestaTropical,
-    temperaturaGlobal: 0.16,
-    umidadeGlobal: 0.22,
-    corDestaque: '#2ecc71',
-  },
-  {
-    id: 'savana',
-    indice: 2,
-    nome: 'Savana',
-    descricao: 'Acácias douradas, campos abertos e chapadas baixas.',
-    imagem: imgSavana,
-    temperaturaGlobal: 0.14,
-    umidadeGlobal: -0.1,
-    corDestaque: '#e6b84c',
-  },
-  {
-    id: 'deserto',
-    indice: 3,
-    nome: 'Deserto',
-    descricao: 'Dunas extensas, mesas esculpidas e cânions áridos.',
-    imagem: imgDeserto,
-    temperaturaGlobal: 0.24,
-    umidadeGlobal: -0.26,
-    corDestaque: '#e89848',
-  },
-  {
-    id: 'taiga',
-    indice: 6,
-    nome: 'Taiga',
-    descricao: 'Pinheiros altos, ar gelado e picos nevados.',
-    imagem: imgTaiga,
-    temperaturaGlobal: -0.22,
-    umidadeGlobal: 0.04,
-    corDestaque: '#6ec6f5',
-  },
-  {
-    id: 'montanha_roxa',
-    indice: 7,
-    nome: 'Montanha Roxa',
-    descricao: 'Paredões rochosos, cristais brilhantes e grandes vales.',
-    imagem: imgMontanhaRoxa,
-    temperaturaGlobal: -0.08,
-    umidadeGlobal: 0.0,
-    corDestaque: '#b47cff',
-  },
-];
+const DESCRICOES_BIOMAS: Record<string, string> = {
+  floresta_temperada: 'Carvalhos verdes, colinas suaves e rios cristalinos.',
+  floresta_tropical: 'Selva densa, cachoeiras altas e vegetação vibrante.',
+  savana: 'Acácias douradas, campos abertos e chapadas baixas.',
+  deserto: 'Dunas extensas, mesas esculpidas e cânions áridos.',
+  planicie: 'Campos abertos, rios tranquilos e trilhas ideais para começar sua vila.',
+  pantano: 'Águas rasas, neblina baixa e ciprestes retorcidos.',
+  taiga: 'Pinheiros altos, ar gelado e picos nevados.',
+  montanha_roxa: 'Paredões rochosos, cristais brilhantes e grandes vales.',
+  costa_dunas: 'Faixa litorânea de areia dourada, coqueiros e ondas.',
+  floresta_outonal: 'Bosques dourados e alaranjados com folhas caindo ao vento.',
+  floresta_bambu: 'Corredores altos de bambu, samambaias e solo úmido.',
+  manguezal: 'Raízes expostas sobre águas calmas e flora densa.',
+  tundra: 'Planícies frias de líquen, pedras e gelo fino.',
+  geleira: 'Vastidão branca de gelo de altitude e neve acumulada.',
+  floresta_nevada: 'Pinheiros cobertos de neve sob ventos cortantes.',
+  estepe: 'Terras ventosas de capim seco e pedras soltas.',
+  chapada: 'Platôs altos de arenito, acácias e vistas amplas.',
+  canion_vermelho: 'Paredões alaranjados esculpidos, mesas e cactos.',
+  deserto_salgado: 'Planície clara de sal cristalizado e espelhos rasos.',
+  oasis_tropical: 'Lagoas frescas cercadas por palmeiras e flores tropicais.',
+  pradaria_florida: 'Colinas verdes cobertas por flores silvestres coloridas.',
+  pico_alpino: 'Cumes íngremes acima das nuvens com neve eterna.',
+  terras_vulcanicas: 'Rocha escura, encostas severas e minérios raros.',
+  floresta_sombria: 'Copas fechadas, solo negro, neblina e cipós.',
+  dunas_deserto: 'Mar infinito de dunas de areia pura sob calor intenso.',
+};
 
-function embaralharBiomas(): OpcaoBiomaInicial[] {
-  const copia = [...BIOMAS_SELECIONAVEIS];
+export const BIOMAS_SELECIONAVEIS: readonly OpcaoBiomaInicial[] = LISTA_BIOMAS.map((b) => ({
+  id: b.id,
+  indice: b.indice,
+  nome: b.nome,
+  descricao: DESCRICOES_BIOMAS[b.id] ?? 'Território selvagem pronto para exploração.',
+  imagem: IMAGENS_BIOMAS[b.id],
+  temperaturaGlobal: 0,
+  umidadeGlobal: 0,
+  corDestaque: b.corMapa,
+}));
+
+export const OPCAO_BIOMA_DUNAS: OpcaoBiomaInicial =
+  BIOMAS_SELECIONAVEIS.find((b) => b.id === 'dunas_deserto') ?? BIOMAS_SELECIONAVEIS[0];
+
+export const OPCAO_BIOMA_PLANICIE: OpcaoBiomaInicial =
+  BIOMAS_SELECIONAVEIS.find((b) => b.id === BIOMA_INICIAL_LIBERADO) ?? BIOMAS_SELECIONAVEIS[0];
+
+function embaralharLista<T>(itens: readonly T[]): T[] {
+  const copia = [...itens];
   for (let i = copia.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     const tmp = copia[i];
@@ -129,14 +147,49 @@ function embaralharBiomas(): OpcaoBiomaInicial[] {
   return copia;
 }
 
+function formatarHora(h: number): string {
+  const hh = Math.floor(((h % 24) + 24) % 24);
+  const mm = Math.floor((((h % 1) + 1) % 1) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+function formatarDataSave(ts: number): string {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      day: '2-digit',
+      month: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(new Date(ts));
+  } catch {
+    return '';
+  }
+}
+
+function ArteBiomaCard({ bioma }: { bioma: OpcaoBiomaInicial }) {
+  if (bioma.imagem) {
+    return (
+      <img
+        src={bioma.imagem}
+        alt={bioma.nome}
+        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+        draggable={false}
+      />
+    );
+  }
+  return <ArteBiomaSvg biomaId={bioma.id} corDestaque={bioma.corDestaque} />;
+}
+
 interface PropsTelaInicial {
   tela: TelaMenu;
   onMudarTela: (tela: TelaMenu) => void;
-  onEscolherBioma: (bioma: OpcaoBiomaInicial) => void;
-  onIniciarModoVoo: () => void;
-  temSave: boolean;
-  resumoSave?: string;
-  onCarregarJogo: () => void;
+  slots: ReadonlyArray<ResumoSlotSave | null>;
+  biomasDesbloqueados: ReadonlySet<string>;
+  slotSelecionadoNovo: IndiceSlotSave;
+  modoVooPendente: boolean;
+  onSelecionarSlotNovo: (slot: IndiceSlotSave, modoVoo: boolean) => void;
+  onEscolherBioma: (bioma: OpcaoBiomaInicial, slot: IndiceSlotSave, modoVoo: boolean) => void;
+  onCarregarSlot: (slot: IndiceSlotSave) => void;
   carregandoMundo: boolean;
   qualidade: QualidadeGrafica;
   onMudarQualidade: (q: QualidadeGrafica) => void;
@@ -148,20 +201,16 @@ interface PropsTelaInicial {
   onAlternarCiclo: () => void;
 }
 
-function formatarHora(h: number): string {
-  const hh = Math.floor(((h % 24) + 24) % 24);
-  const mm = Math.floor((((h % 1) + 1) % 1) * 60);
-  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
-}
-
 export function TelaInicial({
   tela,
   onMudarTela,
+  slots,
+  biomasDesbloqueados,
+  slotSelecionadoNovo,
+  modoVooPendente,
+  onSelecionarSlotNovo,
   onEscolherBioma,
-  onIniciarModoVoo,
-  temSave,
-  resumoSave,
-  onCarregarJogo,
+  onCarregarSlot,
   carregandoMundo,
   qualidade,
   onMudarQualidade,
@@ -173,17 +222,45 @@ export function TelaInicial({
   onAlternarCiclo,
 }: PropsTelaInicial) {
   const [modal, setModal] = useState<'opcoes' | 'creditos' | null>(null);
-  const [biomasSortidos, setBiomasSortidos] = useState<OpcaoBiomaInicial[]>(() => embaralharBiomas());
+  const [ordemEmbaralhada, setOrdemEmbaralhada] = useState<string[] | null>(null);
   const [configAudio, setConfigAudio] = useState<ConfigAudio>(() => obterConfigAudio());
 
   useEffect(() => inscreverConfigAudio(setConfigAudio), []);
 
-  // Re-sorteia a ordem dos 6 biomas sempre que o jogador abre "Novo Jogo"
   useEffect(() => {
     if (tela === 'novo_jogo') {
-      setBiomasSortidos(embaralharBiomas());
+      setOrdemEmbaralhada(null);
     }
   }, [tela]);
+
+  const temAlgumSave = useMemo(() => slots.some((s) => s !== null), [slots]);
+  const totalSavesOcupados = useMemo(() => slots.filter((s) => s !== null).length, [slots]);
+
+  const biomasOrdenados = useMemo(() => {
+    const liberados: OpcaoBiomaInicial[] = [];
+    const bloqueados: OpcaoBiomaInicial[] = [];
+    for (const b of BIOMAS_SELECIONAVEIS) {
+      if (ehBiomaDesbloqueado(biomasDesbloqueados, b.id)) liberados.push(b);
+      else bloqueados.push(b);
+    }
+    liberados.sort((a, b) => {
+      if (a.id === BIOMA_INICIAL_LIBERADO) return -1;
+      if (b.id === BIOMA_INICIAL_LIBERADO) return 1;
+      return a.nome.localeCompare(b.nome, 'pt-BR');
+    });
+    if (!ordemEmbaralhada) {
+      return [...liberados, ...bloqueados];
+    }
+    const posMap = new Map(ordemEmbaralhada.map((id, i) => [id, i]));
+    const ordenar = (arr: OpcaoBiomaInicial[]) =>
+      [...arr].sort((a, b) => (posMap.get(a.id) ?? 999) - (posMap.get(b.id) ?? 999));
+    return [...ordenar(liberados), ...ordenar(bloqueados)];
+  }, [biomasDesbloqueados, ordemEmbaralhada]);
+
+  const totalLiberados = useMemo(
+    () => BIOMAS_SELECIONAVEIS.filter((b) => ehBiomaDesbloqueado(biomasDesbloqueados, b.id)).length,
+    [biomasDesbloqueados],
+  );
 
   // Enter ou Espaço avança da tela inicial para o menu central
   useEffect(() => {
@@ -198,19 +275,32 @@ export function TelaInicial({
     return () => window.removeEventListener('keydown', onKey);
   }, [tela, onMudarTela]);
 
-  // Escape fecha modal ou volta do seletor de biomas
+  // Escape fecha modal ou volta à tela anterior
   useEffect(() => {
     if (tela === 'titulo') return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
       if (modal) setModal(null);
-      else if (tela === 'novo_jogo') onMudarTela('menu');
+      else if (tela === 'novo_jogo') {
+        onMudarTela(modoVooPendente ? 'escolher_slot_voo' : 'escolher_slot_novo');
+      } else if (
+        tela === 'escolher_slot_novo' ||
+        tela === 'escolher_slot_voo' ||
+        tela === 'carregar_jogo'
+      ) {
+        onMudarTela('menu');
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [tela, modal, onMudarTela]);
+  }, [tela, modal, modoVooPendente, onMudarTela]);
 
   const fundoEscurecido = tela !== 'titulo';
+  const indicesSlots: IndiceSlotSave[] = [0, 1, 2];
+  const ehTelaSlots =
+    tela === 'escolher_slot_novo' || tela === 'escolher_slot_voo' || tela === 'carregar_jogo';
+  const ehModoCarregar = tela === 'carregar_jogo';
+  const ehModoVooSlot = tela === 'escolher_slot_voo';
 
   return (
     <div className="fixed inset-0 z-40 overflow-hidden bg-[#0a2342] text-slate-100 select-none">
@@ -224,16 +314,13 @@ export function TelaInicial({
         draggable={false}
       />
 
-      {/* Scrim suave para leitura limpa dos botões sem tampar a torre */}
       {tela === 'titulo' ? (
         <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#061326]/80 via-transparent to-[#061326]/20" />
       ) : (
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07162a]/70 via-[#07162a]/50 to-[#06111f]/85" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-b from-[#07162a]/70 via-[#07162a]/50 to-[#06111f]/88" />
       )}
 
-      {/* ================================================================= */}
-      {/* TELA 1: INÍCIO COM BOTÃO PULSANTE "PRESSIONE PARA INICIAR"        */}
-      {/* ================================================================= */}
+      {/* TELA 1: INÍCIO */}
       {tela === 'titulo' && (
         <div
           className="relative flex h-full w-full cursor-pointer flex-col items-center justify-end pb-12 sm:pb-16"
@@ -245,7 +332,7 @@ export function TelaInicial({
               e.stopPropagation();
               onMudarTela('menu');
             }}
-            className="motion-safe:animate-pulse rounded-xl border-2 border-[#f4c668]/90 bg-[#1d232c]/88 px-8 py-3.5 text-base font-extrabold tracking-wider text-[#fff2cc] uppercase shadow-[0_8px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] transition hover:animate-none hover:scale-105 hover:border-[#ffe29b] hover:bg-[#2a313d] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4c668] sm:px-10 sm:py-4 sm:text-lg"
+            className="rounded-xl border-2 border-[#f4c668]/90 bg-[#1d232c]/88 px-8 py-3.5 text-base font-extrabold tracking-wider text-[#fff2cc] uppercase shadow-[0_8px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] transition hover:scale-105 hover:border-[#ffe29b] hover:bg-[#2a313d] active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-[#f4c668] sm:px-10 sm:py-4 sm:text-lg"
           >
             Pressione para iniciar
           </button>
@@ -255,9 +342,7 @@ export function TelaInicial({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TELA 2: MENU CENTRAL                                              */}
-      {/* ================================================================= */}
+      {/* TELA 2: MENU CENTRAL */}
       {tela === 'menu' && (
         <div className="relative flex h-full w-full items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl border-2 border-[#94a3b8]/35 bg-[#18202b]/94 p-6 shadow-[0_24px_64px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)] sm:p-7">
@@ -271,13 +356,16 @@ export function TelaInicial({
               <h1 className="text-2xl font-black tracking-tight text-white">
                 Menu Principal
               </h1>
+              <p className="mt-1.5 text-xs text-slate-300/85">
+                {totalLiberados} / {BIOMAS_SELECIONAVEIS.length} biomas desbloqueados
+              </p>
             </div>
 
             <nav className="flex flex-col gap-3" aria-label="Menu principal do jogo">
               <button
                 type="button"
                 disabled={carregandoMundo}
-                onClick={() => onEscolherBioma(OPCAO_BIOMA_DUNAS)}
+                onClick={() => onMudarTela('escolher_slot_novo')}
                 className="flex w-full items-center justify-center gap-2.5 rounded-xl border-2 border-[#f4c668]/80 bg-gradient-to-b from-[#d98a2b] to-[#a85f18] px-5 py-3.5 text-sm font-extrabold tracking-wide text-white uppercase shadow-[0_4px_14px_rgba(0,0,0,0.35),inset_0_1px_0_rgba(255,235,180,0.35)] transition hover:brightness-110 active:translate-y-[1px] disabled:opacity-50"
               >
                 <Play className="h-4 w-4 fill-current" />
@@ -287,7 +375,7 @@ export function TelaInicial({
               <button
                 type="button"
                 disabled={carregandoMundo}
-                onClick={onIniciarModoVoo}
+                onClick={() => onMudarTela('escolher_slot_voo')}
                 className="flex w-full flex-col items-center justify-center rounded-xl border-2 border-sky-300/60 bg-gradient-to-b from-sky-700/90 to-sky-900/95 px-5 py-2.5 text-sm font-extrabold tracking-wide text-sky-50 uppercase shadow-[0_4px_14px_rgba(0,0,0,0.35)] transition hover:border-sky-200 hover:brightness-110 active:translate-y-[1px] disabled:opacity-50"
               >
                 <span className="flex items-center gap-2">
@@ -301,19 +389,19 @@ export function TelaInicial({
 
               <button
                 type="button"
-                disabled={!temSave || carregandoMundo}
-                onClick={onCarregarJogo}
+                disabled={!temAlgumSave || carregandoMundo}
+                onClick={() => onMudarTela('carregar_jogo')}
                 className="flex w-full flex-col items-center justify-center rounded-xl border border-slate-400/25 bg-[#232e3d] px-5 py-3 text-sm font-bold tracking-wide text-slate-100 uppercase transition hover:border-[#f4c668]/50 hover:bg-[#2c3a4d] disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <span className="flex items-center gap-2">
                   <FolderOpen className="h-4 w-4 text-[#f4c668]" />
                   Carregar Jogo
                 </span>
-                {temSave && resumoSave && (
-                  <span className="mt-0.5 text-[11px] font-medium tracking-normal text-slate-300 normal-case">
-                    {resumoSave}
-                  </span>
-                )}
+                <span className="mt-0.5 text-[11px] font-medium tracking-normal text-slate-300 normal-case">
+                  {temAlgumSave
+                    ? `${totalSavesOcupados} de ${TOTAL_SLOTS_SAVE} slots ocupados`
+                    : 'Nenhum jogo salvo'}
+                </span>
               </button>
 
               <button
@@ -338,25 +426,180 @@ export function TelaInicial({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* TELA 3: ESCOLHA ENTRE OS 6 BIOMAS SORTIDOS                        */}
-      {/* ================================================================= */}
-      {tela === 'novo_jogo' && (
+      {/* TELA 3: SELEÇÃO DE 1 DOS 3 SLOTS DE SAVE */}
+      {ehTelaSlots && (
         <div className="relative flex h-full w-full flex-col overflow-y-auto px-4 py-6 sm:px-8 sm:py-8">
-          <div className="mx-auto flex w-full max-w-5xl flex-1 flex-col justify-center">
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-center">
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-2xl font-black tracking-tight text-white drop-shadow sm:text-3xl">
+                  {ehModoCarregar
+                    ? 'Carregar Jogo'
+                    : ehModoVooSlot
+                      ? 'Escolha o Slot · Modo Voo'
+                      : 'Escolha o Slot de Save'}
+                </h2>
+                <p className="mt-1 text-sm text-slate-200/85">
+                  {ehModoCarregar
+                    ? 'Selecione um dos 3 slots salvos para continuar sua jornada.'
+                    : 'Ao substituir um slot ocupado, os biomas explorados do save antigo são preservados permanentemente.'}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => onMudarTela('menu')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300/25 bg-[#1b2533]/92 px-3.5 py-2 text-xs font-bold tracking-wide text-slate-100 uppercase transition hover:border-slate-300/50 hover:bg-[#263448] whitespace-nowrap"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" />
+                Voltar
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              {indicesSlots.map((slotIdx) => {
+                const resumo = slots[slotIdx] ?? null;
+                const biomaInfo = resumo
+                  ? BIOMAS_SELECIONAVEIS.find((b) => b.id === resumo.biomaId)
+                  : undefined;
+                const desabilitado = carregandoMundo || (ehModoCarregar && !resumo);
+
+                return (
+                  <button
+                    key={slotIdx}
+                    type="button"
+                    disabled={desabilitado}
+                    onClick={() => {
+                      if (ehModoCarregar) {
+                        onCarregarSlot(slotIdx);
+                      } else {
+                        onSelecionarSlotNovo(slotIdx, ehModoVooSlot);
+                      }
+                    }}
+                    className={`group flex flex-col overflow-hidden rounded-2xl border-2 text-left shadow-[0_14px_34px_rgba(0,0,0,0.48)] transition duration-200 ${
+                      desabilitado
+                        ? 'cursor-not-allowed border-slate-600/25 bg-[#131a24]/75 opacity-55'
+                        : 'border-slate-300/25 bg-[#161f2c]/95 hover:-translate-y-1 hover:border-[#f4c668]'
+                    }`}
+                  >
+                    <div className="relative aspect-[16/10] w-full overflow-hidden bg-[#0c1522]">
+                      {biomaInfo ? (
+                        <ArteBiomaCard bioma={biomaInfo} />
+                      ) : (
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-gradient-to-b from-[#162233] to-[#0e1724] text-slate-400">
+                          <FolderOpen className="h-8 w-8 opacity-45" />
+                          <span className="text-xs font-semibold tracking-wider uppercase opacity-75">
+                            Slot Vazio
+                          </span>
+                        </div>
+                      )}
+                      <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#161f2c] via-[#161f2c]/55 to-transparent" />
+                      <span className="absolute left-3 top-3 rounded-md border border-white/15 bg-[#0f1724]/85 px-2.5 py-1 text-[11px] font-extrabold tracking-wider text-[#f4c668] uppercase">
+                        Slot {slotIdx + 1}
+                      </span>
+                      {resumo?.modoVoo && (
+                        <span className="absolute right-3 top-3 rounded-md border border-sky-300/40 bg-sky-950/85 px-2 py-0.5 text-[10px] font-bold text-sky-200 uppercase">
+                          Voo
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-1 flex-col justify-between p-4">
+                      {resumo ? (
+                        <>
+                          <div>
+                            <h3 className="text-base font-extrabold tracking-tight text-white group-hover:text-[#ffd980]">
+                              {resumo.biomaNome}
+                            </h3>
+                            <p className="mt-1 font-mono text-[11px] text-slate-300/85">
+                              Semente: {resumo.seed}
+                            </p>
+                          </div>
+
+                          <div className="mt-4 space-y-1.5 border-t border-slate-500/20 pt-3 text-[11px] text-slate-300">
+                            <div className="flex items-center justify-between">
+                              <span>Dia</span>
+                              <span className="font-mono font-bold text-slate-100 tabular-nums">
+                                {resumo.dia}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Biomas explorados</span>
+                              <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                                {resumo.biomasExploradosCount}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Salvo em</span>
+                              <span className="font-mono text-slate-400 tabular-nums">
+                                {formatarDataSave(resumo.atualizadoEm)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {!ehModoCarregar && (
+                            <p className="mt-3 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] font-medium text-amber-200">
+                              Substituir slot (biomas explorados serão mantidos)
+                            </p>
+                          )}
+                        </>
+                      ) : (
+                        <div className="flex flex-1 flex-col justify-between">
+                          <div>
+                            <h3 className="text-base font-bold text-slate-200">
+                              {ehModoCarregar ? 'Nenhum save' : 'Criar novo save'}
+                            </h3>
+                            <p className="mt-1 text-xs text-slate-400">
+                              {ehModoCarregar
+                                ? 'Este slot ainda não possui progresso.'
+                                : 'Escolha um bioma desbloqueado para iniciar na Vila.'}
+                            </p>
+                          </div>
+                          {!ehModoCarregar && (
+                            <span className="mt-4 inline-flex items-center gap-1.5 text-xs font-bold text-[#f4c668]">
+                              <Play className="h-3.5 w-3.5 fill-current" />
+                              Usar Slot {slotIdx + 1}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TELA 4: ESCOLHA ENTRE TODOS OS 25 BIOMAS */}
+      {tela === 'novo_jogo' && (
+        <div className="relative flex h-full w-full flex-col overflow-hidden px-4 py-5 sm:px-8 sm:py-6">
+          <div className="mx-auto flex h-full w-full max-w-6xl flex-col">
+            <div className="mb-4 flex shrink-0 flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-2xl font-black tracking-tight text-white drop-shadow sm:text-3xl">
                   Escolha seu Bioma Inicial
                 </h2>
-                <p className="mt-1 text-sm text-slate-200/85">
-                  O novo mundo será gerado com você começando diretamente no bioma selecionado.
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-200/85 sm:text-sm">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-[#ffd980]">
+                    <MapPin className="h-3.5 w-3.5" />
+                    Slot {slotSelecionadoNovo + 1}
+                    {modoVooPendente ? ' · Modo Voo' : ''}
+                  </span>
+                  <span>
+                    {totalLiberados} / {BIOMAS_SELECIONAVEIS.length} biomas desbloqueados
+                  </span>
+                  <span className="text-slate-300/75">
+                    Explore outros biomas no mundo para liberá-los permanentemente.
+                  </span>
                 </p>
               </div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => setBiomasSortidos(embaralharBiomas())}
+                  onClick={() =>
+                    setOrdemEmbaralhada(embaralharLista(BIOMAS_SELECIONAVEIS.map((b) => b.id)))
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300/25 bg-[#1b2533]/92 px-3.5 py-2 text-xs font-bold tracking-wide text-slate-100 uppercase transition hover:border-[#f4c668]/60 hover:bg-[#263448] whitespace-nowrap"
                 >
                   <Shuffle className="h-3.5 w-3.5 text-[#f4c668]" />
@@ -364,7 +607,9 @@ export function TelaInicial({
                 </button>
                 <button
                   type="button"
-                  onClick={() => onMudarTela('menu')}
+                  onClick={() =>
+                    onMudarTela(modoVooPendente ? 'escolher_slot_voo' : 'escolher_slot_novo')
+                  }
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300/25 bg-[#1b2533]/92 px-3.5 py-2 text-xs font-bold tracking-wide text-slate-100 uppercase transition hover:border-slate-300/50 hover:bg-[#263448] whitespace-nowrap"
                 >
                   <ArrowLeft className="h-3.5 w-3.5" />
@@ -373,47 +618,74 @@ export function TelaInicial({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-              {biomasSortidos.map((bioma) => (
-                <button
-                  key={bioma.id}
-                  type="button"
-                  disabled={carregandoMundo}
-                  onClick={() => onEscolherBioma(bioma)}
-                  className="group relative flex flex-col overflow-hidden rounded-xl border-2 border-slate-200/20 bg-[#151d28] text-left shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition duration-200 hover:-translate-y-1 hover:border-[#f4c668] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4c668] disabled:cursor-wait disabled:opacity-60"
-                >
-                  <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#0e1929]">
-                    <img
-                      src={bioma.imagem}
-                      alt={bioma.nome}
-                      className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
-                      draggable={false}
-                    />
-                    <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#101822] via-[#101822]/55 to-transparent" />
-                    <span
-                      className="absolute left-3 bottom-2.5 h-1.5 w-8 rounded-full shadow"
-                      style={{ backgroundColor: bioma.corDestaque }}
-                      aria-hidden="true"
-                    />
-                  </div>
-                  <div className="px-4 py-3">
-                    <h3 className="text-base font-extrabold tracking-tight text-white group-hover:text-[#ffd980]">
-                      {bioma.nome}
-                    </h3>
-                    <p className="mt-0.5 text-xs leading-relaxed text-slate-300/90">
-                      {bioma.descricao}
-                    </p>
-                  </div>
-                </button>
-              ))}
+            <div className="scroll-fino min-h-0 flex-1 overflow-y-auto pr-1 pb-6">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+                {biomasOrdenados.map((bioma) => {
+                  const liberado = ehBiomaDesbloqueado(biomasDesbloqueados, bioma.id);
+                  return (
+                    <button
+                      key={bioma.id}
+                      type="button"
+                      disabled={carregandoMundo || !liberado}
+                      onClick={() => {
+                        if (!liberado) return;
+                        onEscolherBioma(bioma, slotSelecionadoNovo, modoVooPendente);
+                      }}
+                      className={`group relative flex flex-col overflow-hidden rounded-xl border-2 text-left shadow-[0_12px_28px_rgba(0,0,0,0.45)] transition duration-200 ${
+                        liberado
+                          ? 'border-slate-200/25 bg-[#151d28] hover:-translate-y-1 hover:border-[#f4c668] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#f4c668] disabled:cursor-wait disabled:opacity-60'
+                          : 'cursor-not-allowed border-slate-700/40 bg-[#111720]/90 opacity-80'
+                      }`}
+                    >
+                      <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#0e1929]">
+                        <div
+                          className={`h-full w-full transition duration-300 ${
+                            liberado ? '' : 'grayscale-[0.75] brightness-[0.42]'
+                          }`}
+                        >
+                          <ArteBiomaCard bioma={bioma} />
+                        </div>
+                        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-20 bg-gradient-to-t from-[#101822] via-[#101822]/55 to-transparent" />
+                        <span
+                          className="absolute bottom-2.5 left-3 h-1.5 w-8 rounded-full shadow"
+                          style={{ backgroundColor: bioma.corDestaque }}
+                          aria-hidden="true"
+                        />
+                        {!liberado && (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-[#090f17]/45 px-3 text-center">
+                            <span className="flex h-10 w-10 items-center justify-center rounded-full border border-slate-300/30 bg-[#111924]/90 text-slate-200 shadow-lg">
+                              <Lock className="h-5 w-5" />
+                            </span>
+                            <span className="rounded bg-[#0f1724]/85 px-2 py-0.5 text-[10px] font-bold tracking-wider text-slate-200 uppercase">
+                              Bloqueado
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                      <div className="px-3.5 py-2.5">
+                        <h3
+                          className={`text-sm font-extrabold tracking-tight ${
+                            liberado ? 'text-white group-hover:text-[#ffd980]' : 'text-slate-300'
+                          }`}
+                        >
+                          {bioma.nome}
+                        </h3>
+                        <p className="mt-0.5 line-clamp-2 text-[11px] leading-relaxed text-slate-300/85">
+                          {liberado
+                            ? bioma.descricao
+                            : 'Explore este bioma em uma partida para desbloqueá-lo.'}
+                        </p>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </div>
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* MODAL: OPÇÕES                                                     */}
-      {/* ================================================================= */}
+      {/* MODAL: OPÇÕES */}
       {modal === 'opcoes' && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#06111f]/75 p-4"
@@ -593,9 +865,7 @@ export function TelaInicial({
         </div>
       )}
 
-      {/* ================================================================= */}
-      {/* MODAL: CRÉDITOS                                                   */}
-      {/* ================================================================= */}
+      {/* MODAL: CRÉDITOS */}
       {modal === 'creditos' && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-[#06111f]/75 p-4"

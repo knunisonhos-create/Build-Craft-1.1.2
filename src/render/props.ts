@@ -604,41 +604,41 @@ function criarBibliotecaModelos(): Record<TipoProp, ModeloProp> {
     arvore_sombria: {
       ehPequeno: false,
       rigido: unir([
-        prepararPeca(cylHex, '#2c221f', [0, 3.75, 0], [0, 0, 0], [1.0, 7.5, 1.0], 0.60),
-        prepararPeca(cyl5, '#241c19', [0.54, 0.55, 0.24], [0, 0, -0.62], [0.26, 1.25, 0.26], 0.56),
-        prepararPeca(cyl5, '#241c19', [-0.52, 0.55, -0.26], [0.35, 0, 0.58], [0.24, 1.20, 0.24], 0.56),
-        prepararPeca(cyl5, '#241c19', [0.06, 0.50, -0.52], [-0.55, 0, 0.10], [0.22, 1.15, 0.22], 0.56),
-        prepararPeca(cyl5, '#2b211d', [0.95, 7.25, 0.42], [0.2, 0, -0.78], [0.24, 2.05, 0.24], 0.70),
-        prepararPeca(cyl5, '#2b211d', [-0.92, 7.15, -0.36], [-0.2, 0, 0.74], [0.24, 1.95, 0.24], 0.70),
-        prepararPeca(cyl5, '#2b211d', [0.10, 7.10, 0.96], [0.76, 0, 0.1], [0.22, 1.85, 0.22], 0.70),
+        prepararPeca(cylHex, '#5c463d', [0, 3.75, 0], [0, 0, 0], [1.0, 7.5, 1.0], 0.64),
+        prepararPeca(cyl5, '#4f3c34', [0.54, 0.55, 0.24], [0, 0, -0.62], [0.26, 1.25, 0.26], 0.60),
+        prepararPeca(cyl5, '#4f3c34', [-0.52, 0.55, -0.26], [0.35, 0, 0.58], [0.24, 1.20, 0.24], 0.60),
+        prepararPeca(cyl5, '#4f3c34', [0.06, 0.50, -0.52], [-0.55, 0, 0.10], [0.22, 1.15, 0.22], 0.60),
+        prepararPeca(cyl5, '#59443b', [0.95, 7.25, 0.42], [0.2, 0, -0.78], [0.24, 2.05, 0.24], 0.72),
+        prepararPeca(cyl5, '#59443b', [-0.92, 7.15, -0.36], [-0.2, 0, 0.74], [0.24, 1.95, 0.24], 0.72),
+        prepararPeca(cyl5, '#59443b', [0.10, 7.10, 0.96], [0.76, 0, 0.1], [0.22, 1.85, 0.22], 0.72),
       ]),
       folhagem: unir([
         // Copa alta, larga e densamente fechada para sombrear a Floresta Sombria
-        prepararPeca(ico1, '#ffffff', [0, 8.25, 0], [0, 0.3, 0], [2.85, 1.72, 2.85], 0.54),
-        prepararPeca(ico0, '#ebf2ec', [1.85, 7.65, 0.85], [0.2, 0.8, 0], [1.82, 1.25, 1.82], 0.52),
-        prepararPeca(ico0, '#e4ede6', [-1.82, 7.72, -0.78], [0, 1.5, 0.2], [1.88, 1.28, 1.88], 0.52),
-        prepararPeca(ico0, '#e9f0ea', [0.45, 7.68, -1.85], [0.25, 2.2, 0], [1.75, 1.22, 1.75], 0.54),
-        prepararPeca(ico0, '#ecf3ed', [-0.52, 7.62, 1.82], [-0.2, 0.4, 0], [1.72, 1.20, 1.72], 0.54),
-        prepararPeca(ico0, '#f5faf5', [0.05, 9.62, -0.10], [0, 1.1, 0], [1.78, 1.18, 1.78], 0.72),
+        prepararPeca(ico1, '#ffffff', [0, 8.25, 0], [0, 0.3, 0], [2.85, 1.72, 2.85], 0.62),
+        prepararPeca(ico0, '#ebf2ec', [1.85, 7.65, 0.85], [0.2, 0.8, 0], [1.82, 1.25, 1.82], 0.60),
+        prepararPeca(ico0, '#e4ede6', [-1.82, 7.72, -0.78], [0, 1.5, 0.2], [1.88, 1.28, 1.88], 0.60),
+        prepararPeca(ico0, '#e9f0ea', [0.45, 7.68, -1.85], [0.25, 2.2, 0], [1.75, 1.22, 1.75], 0.62),
+        prepararPeca(ico0, '#ecf3ed', [-0.52, 7.62, 1.82], [-0.2, 0.4, 0], [1.72, 1.20, 1.72], 0.62),
+        prepararPeca(ico0, '#f5faf5', [0.05, 9.62, -0.10], [0, 1.1, 0], [1.78, 1.18, 1.78], 0.78),
       ]),
     },
 
     arvore_sombria_cipo: {
       ehPequeno: false,
       rigido: unir([
-        prepararPeca(cylHex, '#291f1d', [0, 3.85, 0], [0, 0, 0], [1.0, 7.7, 1.0], 0.60),
-        prepararPeca(cyl5, '#221a18', [0.56, 0.55, 0.22], [0, 0, -0.60], [0.26, 1.28, 0.26], 0.56),
-        prepararPeca(cyl5, '#221a18', [-0.52, 0.55, -0.24], [0.35, 0, 0.58], [0.24, 1.20, 0.24], 0.56),
-        prepararPeca(cyl5, '#291f1d', [0.98, 7.35, 0.36], [0.22, 0, -0.78], [0.24, 2.15, 0.24], 0.70),
-        prepararPeca(cyl5, '#291f1d', [-0.96, 7.25, -0.34], [-0.22, 0, 0.76], [0.24, 2.05, 0.24], 0.70),
+        prepararPeca(cylHex, '#58433a', [0, 3.85, 0], [0, 0, 0], [1.0, 7.7, 1.0], 0.64),
+        prepararPeca(cyl5, '#4c3a32', [0.56, 0.55, 0.22], [0, 0, -0.60], [0.26, 1.28, 0.26], 0.60),
+        prepararPeca(cyl5, '#4c3a32', [-0.52, 0.55, -0.24], [0.35, 0, 0.58], [0.24, 1.20, 0.24], 0.60),
+        prepararPeca(cyl5, '#58433a', [0.98, 7.35, 0.36], [0.22, 0, -0.78], [0.24, 2.15, 0.24], 0.72),
+        prepararPeca(cyl5, '#58433a', [-0.96, 7.25, -0.34], [-0.22, 0, 0.76], [0.24, 2.05, 0.24], 0.72),
       ]),
       folhagem: unir([
-        prepararPeca(ico1, '#ffffff', [0, 8.40, 0], [0, 0.2, 0], [2.95, 1.75, 2.95], 0.54),
-        prepararPeca(ico0, '#e8f0e9', [1.92, 7.75, 0.78], [0.15, 0.9, 0], [1.85, 1.28, 1.85], 0.52),
-        prepararPeca(ico0, '#e2ece4', [-1.88, 7.82, -0.72], [0, 1.6, 0.15], [1.90, 1.30, 1.90], 0.52),
-        prepararPeca(ico0, '#e6efe8', [0.38, 7.76, -1.90], [0.2, 2.4, 0], [1.78, 1.24, 1.78], 0.54),
-        prepararPeca(ico0, '#ebf2ec', [-0.46, 7.72, 1.88], [-0.2, 0.5, 0], [1.76, 1.22, 1.76], 0.54),
-        prepararPeca(ico0, '#f4f9f4', [0, 9.75, 0], [0, 1.3, 0], [1.82, 1.20, 1.82], 0.72),
+        prepararPeca(ico1, '#ffffff', [0, 8.40, 0], [0, 0.2, 0], [2.95, 1.75, 2.95], 0.62),
+        prepararPeca(ico0, '#e8f0e9', [1.92, 7.75, 0.78], [0.15, 0.9, 0], [1.85, 1.28, 1.85], 0.60),
+        prepararPeca(ico0, '#e2ece4', [-1.88, 7.82, -0.72], [0, 1.6, 0.15], [1.90, 1.30, 1.90], 0.60),
+        prepararPeca(ico0, '#e6efe8', [0.38, 7.76, -1.90], [0.2, 2.4, 0], [1.78, 1.24, 1.78], 0.62),
+        prepararPeca(ico0, '#ebf2ec', [-0.46, 7.72, 1.88], [-0.2, 0.5, 0], [1.76, 1.22, 1.76], 0.62),
+        prepararPeca(ico0, '#f4f9f4', [0, 9.75, 0], [0, 1.3, 0], [1.82, 1.20, 1.82], 0.78),
         // Cipós caindo das bordas da copa fechada
         prepararPeca(cyl5, '#a8c29a', [2.15, 5.20, 0.85], [0.03, 0, -0.02], [0.075, 3.60, 0.075], 0.56),
         prepararPeca(cyl5, '#9ab58d', [2.42, 4.75, -0.52], [-0.02, 0.5, 0.03], [0.068, 4.10, 0.068], 0.52),
@@ -1790,7 +1790,7 @@ function aplicarCorBaseVerticalProxy(geo: THREE.BufferGeometry, minY: number, ma
 const _corTroncoPadrao = new THREE.Color('#644630');
 const _corTroncoBetula = new THREE.Color('#d8d2c6');
 const _corTroncoPinheiro = new THREE.Color('#533927');
-const _corTroncoSombrio = new THREE.Color('#2c221f');
+const _corTroncoSombrio = new THREE.Color('#5a453c');
 const _corTroncoBambu = new THREE.Color('#689444');
 const _corRochaCinza = new THREE.Color('#9ea4ae');
 const _corCristalSombrioProxy = new THREE.Color('#9333ea');

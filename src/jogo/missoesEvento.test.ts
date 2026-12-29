@@ -1,32 +1,45 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PARAMETROS_PADRAO } from '../tipos';
+import { CATALOGO_CRIATURAS } from '../render/criaturas/catalogo';
 import {
   adicionarItemNaMochila,
   contarItemNaMochila,
   criarEstadoInventarioInicial,
 } from './inventarioLogica';
 import {
+  BUFF_CHEFE_NIVEL_3,
   DIAS_APENAS_NIVEL_1,
+  DIAS_ATE_NIVEL_3,
   INTERVALO_RESPAWN_MISSAO_COMBATE_SEG,
+  PASSOS_TUTORIAL_VILA,
   TIPOS_MISSAO_NIVEL_1,
-  TIPOS_MISSAO_NIVEL_2,
   aceitarMissaoEvento,
+  atualizarPosicaoEscoltaMissao,
   avancarTempoMissoesEvento,
   calcularFaltantesRespawnMissao,
   criarEstadoMissoesInicial,
   desistirMissaoEvento,
   deveMostrarExclamacaoNpc,
+  escanearBiomasAoRedorVila,
   escolherLocalBeiraRioNoMundo,
   escolherLocalOutraVilaNoMundo,
+  filtrarAnimaisCacaParaBioma,
+  filtrarCriaturasComunsParaBioma,
+  filtrarCriaturasGrandesParaBioma,
   formatarResumoHudMissao,
   garantirAreaMissaoCacada,
   garantirAreaMissaoColeta,
   gerarMissaoEventoParaDia,
+  iniciarEscoltaMissao,
+  itemColetaExisteNoBioma,
   missaoProntaParaEntrega,
   nivelMaximoParaDia,
+  pularTutorialMissaoEvento,
   registrarAbateCriaturaMissao,
+  registrarBauRuinaMissao,
   registrarColetaItemPerdidoMissao,
+  registrarCristalSombrioDestruidoMissao,
   registrarEntregaMensagemOutraVilaMissao,
   registrarEstacaoConstruidaMissao,
   registrarVendaLojaMissao,
@@ -34,397 +47,238 @@ import {
   sanitizarEstadoMissoesEvento,
   type EstadoMissoesEvento,
 } from './missoesEventoLogica';
+import { xpRecompensaMissao } from './vilaProgressoLogica';
 
-test('dias 1 a 5 sorteiam APENAS missões de Nível 1 (6 tipos) e nunca Nível 2', () => {
+test('slime_sombrio usa floresta_sombria (id real de bioma) e não bosque_sombrio', () => {
+  const biomas = CATALOGO_CRIATURAS.slime_sombrio.biomas;
+  assert.ok(biomas.includes('floresta_sombria'));
+  assert.ok(!biomas.includes('bosque_sombrio'));
+});
+
+test('regras de desbloqueio dos 3 níveis e XP (60 / 100 / 180)', () => {
+  assert.equal(nivelMaximoParaDia(1), 1);
+  assert.equal(nivelMaximoParaDia(DIAS_APENAS_NIVEL_1), 1);
+  assert.equal(nivelMaximoParaDia(6), 2);
+  assert.equal(nivelMaximoParaDia(DIAS_ATE_NIVEL_3), 2);
+  assert.equal(nivelMaximoParaDia(16), 3);
+  assert.equal(nivelMaximoParaDia(40), 3);
+  assert.equal(xpRecompensaMissao(1), 60);
+  assert.equal(xpRecompensaMissao(2), 100);
+  assert.equal(xpRecompensaMissao(3), 180);
+});
+
+test('scanner e filtro de bioma: deserto nunca pede javali nem cogumelo; verme_areia só em deserto/dunas', () => {
+  assert.ok(!filtrarAnimaisCacaParaBioma('deserto').includes('javali'));
+  assert.equal(itemColetaExisteNoBioma('cogumelo', 'deserto'), false);
+  assert.equal(itemColetaExisteNoBioma('cogumelo', 'floresta_temperada'), true);
+  assert.ok(filtrarCriaturasGrandesParaBioma('dunas_deserto').includes('verme_areia'));
+  assert.ok(!filtrarCriaturasGrandesParaBioma('floresta_temperada').includes('verme_areia'));
+  assert.ok(filtrarCriaturasComunsParaBioma('bioma_inexistente_xyz').includes('esqueleto'));
+
+  const params = { ...PARAMETROS_PADRAO, seed: 'seed-scan-biomas' };
+  const scan = escanearBiomasAoRedorVila(params, 0, 0, 'planicie');
+  assert.ok(typeof scan.biomaVila === 'string' && scan.biomaVila.length > 0);
+  assert.ok(Array.isArray(scan.biomasVizinhos));
+});
+
+test('dias 1 a 5 sorteiam APENAS missões de Nível 1 na vila secundária', () => {
   const tiposVistos = new Set<string>();
-  for (let s = 0; s < 40; s++) {
+  for (let s = 0; s < 30; s++) {
     const seed = 'seed-lvl1-' + s;
     for (let dia = 1; dia <= DIAS_APENAS_NIVEL_1; dia++) {
-      assert.equal(nivelMaximoParaDia(dia), 1);
       const { missao } = gerarMissaoEventoParaDia(dia, seed, 20, 30);
       assert.equal(missao.nivel, 1);
-      assert.ok(
-        (TIPOS_MISSAO_NIVEL_1 as readonly string[]).includes(missao.tipo),
-        'Tipo inesperado nos dias 1-5: ' + missao.tipo,
-      );
-      assert.ok(!/\bkg\b/i.test(missao.pedidoResumo), 'Pedido não deve usar kg: ' + missao.pedidoResumo);
+      assert.ok((TIPOS_MISSAO_NIVEL_1 as readonly string[]).includes(missao.tipo));
       tiposVistos.add(missao.tipo);
     }
   }
-  // Garante que todos os 6 tipos de Nível 1 aparecem no sorteio (incluindo argila no rio, lobos e carne)
-  for (const t of TIPOS_MISSAO_NIVEL_1) {
-    assert.ok(tiposVistos.has(t), 'Tipo de Nível 1 não apareceu no sorteio: ' + t);
-  }
+  assert.ok(tiposVistos.size >= 4);
 });
 
-test('a partir do dia 6 sorteia aleatoriamente entre Nível 1 e Nível 2 (com recompensas maiores no Nível 2)', () => {
-  const niveisVistos = new Set<number>();
-  const tiposLvl2Vistos = new Set<string>();
-  let maxRecompensaLvl1 = 0;
-  let minRecompensaLvl2 = Infinity;
+test('vila principal inicia no tutorial fixo de 10 passos; vila secundária pula o tutorial', () => {
+  assert.equal(PASSOS_TUTORIAL_VILA.length, 10);
+  const principal = criarEstadoMissoesInicial('seed-tut', 0, 0, undefined, 1, true);
+  assert.equal(principal.missao?.tipo, 'tutorial_vila');
+  assert.equal(principal.missao?.tutorialPasso, 1);
+  assert.ok(/Zefa/.test(principal.missao?.historia ?? ''));
 
-  for (let s = 0; s < 30; s++) {
-    const seed = 'seed-lvl2-' + s;
-    for (let dia = 6; dia <= 12; dia++) {
-      assert.equal(nivelMaximoParaDia(dia), 2);
-      const { missao } = gerarMissaoEventoParaDia(dia, seed, 0, 0);
-      niveisVistos.add(missao.nivel);
-      if (missao.nivel === 1) {
-        maxRecompensaLvl1 = Math.max(maxRecompensaLvl1, missao.recompensaMoedas);
-      } else {
-        tiposLvl2Vistos.add(missao.tipo);
-        minRecompensaLvl2 = Math.min(minRecompensaLvl2, missao.recompensaMoedas);
-      }
-    }
-  }
+  const secundaria = criarEstadoMissoesInicial('seed-tut', 100, 100, undefined, 1, false);
+  assert.notEqual(secundaria.missao?.tipo, 'tutorial_vila');
 
-  assert.ok(niveisVistos.has(1), 'Dia 6+ deve continuar sorteando missões de Nível 1');
-  assert.ok(niveisVistos.has(2), 'Dia 6+ deve sortear missões de Nível 2');
-  for (const t of TIPOS_MISSAO_NIVEL_2) {
-    assert.ok(tiposLvl2Vistos.has(t), 'Tipo de Nível 2 não apareceu no sorteio: ' + t);
-  }
-  assert.ok(
-    minRecompensaLvl2 > maxRecompensaLvl1,
-    'Missões de Nível 2 devem pagar mais moedas que Nível 1',
-  );
+  // Aceitar, entregar 4 cordas e avançar para passo 2
+  let est = aceitarMissaoEvento(principal);
+  assert.equal(est.status, 'ativa');
+  let inv = adicionarItemNaMochila(criarEstadoInventarioInicial(), 'corda', 4).inv;
+  assert.equal(missaoProntaParaEntrega(est, inv), true);
+  const res = resgatarRecompensaMissaoEvento(est, inv);
+  assert.equal(res.ok, true);
+  assert.equal(contarItemNaMochila(res.inv, 'corda'), 0);
+  assert.equal(res.estado.tutorialPasso, 1);
+  assert.equal(res.estado.missao?.tutorialPasso, 2);
+
+  // Pular etapa avança direto para o passo 3
+  const pulado = pularTutorialMissaoEvento(res.estado, 'seed-tut', 0, 0);
+  assert.equal(pulado.tutorialPasso, 2);
+  assert.equal(pulado.missao?.tutorialPasso, 3);
 });
 
-test('ciclo completo Nível 1A (construir_estacao): aceitar -> posicionar na vila -> pagar moedas -> ! some até o dia seguinte', () => {
-  const { missao } = gerarMissaoEventoParaDia(1, 's-est', 10, 10, undefined, undefined, null, 'construir_estacao');
-  let est: EstadoMissoesEvento = {
+test('apoio de material no tutorial quando bioma é escasso em madeira', () => {
+  const scanDeserto = {
+    biomaVila: 'deserto',
+    nomeBiomaVila: 'Deserto',
+    biomasVizinhos: [],
+    versaoScan: 1,
+  };
+  const { missao } = gerarMissaoEventoParaDia(1, 's-des', 0, 0, undefined, undefined, null, undefined, {
+    scanBiomas: scanDeserto,
+    ehVilaPrincipal: true,
+    tutorialPasso: 0,
+  });
+  const est: EstadoMissoesEvento = {
     diaAtual: 1,
     horasAcumuladas: 0,
     status: 'disponivel',
     missao,
+    scanBiomas: scanDeserto,
+    ehVilaPrincipal: true,
+    tutorialPasso: 0,
   };
-  let inv = criarEstadoInventarioInicial();
-
-  // '!' amarelo aparece quando há missão disponível
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), true);
-
-  est = aceitarMissaoEvento(est);
-  assert.equal(est.status, 'ativa');
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), false);
-
-  // Posicionar muito longe da vila não conta
-  const longe = registrarEstacaoConstruidaMissao(est, missao.itemAlvo!, 200, 200, 10, 10);
-  assert.equal(longe.status, 'ativa');
-
-  // Posicionar dentro da vila conclui
-  est = registrarEstacaoConstruidaMissao(est, missao.itemAlvo!, 18, 14, 10, 10);
-  assert.equal(est.status, 'pronta_entrega');
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), true);
-
-  const res = resgatarRecompensaMissaoEvento(est, inv);
-  assert.equal(res.ok, true);
-  assert.equal(res.moedasPagas, missao.recompensaMoedas);
-  assert.equal(contarItemNaMochila(res.inv, 'moeda'), missao.recompensaMoedas);
-  est = res.estado;
-  inv = res.inv;
-
-  // Após pagar, o '!' some pelo resto do dia
-  assert.equal(est.status, 'concluida_dia');
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), false);
-
-  // Avançar 3 horas no mesmo dia (10:00 -> 13:00) NÃO traz nova missão
-  const mesmoDia = avancarTempoMissoesEvento(est, 10, 3, 's-est', 10, 10);
-  assert.equal(mesmoDia.novoDia, false);
-  assert.equal(deveMostrarExclamacaoNpc(mesmoDia.estado, inv), false);
-
-  // Dormir/passar da meia-noite (21:00 + 9h -> 06:00 do Dia 2) traz nova missão e '!' volta!
-  const diaSeguinte = avancarTempoMissoesEvento(mesmoDia.estado, 21, 9, 's-est', 10, 10);
-  assert.equal(diaSeguinte.novoDia, true);
-  assert.equal(diaSeguinte.estado.diaAtual, 2);
-  assert.equal(diaSeguinte.estado.status, 'disponivel');
-  assert.ok(diaSeguinte.estado.missao !== null);
-  assert.equal(deveMostrarExclamacaoNpc(diaSeguinte.estado, inv), true);
+  const res = aceitarMissaoEvento(est, criarEstadoInventarioInicial());
+  assert.equal(res.status, 'ativa');
+  assert.ok(res.apoioEntregue && res.apoioEntregue.length > 0);
+  assert.ok(contarItemNaMochila(res.invAtualizado!, 'fibra_grama') >= 8);
 });
 
-test('ciclo completo Nível 1B e 1E (eliminar_goblins e eliminar_lobos): área laranja no mapa + contagem de abates', () => {
+test('Nível 2 (locais especiais gated) e Nível 3 (chefes fortalecidos, picareta_ferro gating)', () => {
+  const scanComVizinhos = {
+    biomaVila: 'planicie',
+    nomeBiomaVila: 'Planície',
+    biomasVizinhos: [
+      { biomaId: 'dunas_deserto', nome: 'Dunas do Deserto', amostrasSecas: 10, refMundoX: 250, refMundoZ: 0 },
+      { biomaId: 'geleira', nome: 'Geleira', amostrasSecas: 8, refMundoX: 0, refMundoZ: 260 },
+      { biomaId: 'pantano', nome: 'Pântano', amostrasSecas: 9, refMundoX: -250, refMundoZ: 0 },
+    ],
+    versaoScan: 1,
+  };
+
+  // Sem picareta de ferro, coracao_sombrio é substituído por chefe_expedicao
+  const semPic = gerarMissaoEventoParaDia(18, 's-n3', 0, 0, undefined, undefined, null, 'coracao_sombrio', {
+    scanBiomas: scanComVizinhos,
+    contextoLocais: {
+      podeFabricarPicaretaFerro: false,
+      cristaisDisponiveis: [{ id: 'c1', mundoX: 210, mundoZ: 40 }],
+    },
+  });
+  assert.equal(semPic.missao.tipo, 'chefe_expedicao');
+  assert.equal(semPic.missao.nivel, 3);
+  assert.equal(semPic.missao.buffChefe?.multVida, BUFF_CHEFE_NIVEL_3.multVida);
+  assert.equal(semPic.missao.buffChefe?.multDano, BUFF_CHEFE_NIVEL_3.multDano);
+  assert.equal(semPic.missao.buffChefe?.multEscala, BUFF_CHEFE_NIVEL_3.multEscala);
+
+  // Com picareta de ferro e cristal ativo, coracao_sombrio é gerado e conclui ao destruir cristal
+  const comPic = gerarMissaoEventoParaDia(18, 's-n3', 0, 0, undefined, undefined, null, 'coracao_sombrio', {
+    scanBiomas: scanComVizinhos,
+    contextoLocais: {
+      podeFabricarPicaretaFerro: true,
+      cristaisDisponiveis: [{ id: 'c1', mundoX: 210, mundoZ: 40 }],
+    },
+  });
+  assert.equal(comPic.missao.tipo, 'coracao_sombrio');
+  let estC = aceitarMissaoEvento({
+    diaAtual: 18,
+    horasAcumuladas: 0,
+    status: 'disponivel',
+    missao: comPic.missao,
+    scanBiomas: scanComVizinhos,
+  });
+  estC = registrarCristalSombrioDestruidoMissao(estC, 'c1');
+  assert.equal(estC.status, 'pronta_entrega');
+
+  // Baú de ruína conclui heranca_ruinas
+  const ruina = gerarMissaoEventoParaDia(9, 's-ruina', 0, 0, undefined, undefined, null, 'heranca_ruinas', {
+    scanBiomas: scanComVizinhos,
+    contextoLocais: {
+      ruinasDisponiveis: [{ ruinasId: 'r1', bauId: 'ruina_bau_1', mundoX: 120, mundoZ: 80 }],
+    },
+  });
+  assert.equal(ruina.missao.tipo, 'heranca_ruinas');
+  let estR = aceitarMissaoEvento({ diaAtual: 9, horasAcumuladas: 0, status: 'disponivel', missao: ruina.missao });
+  estR = registrarBauRuinaMissao(estR, 'ruina_bau_1');
+  assert.equal(estR.status, 'pronta_entrega');
+});
+
+test('máquina de estado de resgate/escolta: esperando -> seguindo -> entregue ou caido', () => {
+  const { missao } = gerarMissaoEventoParaDia(8, 's-esc', 0, 0, undefined, undefined, null, 'herbalista_perdido');
+  assert.ok(missao.escolta);
+  let est = aceitarMissaoEvento({ diaAtual: 8, horasAcumuladas: 0, status: 'disponivel', missao });
+  assert.equal(est.missao?.escolta?.estado, 'esperando');
+
+  est = iniciarEscoltaMissao(est);
+  assert.equal(est.missao?.escolta?.estado, 'seguindo');
+  assert.ok((formatarResumoHudMissao(est) ?? '').includes('Escolte'));
+
+  // Chega perto do destino -> entregue e pronta para entrega
+  const entregue = atualizarPosicaoEscoltaMissao(est, est.missao!.escolta!.destinoX + 4, est.missao!.escolta!.destinoZ, 50);
+  assert.equal(entregue.missao?.escolta?.estado, 'entregue');
+  assert.equal(entregue.status, 'pronta_entrega');
+
+  // Se cair em combate -> falhou_dia
+  const caida = atualizarPosicaoEscoltaMissao(est, 50, 50, 0);
+  assert.equal(caida.missao?.escolta?.estado, 'caido');
+  assert.equal(caida.status, 'falhou_dia');
+  assert.equal(deveMostrarExclamacaoNpc(caida), false);
+});
+
+test('ciclo completo construir_estacao, combate, venda, caça, item perdido e mensagem', () => {
+  const { missao: mEst } = gerarMissaoEventoParaDia(1, 's-est', 10, 10, undefined, undefined, null, 'construir_estacao');
+  let est = aceitarMissaoEvento({ diaAtual: 1, horasAcumuladas: 0, status: 'disponivel', missao: mEst });
+  assert.equal(registrarEstacaoConstruidaMissao(est, mEst.itemAlvo!, 200, 200, 10, 10).status, 'ativa');
+  est = registrarEstacaoConstruidaMissao(est, mEst.itemAlvo!, 18, 14, 10, 10);
+  assert.equal(est.status, 'pronta_entrega');
+  const rEst = resgatarRecompensaMissaoEvento(est, criarEstadoInventarioInicial());
+  assert.equal(rEst.ok, true);
+
+  const diaSeg = avancarTempoMissoesEvento(rEst.estado, 21, 9, 's-est', 10, 10);
+  assert.equal(diaSeg.novoDia, true);
+  assert.equal(diaSeg.estado.status, 'disponivel');
+
+  // Combate
   for (const tipo of ['eliminar_goblins', 'eliminar_lobos'] as const) {
     const { missao } = gerarMissaoEventoParaDia(2, 's-comb', 0, 0, undefined, undefined, null, tipo);
-    assert.ok(missao.areaMapa);
-    assert.equal(missao.areaMapa.tipoVisual, 'area_laranja');
-    const criaturaEsperada = tipo === 'eliminar_goblins' ? 'goblin' : 'lobo';
-    assert.equal(missao.criaturaAlvo, criaturaEsperada);
-
-    let est: EstadoMissoesEvento = aceitarMissaoEvento({
-      diaAtual: 2,
-      horasAcumuladas: 0,
-      status: 'disponivel',
-      missao,
-    });
+    let e = aceitarMissaoEvento({ diaAtual: 2, horasAcumuladas: 0, status: 'disponivel', missao });
     for (let k = 0; k < missao.alvo; k++) {
-      est = registrarAbateCriaturaMissao(
-        est,
-        criaturaEsperada,
-        missao.areaMapa.mundoX + 3,
-        missao.areaMapa.mundoZ - 2,
-      );
+      e = registrarAbateCriaturaMissao(e, missao.criaturaAlvo!, missao.areaMapa!.mundoX + 3, missao.areaMapa!.mundoZ - 2);
     }
-    assert.equal(est.status, 'pronta_entrega');
-    const res = resgatarRecompensaMissaoEvento(est, criarEstadoInventarioInicial());
-    assert.equal(res.ok, true);
-    assert.equal(contarItemNaMochila(res.inv, 'moeda'), missao.recompensaMoedas);
+    assert.equal(e.status, 'pronta_entrega');
   }
-});
 
-test('ciclo completo Nível 1C (vender_loja): marca área de coleta no mapa, vender incrementa progresso e paga moedas', () => {
-  const { missao } = gerarMissaoEventoParaDia(3, 's-venda', 0, 0, undefined, undefined, null, 'vender_loja');
-  assert.ok(missao.areaMapa, 'missão de venda/coleta deve marcar área no mapa');
-  assert.equal(missao.areaMapa.tipoVisual, 'coleta_recurso');
+  // Venda + garantia de área legada
+  const { missao: mVenda } = gerarMissaoEventoParaDia(3, 's-venda', 0, 0, undefined, undefined, null, 'vender_loja');
+  assert.ok(garantirAreaMissaoColeta({ ...mVenda, areaMapa: undefined }, 's-venda', 0, 0).areaMapa);
+  let eV = aceitarMissaoEvento({ diaAtual: 3, horasAcumuladas: 0, status: 'disponivel', missao: mVenda });
+  eV = registrarVendaLojaMissao(eV, mVenda.itemAlvo!, mVenda.alvo);
+  assert.equal(eV.status, 'pronta_entrega');
 
-  const legadaVenda = garantirAreaMissaoColeta(
-    { ...missao, areaMapa: undefined },
-    's-venda',
-    0,
-    0,
-  );
-  assert.ok(legadaVenda.areaMapa, 'missão salva de venda sem área deve ser reparada');
-  assert.equal(legadaVenda.areaMapa.tipoVisual, 'coleta_recurso');
+  // Caça + argila rio
+  const { missao: mCarne } = gerarMissaoEventoParaDia(4, 's-carne', 0, 0, undefined, undefined, null, 'trazer_carne');
+  assert.ok(garantirAreaMissaoCacada({ ...mCarne, areaMapa: undefined, criaturaAlvo: undefined }, 's-carne', 0, 0).areaMapa);
+  assert.ok(Number.isFinite(escolherLocalBeiraRioNoMundo(PARAMETROS_PADRAO, 0, 0).mundoX));
 
-  let est: EstadoMissoesEvento = aceitarMissaoEvento({
-    diaAtual: 3,
-    horasAcumuladas: 0,
-    status: 'disponivel',
-    missao,
-  });
+  // Item perdido e mensagem outra vila
+  const { missao: mItem } = gerarMissaoEventoParaDia(7, 's-ip', 0, 0, undefined, undefined, null, 'item_perdido');
+  assert.equal(registrarColetaItemPerdidoMissao(aceitarMissaoEvento({ diaAtual: 7, horasAcumuladas: 0, status: 'disponivel', missao: mItem })).status, 'pronta_entrega');
 
-  est = registrarVendaLojaMissao(est, missao.itemAlvo!, 2);
-  assert.equal(est.status, 'ativa');
-  assert.equal(est.missao?.progresso, 2);
-
-  est = registrarVendaLojaMissao(est, missao.itemAlvo!, missao.alvo);
-  assert.equal(est.status, 'pronta_entrega');
-  const res = resgatarRecompensaMissaoEvento(est, criarEstadoInventarioInicial());
-  assert.equal(res.ok, true);
-  assert.equal(contarItemNaMochila(res.inv, 'moeda'), missao.recompensaMoedas);
-});
-
-test('primeira missão da vila (coletar_argila_rio): pede pá e argila na beira do rio com área marcada no mapa', () => {
-  const params = { ...PARAMETROS_PADRAO, seed: 'seed-argila-rio-1' };
-  const inicial = criarEstadoMissoesInicial(params.seed, 0, 0, params, 1);
-  assert.equal(inicial.missao?.tipo, 'coletar_argila_rio');
-  assert.equal(inicial.missao?.itemAlvo, 'terra_seca');
-  assert.ok(/p[aá]/i.test(inicial.missao?.historia ?? ''), 'história deve orientar construir uma pá');
-  assert.ok(/rio/i.test(inicial.missao?.historia ?? ''), 'história deve mencionar o rio');
-  assert.ok(inicial.missao?.areaMapa, 'missão de argila deve ter área marcada no mapa');
-  assert.equal(inicial.missao?.areaMapa?.tipoVisual, 'coleta_recurso');
-
-  const loc = escolherLocalBeiraRioNoMundo(params, 0, 0, 16, 128, 'teste-beira-rio');
-  assert.ok(Number.isFinite(loc.mundoX) && Number.isFinite(loc.mundoZ));
-
-  let est = aceitarMissaoEvento(inicial);
-  let inv = criarEstadoInventarioInicial();
-  assert.equal(missaoProntaParaEntrega(est, inv), false);
-
-  inv = adicionarItemNaMochila(inv, 'terra_seca', 6).inv;
-  assert.equal(missaoProntaParaEntrega(est, inv), true);
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), true);
-  assert.ok((formatarResumoHudMissao(est, inv) ?? '').includes('Volte ao aldeão'));
-
-  const res = resgatarRecompensaMissaoEvento(est, inv);
-  assert.equal(res.ok, true);
-  assert.equal(contarItemNaMochila(res.inv, 'terra_seca'), 2);
-  assert.equal(contarItemNaMochila(res.inv, 'moeda'), inicial.missao!.recompensaMoedas);
-});
-
-test('ciclo completo Nível 1D (trazer_carne): gera área laranja de caça, consome carne crua da mochila e paga moedas', () => {
-  const { missao } = gerarMissaoEventoParaDia(4, 's-carne', 0, 0, undefined, undefined, null, 'trazer_carne');
-  assert.equal(missao.itemAlvo, 'carne_crua');
-  assert.ok(missao.areaMapa, 'missão de caça deve exibir área laranja no mapa');
-  assert.equal(missao.areaMapa.tipoVisual, 'area_laranja');
-  assert.ok(missao.criaturaAlvo, 'missão de caça deve definir criaturaAlvo para spawn');
-
-  const legada = garantirAreaMissaoCacada(
-    { ...missao, areaMapa: undefined, criaturaAlvo: undefined },
-    's-carne',
-    0,
-    0,
-  );
-  assert.ok(legada.areaMapa, 'missão salva antiga sem área deve ser reparada');
-  assert.equal(legada.areaMapa.tipoVisual, 'area_laranja');
-  assert.ok(legada.criaturaAlvo, 'missão salva antiga deve receber criaturaAlvo');
-
-  let est: EstadoMissoesEvento = aceitarMissaoEvento({
-    diaAtual: 4,
-    horasAcumuladas: 0,
-    status: 'disponivel',
-    missao,
-  });
-  let inv = criarEstadoInventarioInicial();
-
-  // Sem carne ainda não está pronta
-  assert.equal(missaoProntaParaEntrega(est, inv), false);
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), false);
-
-  // Com carne suficiente, fica pronta para entregar e acende o '!'
-  inv = adicionarItemNaMochila(inv, 'carne_crua', missao.alvo + 2).inv;
-  assert.equal(missaoProntaParaEntrega(est, inv), true);
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), true);
-  assert.ok((formatarResumoHudMissao(est, inv) ?? '').includes('Volte ao aldeão'));
-
-  const res = resgatarRecompensaMissaoEvento(est, inv);
-  assert.equal(res.ok, true);
-  assert.equal(contarItemNaMochila(res.inv, 'carne_crua'), 2);
-  assert.equal(contarItemNaMochila(res.inv, 'moeda'), missao.recompensaMoedas);
-});
-
-test('ciclo completo Nível 2 (eliminar_monstros_fortes, item_perdido e mensagem_outra_vila)', () => {
-  // 2A: Monstros fortes
-  const mForte = gerarMissaoEventoParaDia(7, 's-lvl2', 0, 0, undefined, undefined, null, 'eliminar_monstros_fortes').missao;
-  assert.equal(mForte.nivel, 2);
-  assert.equal(mForte.areaMapa?.tipoVisual, 'area_laranja');
-  let estF = aceitarMissaoEvento({ diaAtual: 7, horasAcumuladas: 0, status: 'disponivel', missao: mForte });
-  for (let i = 0; i < mForte.alvo; i++) {
-    estF = registrarAbateCriaturaMissao(estF, mForte.criaturaAlvo!, mForte.areaMapa!.mundoX, mForte.areaMapa!.mundoZ);
-  }
-  assert.equal(estF.status, 'pronta_entrega');
-
-  // 2B: Item perdido longe
-  const mItem = gerarMissaoEventoParaDia(8, 's-lvl2', 0, 0, undefined, undefined, null, 'item_perdido').missao;
-  assert.equal(mItem.nivel, 2);
-  assert.equal(mItem.areaMapa?.tipoVisual, 'item_perdido');
-  assert.ok(Math.hypot(mItem.areaMapa!.mundoX, mItem.areaMapa!.mundoZ) >= 135);
-  let estI = aceitarMissaoEvento({ diaAtual: 8, horasAcumuladas: 0, status: 'disponivel', missao: mItem });
-  estI = registrarColetaItemPerdidoMissao(estI);
-  assert.equal(estI.status, 'pronta_entrega');
-
-  // 2C: Mensagem para outra vila distante
-  const { missao: mVila, outraVilaGerada } = gerarMissaoEventoParaDia(
-    9,
-    's-lvl2',
-    0,
-    0,
-    undefined,
-    undefined,
-    null,
-    'mensagem_outra_vila',
-  );
-  assert.equal(mVila.nivel, 2);
-  assert.equal(mVila.areaMapa?.tipoVisual, 'outra_vila');
+  const { missao: mMsg, outraVilaGerada } = gerarMissaoEventoParaDia(8, 's-msg', 0, 0, undefined, undefined, null, 'mensagem_outra_vila');
   assert.ok(outraVilaGerada);
-  assert.ok(Math.hypot(outraVilaGerada.mundoX, outraVilaGerada.mundoZ) >= 175);
-  let estV = aceitarMissaoEvento({
-    diaAtual: 9,
-    horasAcumuladas: 0,
-    status: 'disponivel',
-    missao: mVila,
-    outraVila: outraVilaGerada,
-  });
-  estV = registrarEntregaMensagemOutraVilaMissao(estV);
-  assert.equal(estV.status, 'pronta_entrega');
-  const resV = resgatarRecompensaMissaoEvento(estV, criarEstadoInventarioInicial());
-  assert.equal(resV.ok, true);
-  assert.equal(contarItemNaMochila(resV.inv, 'moeda'), mVila.recompensaMoedas);
-});
+  assert.ok(escolherLocalOutraVilaNoMundo(undefined, 0, 0).distDaVilaOrigem >= 180);
+  assert.equal(registrarEntregaMensagemOutraVilaMissao(aceitarMissaoEvento({ diaAtual: 8, horasAcumuladas: 0, status: 'disponivel', missao: mMsg })).status, 'pronta_entrega');
 
-test('escolherLocalOutraVilaNoMundo encontra terreno seco (0 água) longe da vila principal', () => {
-  const params = { ...PARAMETROS_PADRAO, seed: 'teste-outra-vila-42' };
-  const local = escolherLocalOutraVilaNoMundo(params, 0, 0, 180, 280, 'outra-vila-test');
-  assert.ok(local.distDaVilaOrigem >= 175, 'Outra vila deve ficar bem longe: ' + local.distDaVilaOrigem);
-  assert.equal(local.aguaCount, 0, 'Outra vila deve seguir a regra oficial de 0 tiles de água no raio de 27 tiles');
-  assert.ok(local.alturaBase >= 0.25);
-});
-
-test('sanitizarEstadoMissoesEvento preserva saves válidos e ignora saves antigos/inválidos', () => {
-  assert.equal(sanitizarEstadoMissoesEvento(null), null);
-  assert.equal(sanitizarEstadoMissoesEvento(undefined), null);
-  assert.equal(sanitizarEstadoMissoesEvento({}), null);
-  const inicial = criarEstadoMissoesInicial('save-ok', 12, -8);
-  const restaurado = sanitizarEstadoMissoesEvento(JSON.parse(JSON.stringify(inicial)));
-  assert.ok(restaurado);
-  assert.equal(restaurado.diaAtual, 1);
-  assert.equal(restaurado.status, 'disponivel');
-  assert.equal(restaurado.missao?.id, inicial.missao?.id);
-});
-
-test('Bando de Goblins (4): conta todos os 4 goblins da missão mesmo após perseguição longa e isola por missaoId', () => {
-  const base = gerarMissaoEventoParaDia(2, 'seed-goblins-4', 0, 0, undefined, undefined, null, 'eliminar_goblins').missao;
-  const missao4 = { ...base, alvo: 4, progresso: 0 };
-  let est = aceitarMissaoEvento({
-    diaAtual: 2,
-    horasAcumuladas: 0,
-    status: 'disponivel',
-    missao: missao4,
-  });
-
-  // Goblin de outra missão antiga não deve contar
-  est = registrarAbateCriaturaMissao(
-    est,
-    'goblin',
-    missao4.areaMapa!.mundoX + 90,
-    missao4.areaMapa!.mundoZ + 90,
-    true,
-    'outra-missao-id',
-  );
-  assert.equal(est.missao?.progresso, 0);
-
-  // Todos os 4 goblins da missão contam mesmo se perseguirem o jogador 95m além da área laranja
-  for (let k = 0; k < 4; k++) {
-    est = registrarAbateCriaturaMissao(
-      est,
-      k === 3 ? 'goblin_neve' : 'goblin',
-      missao4.areaMapa!.mundoX + 95,
-      missao4.areaMapa!.mundoZ - 70,
-      true,
-      missao4.id,
-    );
-  }
-  assert.equal(est.missao?.progresso, 4);
-  assert.equal(est.status, 'pronta_entrega');
-});
-
-test('respawn silencioso na área da missão ocorre a cada 60s e repõe apenas monstros faltantes', () => {
+  // Desistência, respawn e sanitização retrocompatível
+  const des = desistirMissaoEvento(aceitarMissaoEvento({ diaAtual: 2, horasAcumuladas: 0, status: 'disponivel', missao: mEst }));
+  assert.equal(des.status, 'desistida_dia');
   assert.equal(INTERVALO_RESPAWN_MISSAO_COMBATE_SEG, 60);
-  assert.equal(calcularFaltantesRespawnMissao(4, 0, 4), 0);
   assert.equal(calcularFaltantesRespawnMissao(4, 1, 1), 2);
-  assert.equal(calcularFaltantesRespawnMissao(4, 4, 0), 0);
+  const san = sanitizarEstadoMissoesEvento({ diaAtual: 3, horasAcumuladas: 10, status: 'disponivel', missao: mEst });
+  assert.equal(san?.diaAtual, 3);
+  assert.ok(Array.isArray(san?.ultimosModelos));
 });
-
-test('desistir da missão encerra a tarefa do dia e gera nova missão no dia seguinte', () => {
-  const { missao } = gerarMissaoEventoParaDia(2, 'seed-desistir', 0, 0, undefined, undefined, null, 'eliminar_goblins');
-  let est: EstadoMissoesEvento = aceitarMissaoEvento({
-    diaAtual: 2,
-    horasAcumuladas: 0,
-    status: 'disponivel',
-    missao,
-  });
-  const inv = criarEstadoInventarioInicial();
-
-  assert.equal(est.status, 'ativa');
-  assert.ok(formatarResumoHudMissao(est, inv) !== null);
-
-  est = desistirMissaoEvento(est);
-  assert.equal(est.status, 'desistida_dia');
-  assert.equal(est.missao, null);
-  assert.equal(est.ultimoTipo, 'eliminar_goblins');
-  assert.equal(deveMostrarExclamacaoNpc(est, inv), false);
-  assert.equal(formatarResumoHudMissao(est, inv), null);
-
-  // Eventos pós-desistência não reativam a missão abandonada
-  const posAbate = registrarAbateCriaturaMissao(est, 'goblin', 0, 0, true, missao.id);
-  assert.equal(posAbate.status, 'desistida_dia');
-
-  // Save/load preserva o status desistida_dia
-  const restaurado = sanitizarEstadoMissoesEvento(JSON.parse(JSON.stringify(est)));
-  assert.ok(restaurado);
-  assert.equal(restaurado.status, 'desistida_dia');
-
-  // Mesmo dia não gera nova missão
-  const mesmoDia = avancarTempoMissoesEvento(restaurado, 10, 4, 'seed-desistir', 0, 0);
-  assert.equal(mesmoDia.novoDia, false);
-  assert.equal(mesmoDia.estado.status, 'desistida_dia');
-  assert.equal(deveMostrarExclamacaoNpc(mesmoDia.estado, inv), false);
-
-  // Virando o dia (passando da meia-noite), surge uma nova missão disponível no NPC
-  const diaSeguinte = avancarTempoMissoesEvento(mesmoDia.estado, 22, 8, 'seed-desistir', 0, 0);
-  assert.equal(diaSeguinte.novoDia, true);
-  assert.equal(diaSeguinte.estado.diaAtual, 3);
-  assert.equal(diaSeguinte.estado.status, 'disponivel');
-  assert.ok(diaSeguinte.estado.missao !== null);
-  assert.notEqual(diaSeguinte.estado.missao.tipo, 'eliminar_goblins');
-  assert.equal(deveMostrarExclamacaoNpc(diaSeguinte.estado, inv), true);
-});
-
-

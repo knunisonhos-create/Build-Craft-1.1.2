@@ -15,6 +15,11 @@ import type {
 } from '../tipos';
 import { construirMalhaChunk } from '../render/malhaChunks';
 import { gerarChunk, gerarIlhaCompleta, obterOuCriarContextoMundo, obterPlanoCavernasMundo } from './geracao';
+import {
+  criarAmostradorSecoComContexto,
+  gerarZonasPerigoComRelatorio,
+} from '../jogo/zonasPerigoLogica';
+import { executarPlanejamentoEstradasSerializado } from './mundo/estradas';
 
 const ctx = self as DedicatedWorkerGlobalScope;
 
@@ -30,7 +35,8 @@ function agoraMs(): number {
 function temModificacoesLocais(p: ParametrosGeracao): boolean {
   return Boolean(
     (p.zonasAplanadas && p.zonasAplanadas.length > 0) ||
-      (p.zonasCidadeNivelada && p.zonasCidadeNivelada.length > 0),
+      (p.zonasCidadeNivelada && p.zonasCidadeNivelada.length > 0) ||
+      (p.segmentosEstrada && p.segmentosEstrada.length > 0),
   );
 }
 
@@ -231,6 +237,40 @@ ctx.onmessage = (evento: MessageEvent<MensagemParaWorker>) => {
 
   if (msg.tipo === 'limparCache') {
     cacheDadosWorker.clear();
+    return;
+  }
+
+  if (msg.tipo === 'planejarEstradas') {
+    try {
+      const ctxMundo = obterOuCriarContextoMundo(msg.entrada.parametros.seed, msg.entrada.parametros);
+      const plano = executarPlanejamentoEstradasSerializado(msg.entrada, ctxMundo);
+      const zpCfg = msg.entrada.zonasPerigo;
+      const relatorioZonasPerigo = zpCfg
+        ? gerarZonasPerigoComRelatorio({
+            parametros: msg.entrada.parametros,
+            spawnX: zpCfg.spawnX,
+            spawnZ: zpCfg.spawnZ,
+            vilas: zpCfg.vilas,
+            estruturas: zpCfg.estruturas,
+            estradas: plano.estradas,
+            ehTerraSeca: criarAmostradorSecoComContexto(ctxMundo, msg.entrada.parametros),
+          })
+        : undefined;
+      const resposta: MensagemDoWorker = {
+        tipo: 'estradasProntas',
+        idRequisicao: msg.idRequisicao,
+        plano,
+        relatorioZonasPerigo,
+      };
+      ctx.postMessage(resposta);
+    } catch (err) {
+      const resposta: MensagemDoWorker = {
+        tipo: 'erro',
+        idRequisicao: msg.idRequisicao,
+        mensagem: err instanceof Error ? err.message : 'Erro ao planejar estradas.',
+      };
+      ctx.postMessage(resposta);
+    }
     return;
   }
 

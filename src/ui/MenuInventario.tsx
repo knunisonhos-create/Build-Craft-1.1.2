@@ -730,13 +730,13 @@ export function MenuInventario({
                             return (
                               <span
                                 key={ing.itemId}
-                                className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium tabular-nums ${
+                                className={`inline-flex items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-medium tabular-nums ${
                                   ok
                                     ? 'border-emerald-400/35 bg-emerald-500/10 text-emerald-200'
                                     : 'border-red-400/30 bg-red-500/10 text-red-200'
                                 }`}
                               >
-                                <IconeItem itemId={ing.itemId} className="h-4 w-4" />
+                                <IconeItem itemId={ing.itemId} className="h-8 w-8 shrink-0" />
                                 {custoZero
                                   ? `0 un. ${ingDef.nome} (grátis)`
                                   : `${ing.quantidade} un. ${ingDef.nome} (${tem}/${ing.quantidade})`}

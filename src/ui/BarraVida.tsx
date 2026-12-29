@@ -87,6 +87,7 @@ export function BarraVida({ estado, vidaMaxBonus = 0 }: BarraVidaProps) {
       {Array.from({ length: TOTAL_CORACOES }, (_, idx) => {
         const bloqueado = idx >= TOTAL_CORACOES - coracoesBloqueados;
         const hp = bloqueado ? 0 : estado.coracoes[idx];
+        const hpVisual = hp <= 0 ? 0 : Math.max(1, Math.min(VIDA_POR_CORACAO, Math.round(hp)));
         const explodido = bloqueado || estado.explodido[idx];
         const estourando = estouros[idx];
 
@@ -95,7 +96,7 @@ export function BarraVida({ estado, vidaMaxBonus = 0 }: BarraVidaProps) {
             key={idx}
             className="relative flex h-9 w-9 items-center justify-center"
             data-coracao={idx}
-            data-hp={hp}
+            data-hp={hpVisual}
             data-explodido={explodido ? '1' : '0'}
           >
             <svg
@@ -124,7 +125,7 @@ export function BarraVida({ estado, vidaMaxBonus = 0 }: BarraVidaProps) {
                     }
                     return null;
                   }
-                  const preenchido = x < hp;
+                  const preenchido = x < hpVisual;
                   if (ch === 'o') {
                     return (
                       <rect
@@ -174,12 +175,13 @@ export function BarraVida({ estado, vidaMaxBonus = 0 }: BarraVidaProps) {
       })}
       {Array.from({ length: coracoesExtras }, (_, extraIdx) => {
         const hpExtra = Math.max(0, Math.min(VIDA_POR_CORACAO, vidaBonusAtual - extraIdx * VIDA_POR_CORACAO));
+        const hpExtraVisual = hpExtra <= 0 ? 0 : Math.max(1, Math.min(VIDA_POR_CORACAO, Math.round(hpExtra)));
         return (
           <div
             key={`bonus-${extraIdx}`}
             className="relative flex h-9 w-9 items-center justify-center"
             data-coracao-bonus={extraIdx}
-            data-hp={hpExtra}
+            data-hp={hpExtraVisual}
           >
             <svg
               viewBox={`0 0 ${VIDA_POR_CORACAO} ${VIDA_POR_CORACAO}`}
@@ -190,7 +192,7 @@ export function BarraVida({ estado, vidaMaxBonus = 0 }: BarraVidaProps) {
               {BITMAP_CORACAO.map((linha, y) =>
                 linha.split('').map((ch, x) => {
                   if (ch === '.') return null;
-                  const preenchido = x < hpExtra;
+                  const preenchido = x < hpExtraVisual;
                   if (ch === 'o') {
                     return (
                       <rect

@@ -37,6 +37,7 @@ function extrudarSangria(
   cel: number,
   pad: number,
 ): void {
+  if (pad <= 0) return;
   const inner = cel - pad * 2;
   const ix = cx + pad;
   const iy = cy + pad;

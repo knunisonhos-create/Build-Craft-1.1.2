@@ -40,6 +40,18 @@ import {
   type PlanoCavernasMundo,
   type ResultadoConsultaCaverna3D,
 } from '../gen/mundo/cavernas';
+import {
+  executarPlanejamentoEstradasSerializado,
+  indexarPlanoEstradasPorChunk,
+  planejarGrafoEstradasMundo,
+  tracarESuavizarTodasEstradas,
+  type PlanoEstradasMundo,
+} from '../gen/mundo/estradas';
+import {
+  criarAmostradorSecoComContexto,
+  gerarZonasPerigoComRelatorio,
+  type RelatorioZonasPerigo,
+} from '../jogo/zonasPerigoLogica';
 import { estaDentroLimiteOceanoCosta as verificarLimiteOceanoCosta } from '../gen/mundo/ilhas';
 import { carregarEdicoesChunk } from '../mundo/edicoesIndexedDB';
 import { avancarOverviewMundoRgba, type EstadoOverviewMundo } from '../ui/mapaTerrenoLogica';
@@ -103,12 +115,15 @@ import {
   type BufferChunkTerreno,
   type DadosChunkPuro,
   type EdicaoTileSalva,
+  type EntradaRequisicaoEstradas,
   type EstadoChunk,
   type InfoTileInspecionado,
   type LotePropInstancias,
   type MensagemDoWorker,
   type MensagemParaWorker,
   type ParametrosGeracao,
+  type PlanoEstradasSerializado,
+  type SegmentoEstradaLocal,
   type ZonaAplanamento,
   type ZonaCidadeNivelada,
   type ResultadoChunkWorker,
@@ -349,6 +364,10 @@ export class StreamingMundo {
   private seedAtual = '';
   private ctxHorizonte: ContextoGeracaoMundo | null = null;
   private overviewMundoCache: EstadoOverviewMundo | null = null;
+  private planoEstradas: PlanoEstradasMundo | null = null;
+  private estradaWorkerAtivo: Worker | null = null;
+  private estradaFallbackTimer: number | null = null;
+  private reqEstradasSeq = 0;
   private ultimoHorizonteCx = Number.NaN;
   private ultimoHorizonteCz = Number.NaN;
   private ultimoHorizonteVersaoChunks = -1;
@@ -918,6 +937,8 @@ export class StreamingMundo {
     this.horizonteSujo = false;
     this.cacheHorizonte = null;
     this.overviewMundoCache = null;
+    this.cancelarPlanejamentoEstradas();
+    this.planoEstradas = null;
     if (this.meshHorizonte) {
       this.grupo.remove(this.meshHorizonte);
       this.meshHorizonte.geometry.dispose();
@@ -2787,7 +2808,12 @@ export class StreamingMundo {
   ): ParametrosGeracao {
     const zonas = params.zonasAplanadas;
     const cidades = params.zonasCidadeNivelada;
-    if ((!zonas || zonas.length === 0) && (!cidades || cidades.length === 0)) return params;
+    const segmentosEstrada = this.planoEstradas?.segmentosPorChunk.get(`${cx},${cz}`);
+    if ((!zonas || zonas.length === 0) && (!cidades || cidades.length === 0)) {
+      return segmentosEstrada && segmentosEstrada.length > 0
+        ? { ...params, segmentosEstrada }
+        : params;
+    }
 
     const minX = cx * TAMANHO_CHUNK;
     const maxX = minX + TAMANHO_CHUNK;
@@ -2837,7 +2863,9 @@ export class StreamingMundo {
       }
     }
 
-    if (todosBatemZonas && todosBatemCidades) return params;
+    if (todosBatemZonas && todosBatemCidades && (!segmentosEstrada || segmentosEstrada.length === 0)) {
+      return params;
+    }
     return {
       ...params,
       zonasAplanadas: todosBatemZonas
@@ -2850,7 +2878,189 @@ export class StreamingMundo {
         : cidadesFiltradas && cidadesFiltradas.length > 0
           ? cidadesFiltradas
           : undefined,
+      segmentosEstrada: segmentosEstrada && segmentosEstrada.length > 0 ? segmentosEstrada : undefined,
     };
+  }
+
+  private cancelarPlanejamentoEstradas(): void {
+    this.reqEstradasSeq++;
+    if (this.estradaWorkerAtivo) {
+      try {
+        this.estradaWorkerAtivo.terminate();
+      } catch {
+        // ignora erro ao encerrar worker dedicado
+      }
+      this.estradaWorkerAtivo = null;
+    }
+    if (this.estradaFallbackTimer !== null) {
+      window.clearTimeout(this.estradaFallbackTimer);
+      this.estradaFallbackTimer = null;
+    }
+  }
+
+  obterPlanoEstradas(): PlanoEstradasMundo | null {
+    return this.planoEstradas;
+  }
+
+  /**
+   * Calcula o plano completo de estradas uma vez por semente fora da thread principal (Web Worker)
+   * e re-carimba os chunks já carregados/em cache que interceptam as estradas.
+   */
+  planejarEstradasOffMainThread(
+    entrada: EntradaRequisicaoEstradas,
+    aoConcluir: (
+      plano: PlanoEstradasMundo,
+      chunksRegenerados: Array<{ cx: number; cz: number; dados: DadosChunkPuro }>,
+      relatorioZonasPerigo?: RelatorioZonasPerigo,
+    ) => void,
+  ): void {
+    this.cancelarPlanejamentoEstradas();
+    const reqId = ++this.reqEstradasSeq;
+    const seedSnap = entrada.parametros.seed;
+
+    const finalizar = (
+      serializado: PlanoEstradasSerializado,
+      relatorioZonasPerigo?: RelatorioZonasPerigo,
+    ) => {
+      if (this.destruido || reqId !== this.reqEstradasSeq || seedSnap !== this.seedAtual) {
+        return;
+      }
+      const segmentosPorChunk = indexarPlanoEstradasPorChunk(serializado);
+      const grafoStub =
+        this.ctxHorizonte && this.parametros
+          ? planejarGrafoEstradasMundo(this.parametros, entrada.vilas, entrada.cidades, this.ctxHorizonte)
+          : { lugares: [], arestas: [], componentesTerraDistintos: 1 };
+      const planoCompleto: PlanoEstradasMundo = {
+        ...serializado,
+        lugares: grafoStub.lugares,
+        arestas: grafoStub.arestas,
+        segmentosPorChunk,
+      };
+      const regenerados = this.aplicarPlanoEstradas(planoCompleto);
+      aoConcluir(planoCompleto, regenerados, relatorioZonasPerigo);
+    };
+
+    const executarFallbackSync = () => {
+      const serializado = executarPlanejamentoEstradasSerializado(entrada, this.ctxHorizonte ?? undefined);
+      const zpCfg = entrada.zonasPerigo;
+      const relatorio = zpCfg
+        ? gerarZonasPerigoComRelatorio({
+            parametros: entrada.parametros,
+            spawnX: zpCfg.spawnX,
+            spawnZ: zpCfg.spawnZ,
+            vilas: zpCfg.vilas,
+            estruturas: zpCfg.estruturas,
+            estradas: serializado.estradas,
+            ehTerraSeca: this.ctxHorizonte
+              ? criarAmostradorSecoComContexto(this.ctxHorizonte, entrada.parametros)
+              : undefined,
+          })
+        : undefined;
+      finalizar(serializado, relatorio);
+    };
+
+    if (typeof Worker !== 'undefined') {
+      try {
+        const worker = new GeradorMundoWorker();
+        this.estradaWorkerAtivo = worker;
+        worker.onmessage = (ev: MessageEvent<MensagemDoWorker>) => {
+          const msg = ev.data;
+          if (msg.tipo === 'estradasProntas' && msg.idRequisicao === reqId) {
+            try {
+              worker.terminate();
+            } catch {
+              // ignora
+            }
+            if (this.estradaWorkerAtivo === worker) this.estradaWorkerAtivo = null;
+            finalizar(msg.plano, msg.relatorioZonasPerigo);
+          } else if (msg.tipo === 'erro' && msg.idRequisicao === reqId) {
+            try {
+              worker.terminate();
+            } catch {
+              // ignora
+            }
+            if (this.estradaWorkerAtivo === worker) this.estradaWorkerAtivo = null;
+            console.warn('[StreamingMundo] Falha no worker de estradas:', msg.mensagem);
+          }
+        };
+        worker.onerror = () => {
+          try {
+            worker.terminate();
+          } catch {
+            // ignora
+          }
+          if (this.estradaWorkerAtivo === worker) this.estradaWorkerAtivo = null;
+          if (!this.destruido && reqId === this.reqEstradasSeq) {
+            this.estradaFallbackTimer = window.setTimeout(() => {
+              this.estradaFallbackTimer = null;
+              if (this.destruido || reqId !== this.reqEstradasSeq) return;
+              executarFallbackSync();
+            }, 0);
+          }
+        };
+        const msgReq: MensagemParaWorker = {
+          tipo: 'planejarEstradas',
+          idRequisicao: reqId,
+          entrada,
+        };
+        worker.postMessage(msgReq);
+        return;
+      } catch {
+        this.estradaWorkerAtivo = null;
+      }
+    }
+
+    this.estradaFallbackTimer = window.setTimeout(() => {
+      this.estradaFallbackTimer = null;
+      if (this.destruido || reqId !== this.reqEstradasSeq) return;
+      executarFallbackSync();
+    }, 0);
+  }
+
+  private aplicarPlanoEstradas(
+    plano: PlanoEstradasMundo,
+  ): Array<{ cx: number; cz: number; dados: DadosChunkPuro }> {
+    this.planoEstradas = plano;
+    const regenerados: Array<{ cx: number; cz: number; dados: DadosChunkPuro }> = [];
+    if (!this.parametros) return regenerados;
+
+    // Remove do cache LRU / minimapa qualquer chunk interceptado por estrada
+    for (const chave of plano.segmentosPorChunk.keys()) {
+      this.minimapTilesCache.delete(chave);
+      const lru = this.lruDados.get(chave);
+      if (lru) {
+        this.bytesLruTotal = Math.max(0, this.bytesLruTotal - lru.bytes);
+        this.lruDados.delete(chave);
+      }
+      const emVooId = this.emVooPorChave.get(chave);
+      if (emVooId !== undefined) {
+        this.emVoo.delete(emVooId);
+        this.emVooPorChave.delete(chave);
+      }
+    }
+
+    // Regenera imediatamente os chunks já carregados/ativos ao redor do jogador que interceptam estradas
+    const seedSnap = this.seedAtual;
+    for (const [chave, c] of this.chunks.entries()) {
+      if (!plano.segmentosPorChunk.has(chave)) continue;
+      if (c.estado === 'DESCARREGANDO') continue;
+      const res = gerarChunk(
+        c.cx,
+        c.cz,
+        seedSnap,
+        1,
+        this.obterParametrosParaChunk(this.parametros, c.cx, c.cz),
+        this.ctxHorizonte ?? undefined,
+      );
+      this.aplicarChunkRegeneradoPreservandoMalha(c.cx, c.cz, res);
+      regenerados.push({ cx: c.cx, cz: c.cz, dados: res.dados });
+    }
+
+    this.limparCacheWorkers();
+    this.versaoChunks++;
+    void tracarESuavizarTodasEstradas;
+    void (0 as unknown as SegmentoEstradaLocal);
+    return regenerados;
   }
 
   /** Retorna o plano determinístico de cavernas da seed atual (gerado uma única vez e em cache). */
