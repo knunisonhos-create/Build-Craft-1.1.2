@@ -320,9 +320,9 @@ export function posProcessarMapa(
       }
       if (biomaViz === -1) continue;
       const nVal = ruidoDetalhe.fbm(x * 0.14 + 41.2, y * 0.14 - 19.7, 2);
-      if (nVal > 0.56) {
+      if (nVal > 0.26) {
         const opcoes = transicoesPorBioma[b0];
-        const escolha = opcoes[Math.floor(((nVal - 0.56) / 0.44) * opcoes.length) % opcoes.length];
+        const escolha = opcoes[Math.floor(((nVal - 0.26) / 0.74) * opcoes.length) % opcoes.length];
         if (!ehTileRestritoFrio[escolha] || temperatura[idx] <= TEMP_MAX_NEVE) {
           copiaBorda[idx] = escolha;
         }
@@ -477,9 +477,9 @@ export function posProcessarChunk(
       if (biomaViz === -1) continue;
       const gx = origemX + x;
       const nVal = ruidoDetalhe.fbm(gx * 0.14 + 41.2, gz * 0.14 - 19.7, 2);
-      if (nVal > 0.56) {
+      if (nVal > 0.26) {
         const opcoes = transicoesPorBioma[b0];
-        const escolha = opcoes[Math.floor(((nVal - 0.56) / 0.44) * opcoes.length) % opcoes.length];
+        const escolha = opcoes[Math.floor(((nVal - 0.26) / 0.74) * opcoes.length) % opcoes.length];
         if (!ehTileRestritoFrio[escolha] || temperatura[idx] <= TEMP_MAX_NEVE) {
           copiaBorda[idx] = escolha;
         }

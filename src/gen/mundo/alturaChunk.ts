@@ -602,6 +602,11 @@ export function gerarDadosChunkPuro(
         h = h * 0.55 + 1.8 + ondaPrincipal * 6.2 + ondaSecundaria * 2.6;
       }
 
+      // Planície (4) deve ser completamente plana (sem morros ou montanhas)
+      if (bioma[i] === 4) {
+        h = 4.0;
+      }
+
       // Teto absoluto dentro do envelope (E + 4.5 blocos) e praia suave junto à costa
       h = Math.min(h, E + 4.5, ALTURA_MAX_BLOCOS);
       if (margemCosta[i] >= 0 && margemCosta[i] < 10) {

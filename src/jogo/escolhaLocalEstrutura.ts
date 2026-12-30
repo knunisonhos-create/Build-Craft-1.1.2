@@ -269,6 +269,81 @@ export function escolherLocalAcampamento(
   };
 }
 
+export interface ParametrosSpawnAcampamento {
+  tamanhoMapa: number;
+  centroX: number;
+  centroZ: number;
+  yawOrientacao: number;
+  sacoX: number;
+  sacoZ: number;
+  bauX: number;
+  bauZ: number;
+  ehAgua?: (x: number, z: number) => boolean;
+}
+
+/**
+ * Escolhe o tile ideal ao lado do saco de dormir (cama) e do baú inicial do acampamento,
+ * fora dos colisores da fogueira, do baú e da cama, e olhando diretamente para eles.
+ */
+export function calcularSpawnJogadorNoAcampamento(
+  p: ParametrosSpawnAcampamento,
+): { gx: number; gz: number; yaw: number } {
+  const metade = p.tamanhoMapa * 0.5;
+  const cosY = Math.cos(p.yawOrientacao);
+  const sinY = Math.sin(p.yawOrientacao);
+
+  const candidatosLocais: Array<[number, number]> = [
+    [0, 2.05],
+    [0, 2.45],
+    [0.55, 2.0],
+    [-0.55, 2.0],
+    [1.1, 2.05],
+    [-1.1, 2.05],
+    [0, -1.95],
+    [2.45, 0.85],
+    [-2.45, 0.85],
+  ];
+
+  const maxIdx = Math.max(2, p.tamanhoMapa - 3);
+  let melhor: { gx: number; gz: number; custo: number } | null = null;
+
+  for (let i = 0; i < candidatosLocais.length; i++) {
+    const [lx, lz] = candidatosLocais[i];
+    const px = p.centroX + lx * cosY + lz * sinY;
+    const pz = p.centroZ - lx * sinY + lz * cosY;
+    const gx = Math.max(2, Math.min(maxIdx, Math.floor(px + metade)));
+    const gz = Math.max(2, Math.min(maxIdx, Math.floor(pz + metade)));
+    const tileX = gx - metade + 0.5;
+    const tileZ = gz - metade + 0.5;
+
+    if (p.ehAgua?.(tileX, tileZ)) continue;
+
+    const distFog = Math.hypot(tileX - p.centroX, tileZ - p.centroZ);
+    const distBau = Math.hypot(tileX - p.bauX, tileZ - p.bauZ);
+    const distSaco = Math.hypot(tileX - p.sacoX, tileZ - p.sacoZ);
+
+    if (distFog < 1.25 || distBau < 1.15 || distSaco < 1.15) continue;
+
+    const custo = distBau + distSaco + i * 0.12;
+    if (!melhor || custo < melhor.custo) {
+      melhor = { gx, gz, custo };
+    }
+  }
+
+  const gxEscolhido =
+    melhor?.gx ?? Math.max(2, Math.min(maxIdx, Math.floor(p.centroX + 2.0 * sinY + metade)));
+  const gzEscolhido =
+    melhor?.gz ?? Math.max(2, Math.min(maxIdx, Math.floor(p.centroZ + 2.0 * cosY + metade)));
+
+  const finalX = gxEscolhido - metade + 0.5;
+  const finalZ = gzEscolhido - metade + 0.5;
+  const alvoX = (p.centroX + p.bauX + p.sacoX) / 3;
+  const alvoZ = (p.centroZ + p.bauZ + p.sacoZ) / 3;
+  const yaw = Math.atan2(-(alvoX - finalX), -(alvoZ - finalZ));
+
+  return { gx: gxEscolhido, gz: gzEscolhido, yaw };
+}
+
 export interface ZonaEvitarEstrutura {
   gx: number;
   gz: number;

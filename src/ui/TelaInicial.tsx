@@ -41,12 +41,25 @@ import imgSavana from '../assets/images/bioma_savana_hex_1797801014639.jpg';
 import imgDeserto from '../assets/images/bioma_deserto_hex_1797801015634.jpg';
 import imgTaiga from '../assets/images/bioma_taiga_v3_1797801046164.jpg';
 import imgMontanhaRoxa from '../assets/images/bioma_montanha_roxa_v3_1797801048058.jpg';
-import imgPlanicie from '../assets/images/bioma_planicie_1798498876580.jpg';
-import imgPantano from '../assets/images/bioma_pantano_1798498877396.jpg';
-import imgFlorestaOutonal from '../assets/images/bioma_floresta_outonal_1798498877615.jpg';
-import imgFlorestaSombria from '../assets/images/bioma_floresta_sombria_1798498879397.jpg';
-import imgTerrasVulcanicas from '../assets/images/bioma_terras_vulcanicas_1798498878890.jpg';
-import imgGeleira from '../assets/images/bioma_geleira_1798498878554.jpg';
+import imgPlanicie from '../assets/images/bioma_planicie_hex_1798635975815.jpg';
+import imgPantano from '../assets/images/bioma_pantano_hex_1798635979180.jpg';
+import imgFlorestaOutonal from '../assets/images/bioma_floresta_outonal_hex_1798635977524.jpg';
+import imgFlorestaSombria from '../assets/images/bioma_floresta_sombria_hex_1798635980174.jpg';
+import imgTerrasVulcanicas from '../assets/images/bioma_terras_vulcanicas_hex_1798635979076.jpg';
+import imgGeleira from '../assets/images/bioma_geleira_hex_1798635980036.jpg';
+import imgCostaDunas from '../assets/images/bioma_costa_dunas_hex_1798636141519.jpg';
+import imgFlorestaBambu from '../assets/images/bioma_floresta_bambu_hex_1798636143090.jpg';
+import imgManguezal from '../assets/images/bioma_manguezal_hex_1798636145450.jpg';
+import imgTundra from '../assets/images/bioma_tundra_hex_1798636144498.jpg';
+import imgFlorestaNevada from '../assets/images/bioma_floresta_nevada_hex_1798636146956.jpg';
+import imgEstepe from '../assets/images/bioma_estepe_hex_1798636145970.jpg';
+import imgChapada from '../assets/images/bioma_chapada_hex_1798636386719.jpg';
+import imgCanionVermelho from '../assets/images/bioma_canion_vermelho_hex_1798636388980.jpg';
+import imgDesertoSalgado from '../assets/images/bioma_deserto_salgado_hex_1798636388695.jpg';
+import imgOasisTropical from '../assets/images/bioma_oasis_tropical_hex_1798636387104.jpg';
+import imgPradariaFlorida from '../assets/images/bioma_pradaria_florida_hex_1798636388369.jpg';
+import imgPicoAlpino from '../assets/images/bioma_pico_alpino_hex_1798636389113.jpg';
+import imgDunasDeserto from '../assets/images/bioma_dunas_deserto_hex_1798636503022.jpg';
 
 const LOGO_URL = '/assets/aistudio/image__3__df43c317.jpg';
 
@@ -93,6 +106,19 @@ const IMAGENS_BIOMAS: Partial<Record<string, string>> = {
   geleira: imgGeleira,
   terras_vulcanicas: imgTerrasVulcanicas,
   floresta_sombria: imgFlorestaSombria,
+  costa_dunas: imgCostaDunas,
+  floresta_bambu: imgFlorestaBambu,
+  manguezal: imgManguezal,
+  tundra: imgTundra,
+  floresta_nevada: imgFlorestaNevada,
+  estepe: imgEstepe,
+  chapada: imgChapada,
+  canion_vermelho: imgCanionVermelho,
+  deserto_salgado: imgDesertoSalgado,
+  oasis_tropical: imgOasisTropical,
+  pradaria_florida: imgPradariaFlorida,
+  pico_alpino: imgPicoAlpino,
+  dunas_deserto: imgDunasDeserto,
 };
 
 const DESCRICOES_BIOMAS: Record<string, string> = {
@@ -176,6 +202,7 @@ function ArteBiomaCard({ bioma }: { bioma: OpcaoBiomaInicial }) {
       <img
         src={bioma.imagem}
         alt={bioma.nome}
+        referrerPolicy="no-referrer"
         className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
         draggable={false}
       />

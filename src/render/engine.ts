@@ -75,6 +75,7 @@ import {
 import { obterOuCriarContextoMundo } from '../gen/geracao';
 import { obterCandidatosCidadeCosteiraMundo } from '../gen/mundo/cidadeCosteiraSpawn';
 import {
+  calcularSpawnJogadorNoAcampamento,
   escolherLocalAcampamento,
   escolherLocalVila,
 } from '../jogo/escolhaLocalEstrutura';
@@ -6396,6 +6397,31 @@ export class EngineIlha {
     this.cameraFP.posicionarNoTile(gxEscolhido, gzEscolhido, yaw, -0.02);
     this.ultimoSpawnTile = [gxEscolhido, gzEscolhido];
     return { gx: gxEscolhido, gz: gzEscolhido, yaw };
+  }
+
+  /**
+   * Posiciona o jogador no seu acampamento inicial, ao lado da cama (saco de dormir)
+   * e do baú inicial, olhando para eles.
+   */
+  posicionarJogadorNoAcampamento(): { gx: number; gz: number; yaw: number } | null {
+    const m = this.mapaAtual;
+    if (!m || !this.acampamento.ativo) return null;
+    const posSaco = this.acampamento.obterPosicaoSaco();
+    const posBau = this.acampamento.obterPosicaoBau();
+    const pos = calcularSpawnJogadorNoAcampamento({
+      tamanhoMapa: m.tamanho,
+      centroX: this.acampamento.centroX,
+      centroZ: this.acampamento.centroZ,
+      yawOrientacao: this.acampamento.yawOrientacao,
+      sacoX: posSaco.x,
+      sacoZ: posSaco.z,
+      bauX: posBau.x,
+      bauZ: posBau.z,
+      ehAgua: (x, z) => Boolean(this.amostrarMundoCriatura(x, z)?.ehAgua),
+    });
+    this.cameraFP.posicionarNoTile(pos.gx, pos.gz, pos.yaw, -0.06);
+    this.ultimoSpawnTile = [pos.gx, pos.gz];
+    return pos;
   }
 
   /** Retorna o plano global determinístico de cavernas do mundo atual. */

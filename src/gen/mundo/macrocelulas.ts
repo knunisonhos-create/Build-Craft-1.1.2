@@ -43,7 +43,7 @@ export const LIMITES_ALTURA_BIOMA: ReadonlyArray<readonly [number, number, numbe
   [20, 50, 55],  // 1: floresta_tropical
   [8, 25, 32],   // 2: savana (mesas até 32)
   [10, 38, 45],  // 3: deserto (mesas e cânions até 45)
-  [4, 12, 14],   // 4: planicie (colinas)
+  [4, 4, 4],    // 4: planicie (plana)
   [2, 5, 6],     // 5: pantano
   [25, 65, 70],  // 6: taiga
   [50, 92, 100], // 7: montanha_roxa

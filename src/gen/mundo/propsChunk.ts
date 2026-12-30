@@ -529,6 +529,7 @@ export function gerarPropsChunk(
         if (temAgua || hLajes <= 0) continue;
         const treeline = LINHA_ARVORES_BLOCOS[bIdx] ?? 32;
         if (hBlocos > treeline) continue;
+        if ((bIdx === 4 || bIdx === 20) && hash2D(gx * 11, gz + 7, seedNum ^ 0x4a19) > 0.32) continue;
 
         const hN = haloLajes[(hz - 1) * dimHalo1 + hx];
         const hS = haloLajes[(hz + 1) * dimHalo1 + hx];
@@ -993,8 +994,8 @@ const AGUA_NENHUMA_LOCAL = 0;
 /** Arbustos com espinhos na floresta tropical: lado da célula candidata e chance por célula. */
 export const ESPACAMENTO_ARBUSTO_ESPINHOS_TROPICAL = 6;
 export const CHANCE_ARBUSTO_ESPINHOS_TROPICAL = 0.30;
-/** Lado da célula (em tiles) para árvores esparsas em Planície e Pradaria Florida (~2–3 por 30×30). */
-export const LADO_CELULA_ARVORE_PLANICIE = 19;
+/** Lado da célula (em tiles) para árvores esparsas em Planície e Pradaria Florida (~1 a cada 50 tiles). */
+export const LADO_CELULA_ARVORE_PLANICIE = 50;
 
 export {
   ESPACAMENTO_CRISTAL_SOMBRIO,
