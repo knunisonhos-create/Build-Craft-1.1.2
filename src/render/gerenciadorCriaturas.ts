@@ -5810,7 +5810,7 @@ export class GerenciadorCriaturas {
         return true;
       }
       const dPorta = Math.hypot(casa.portaX - e.x, casa.portaZ - e.z);
-      if (dPorta <= 0.85) {
+      if (dPorta <= 1.8) {
         e.dormindoNaCasa = true;
         e.x = casa.interiorX;
         e.z = casa.interiorZ;
