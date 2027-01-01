@@ -16,11 +16,13 @@ import {
   type TipoItemId,
 } from './inventarioLogica';
 import {
+  DESNIVEL_MAX_COMBATE_INIMIGO,
   RAIO_COMBATE_INIMIGO_PROXIMO,
   RAIO_PRIORIDADE_NPC_MONSTRO,
   decidirAcaoCliquePrincipal,
   estaEmCombateComInimigoProximo,
   selecionarNpcAlvoMonstro,
+  temInimigoAmeacaDiretaMineracao,
 } from '../render/combateLogica';
 
 function comItens(itens: TipoItemId[]): EstadoInventario {
@@ -286,4 +288,23 @@ test('cinto de equipamentos equipa como adorno, libera 4 slots de ferramenta, ac
   const recusado = desequiparSlot(invCheia, 'adorno');
   assert.equal(recusado, invCheia);
 });
+
+test('inimigo na superfície acima da caverna não trava combate nem mineração subterrânea', () => {
+  const jogadorY = 2;
+  const inimigoAcima = [{ x: 1, y: jogadorY + DESNIVEL_MAX_COMBATE_INIMIGO + 5, z: 0, vivo: true, hostil: true, perseguindo: true }];
+  assert.equal(estaEmCombateComInimigoProximo(0, 0, inimigoAcima, undefined, undefined, jogadorY), false);
+  assert.equal(temInimigoAmeacaDiretaMineracao(0, jogadorY, 0, 1, 0, inimigoAcima), false);
+
+  const inimigoMesmoAndar = [{ x: 5.5, y: jogadorY + 0.5, z: 0, vivo: true, hostil: true }];
+  assert.equal(estaEmCombateComInimigoProximo(0, 0, inimigoMesmoAndar, undefined, undefined, jogadorY), true);
+  // A 5.5m atrás de parede na caverna não bloqueia mineração direta
+  assert.equal(temInimigoAmeacaDiretaMineracao(0, jogadorY, 0, 1, 0, inimigoMesmoAndar), false);
+
+  // Inimigo logo à frente ou nas costas imediatas bloqueia mineração para permitir atacar
+  const inimigoFrente = [{ x: 3.0, y: jogadorY, z: 0, vivo: true, hostil: true }];
+  assert.equal(temInimigoAmeacaDiretaMineracao(0, jogadorY, 0, 1, 0, inimigoFrente), true);
+  const inimigoCostasPerto = [{ x: -2.0, y: jogadorY, z: 0, vivo: true, hostil: true }];
+  assert.equal(temInimigoAmeacaDiretaMineracao(0, jogadorY, 0, 1, 0, inimigoCostasPerto), true);
+});
+
 

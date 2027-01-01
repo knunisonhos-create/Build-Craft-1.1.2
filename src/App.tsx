@@ -338,7 +338,6 @@ import {
   criarEstadoMissoesInicial,
   desistirMissaoEvento,
   deveMostrarExclamacaoNpc,
-  formatarResumoHudMissao,
   garantirAreaMissaoColeta,
   pularTutorialMissaoEvento,
   registrarAbateCriaturaMissao,
@@ -352,6 +351,19 @@ import {
   sanitizarEstadoMissoesEvento,
   type EstadoMissoesEvento,
 } from './jogo/missoesEventoLogica';
+import {
+  MAX_MISSOES_ATIVAS,
+  buscarTrabalhoFazendeiroAtivo,
+  concluirPlantacaoPorTrabalho,
+  contarMissoesAtivasTotal,
+  criarTrabalhoFazendeiro,
+  limparTrabalhosPlantacoesInvalidas,
+  montarListaMissoesAtivasHud,
+  obterPlantacaoProntaParaTrabalho,
+  registrarColheitaTrabalhoFazendeiro,
+  sanitizarTrabalhosFazendeiro,
+  type EstadoTrabalhoFazendeiro,
+} from './jogo/trabalhoFazendeiroLogica';
 import {
   DIAS_REPOSICAO_MORTE_ALDEAO,
   NOMES_TAREFA_AJUDANTE,
@@ -472,6 +484,7 @@ interface SaveLimpo {
   eventoNoturno?: EstadoEventosNoturnos;
   eventoDiurno?: EstadoEventosDiurnos;
   ataqueVila?: EstadoAtaqueVila;
+  trabalhosFazendeiro?: EstadoTrabalhoFazendeiro[];
 }
 
 function ehItemIdValido(valor: unknown): valor is TipoItemId {
@@ -892,6 +905,7 @@ function carregarSaveSlot(slotIdx: IndiceSlotSave): SaveLimpo | null {
             )
           : undefined,
       progressoVilas: sanitizarEstadoProgressoVilas(data.progressoVilas),
+      trabalhosFazendeiro: sanitizarTrabalhosFazendeiro(data.trabalhosFazendeiro),
       vilaPrincipal:
         data.vilaPrincipal &&
         typeof data.vilaPrincipal === 'object' &&
@@ -1082,6 +1096,8 @@ export default function App() {
   });
   const [missoesEvento, setMissoesEvento] = useState<EstadoMissoesEvento | null>(null);
   const [progressoVilas, setProgressoVilas] = useState<EstadoProgressoVilas>({});
+  const [trabalhosFazendeiro, setTrabalhosFazendeiro] = useState<EstadoTrabalhoFazendeiro[]>([]);
+  const [ataqueVilaHud, setAtaqueVilaHud] = useState<EstadoAtaqueVila>(() => criarEstadoAtaqueVilaInicial());
   const [inventarioAberto, setInventarioAberto] = useState(false);
   const [abaInventario, setAbaInventario] = useState<'equipamentos' | 'criar'>('equipamentos');
   const [atalhoInvSel, setAtalhoInvSel] = useState<SelecaoAtalhoEquipado | null>(null);
@@ -1715,6 +1731,7 @@ export default function App() {
   const furtosVilaRef = useRef<Record<string, number>>({});
   const missoesEventoRef = useRef<EstadoMissoesEvento | null>(missoesEvento);
   const progressoVilasRef = useRef<EstadoProgressoVilas>(progressoVilas);
+  const trabalhosFazendeiroRef = useRef<EstadoTrabalhoFazendeiro[]>(trabalhosFazendeiro);
   const inventarioAbertoRef = useRef(inventarioAberto);
   const abaInventarioRef = useRef(abaInventario);
   const habilidadesAbertoRef = useRef(habilidadesAberto);
@@ -1907,6 +1924,12 @@ export default function App() {
         engine.garantirSegundaHortaVila(vilaId);
       }
       engine.sincronizarPlantacoesVila(vilaId, pv.plantacoes);
+      const prontaTrabalho = obterPlantacaoProntaParaTrabalho(
+        pv.plantacoes,
+        trabalhosFazendeiro,
+        vilaId,
+      );
+      engine.definirPlantacaoProntaAgricultorVila(vilaId, prontaTrabalho?.id ?? null);
       engine.sincronizarNivelVila(
         vilaId,
         pv.nivel,
@@ -1915,7 +1938,20 @@ export default function App() {
         hora,
       );
     }
-  }, [missoesEvento, progressoVilas, inventario, hora, fornos, forjas, versaoEstacoesVila]);
+  }, [missoesEvento, progressoVilas, trabalhosFazendeiro, inventario, hora, fornos, forjas, versaoEstacoesVila]);
+  useEffect(() => {
+    trabalhosFazendeiroRef.current = trabalhosFazendeiro;
+  }, [trabalhosFazendeiro]);
+  useEffect(() => {
+    const { trabalhos, removidos } = limparTrabalhosPlantacoesInvalidas(
+      trabalhosFazendeiroRef.current,
+      progressoVilas,
+    );
+    if (removidos.length > 0) {
+      trabalhosFazendeiroRef.current = trabalhos;
+      setTrabalhosFazendeiro(trabalhos);
+    }
+  }, [progressoVilas]);
   useEffect(() => { inventarioAbertoRef.current = inventarioAberto; }, [inventarioAberto]);
   useEffect(() => { abaInventarioRef.current = abaInventario; }, [abaInventario]);
   useEffect(() => { habilidadesAbertoRef.current = habilidadesAberto; }, [habilidadesAberto]);
@@ -2392,6 +2428,7 @@ export default function App() {
                         totalInimigos: criados,
                         derrotados: 0,
                       };
+                      setAtaqueVilaHud(atqAtual);
                       mostrarAvisoHud(
                         `Alerta: Ataque inimigo! ${criados} inimigos marchando do ${pontoOrigem.direcaoTexto} (${DIST_ORIGEM_ATAQUE_VILA} tiles) rumo à vila.`,
                       );
@@ -3223,6 +3260,74 @@ export default function App() {
           tocarSfxUi('denied');
         },
         onColherCulturaVila: (vilaId, plantacaoId, celulaIdx, cultura) => {
+          const nomeItem = CATALOGO_ITENS[cultura].nome;
+          const trabAtivo = buscarTrabalhoFazendeiroAtivo(
+            trabalhosFazendeiroRef.current,
+            vilaId,
+            plantacaoId,
+          );
+          if (trabAtivo) {
+            const pvMap = progressoVilasRef.current;
+            const v = pvMap[vilaId];
+            if (!v) return false;
+            const proxPlant = registrarColheitaCelulaPlantacao(
+              v.plantacoes,
+              plantacaoId,
+              celulaIdx,
+            );
+            const plantAtualizada = proxPlant.find((p) => p.id === plantacaoId);
+            const resTrab = registrarColheitaTrabalhoFazendeiro(
+              trabalhosFazendeiroRef.current,
+              vilaId,
+              plantacaoId,
+              plantAtualizada?.celulasColhidas.length ?? 0,
+            );
+            trabalhosFazendeiroRef.current = resTrab.trabalhos;
+            setTrabalhosFazendeiro(resTrab.trabalhos);
+
+            if (resTrab.concluido && resTrab.trabalhoConcluido) {
+              const tConc = resTrab.trabalhoConcluido;
+              const plantReset = concluirPlantacaoPorTrabalho(proxPlant, plantacaoId);
+              const proxMap: EstadoProgressoVilas = {
+                ...pvMap,
+                [vilaId]: { ...v, plantacoes: plantReset },
+              };
+              progressoVilasRef.current = proxMap;
+              setProgressoVilas(proxMap);
+              engineRef.current?.sincronizarPlantacoesVila(vilaId, plantReset);
+
+              let invTmp = inventarioRef.current;
+              const addMoedas = adicionarItemNaMochila(invTmp, 'moeda', tConc.recompensaMoedas);
+              invTmp = addMoedas.inv;
+              const addItem = adicionarItemNaMochila(invTmp, cultura, tConc.recompensaQtdItem);
+              invTmp = addItem.inv;
+              inventarioRef.current = invTmp;
+              setInventario(invTmp);
+              const semEspaco =
+                addMoedas.adicionados < tConc.recompensaMoedas ||
+                addItem.adicionados < tConc.recompensaQtdItem;
+              mostrarAvisoHud(
+                `Trabalho concluído! Recebeu ${addItem.adicionados}× ${nomeItem} e ${addMoedas.adicionados} moedas.${
+                  semEspaco ? ' (parte não coube na mochila)' : ''
+                }`,
+              );
+              tocarSfxUi('confirm');
+              return true;
+            }
+
+            const proxMap: EstadoProgressoVilas = {
+              ...pvMap,
+              [vilaId]: { ...v, plantacoes: proxPlant },
+            };
+            progressoVilasRef.current = proxMap;
+            setProgressoVilas(proxMap);
+            engineRef.current?.sincronizarPlantacoesVila(vilaId, proxPlant);
+            const prog = resTrab.trabalhoAtualizado?.progresso ?? trabAtivo.progresso + 1;
+            mostrarAvisoHud(`Colheita (Fazendeiro): ${prog}/${trabAtivo.alvo} ${nomeItem}`);
+            tocarSfxUi('confirm');
+            return true;
+          }
+
           const invAtual = inventarioRef.current;
           const multColheita = bonusHabilidadesRef.current.plantacaoVilaMult;
           const qtdColheita =
@@ -3253,7 +3358,6 @@ export default function App() {
           const furtos = (furtosVilaRef.current[vilaId] ?? 0) + 1;
           furtosVilaRef.current[vilaId] = furtos;
           const reacao = engineRef.current?.registrarFurtoVegetalVila(vilaId, furtos);
-          const nomeItem = CATALOGO_ITENS[cultura].nome;
           if (reacao?.modoCombate) {
             mostrarAvisoHud(`Você roubou ${nomeItem}! Agricultores e o guarda estão te atacando!`);
             tocarSfxUi('denied');
@@ -3420,11 +3524,13 @@ export default function App() {
           const derrotados = atq.derrotados + 1;
           const restantes = engineRef.current?.contarInimigosAtaqueVila(atq.vilaId) ?? 0;
           const encerrou = derrotados >= atq.totalInimigos || restantes <= 0;
-          ataqueVilaRef.current = {
+          const proxAtq: EstadoAtaqueVila = {
             ...atq,
             derrotados,
             ataqueAtivo: !encerrou,
           };
+          ataqueVilaRef.current = proxAtq;
+          setAtaqueVilaHud(proxAtq);
           if (encerrou) {
             mostrarAvisoHud('A vila repeliu o ataque inimigo!');
           }
@@ -4437,7 +4543,9 @@ export default function App() {
         const evDiurnoLoad = sanitizarEstadoEventosDiurnos(s.eventoDiurno);
         eventoDiurnoRef.current = evDiurnoLoad;
         setEventoDiurno(evDiurnoLoad);
-        ataqueVilaRef.current = sanitizarEstadoAtaqueVila(s.ataqueVila);
+        const atqVilaLoad = sanitizarEstadoAtaqueVila(s.ataqueVila);
+        ataqueVilaRef.current = atqVilaLoad;
+        setAtaqueVilaHud(atqVilaLoad);
         setLojaMercadorAmaldicoadoAberta(false);
         setDialogoForasteiroAberto(false);
         atualizarSinalCeuPosEstradasRef.current = false;
@@ -4549,8 +4657,15 @@ export default function App() {
           setProgressoVilas(mapVilas);
           missoesEventoRef.current = mapVilas.principal.missao;
           setMissoesEvento(mapVilas.principal.missao);
+          const trabLoad = limparTrabalhosPlantacoesInvalidas(
+            sanitizarTrabalhosFazendeiro(s.trabalhosFazendeiro),
+            mapVilas,
+          ).trabalhos;
+          trabalhosFazendeiroRef.current = trabLoad;
+          setTrabalhosFazendeiro(trabLoad);
           setDialogoMissaoAberto(false);
           setAjudanteDialogo(null);
+          setAgricultorDialogoVilaId(null);
           setDialogoNecromanteAberto(false);
           setDialogoAnjoAberto(false);
         }
@@ -4730,6 +4845,7 @@ export default function App() {
         setEventoDiurno(evDiurnoNovo);
         const atqVilaNovo = criarEstadoAtaqueVilaInicial();
         ataqueVilaRef.current = atqVilaNovo;
+        setAtaqueVilaHud(atqVilaNovo);
         setLojaMercadorAmaldicoadoAberta(false);
         setDialogoForasteiroAberto(false);
         atualizarSinalCeuPosEstradasRef.current = false;
@@ -4768,8 +4884,11 @@ export default function App() {
           setProgressoVilas(mapVilas);
           missoesEventoRef.current = estM;
           setMissoesEvento(estM);
+          trabalhosFazendeiroRef.current = [];
+          setTrabalhosFazendeiro([]);
           setDialogoMissaoAberto(false);
           setAjudanteDialogo(null);
+          setAgricultorDialogoVilaId(null);
         }
         agendarAberturaJogo(idReqInicio);
 
@@ -4815,6 +4934,7 @@ export default function App() {
           eventoNoturno: evNoturnoNovo,
           eventoDiurno: evDiurnoNovo,
           ataqueVila: atqVilaNovo,
+          trabalhosFazendeiro: [],
         };
         gravarSaveSlot(pendente.slotIdx, novoSave);
         setSlotsSave((prev) => {
@@ -6728,6 +6848,7 @@ export default function App() {
         construcao: engine.exportarConstrucaoSalva(),
         missoesEvento: missoesEventoRef.current,
         progressoVilas: progressoVilasRef.current,
+        trabalhosFazendeiro: trabalhosFazendeiroRef.current,
         vilaPrincipal: engine.exportarVilaPrincipal() ?? null,
         acampamento: engine.exportarEstadoAcampamento() ?? null,
       };
@@ -6919,6 +7040,12 @@ export default function App() {
     origemGanchoRef.current = null;
     tempoJogadoBaseSegRef.current = 0;
     inicioSessaoAtivaMsRef.current = null;
+    trabalhosFazendeiroRef.current = [];
+    setTrabalhosFazendeiro([]);
+    setAgricultorDialogoVilaId(null);
+    const atqReset = criarEstadoAtaqueVilaInicial();
+    ataqueVilaRef.current = atqReset;
+    setAtaqueVilaHud(atqReset);
     setSessao3DAtiva(false);
     setTela('menu');
   }, [salvarJogoAgora]);
@@ -7239,21 +7366,71 @@ export default function App() {
             </div>
           )}
 
-          {(buffSopaAtivo ||
-            buffGeleiaAtivo ||
-            buffMinhocaOn ||
-            estadoMagia.regeneracaoSeg > 0 ||
-            estadoMagia.visaoNoturnaSeg > 0 ||
-            estadoMagia.invisibilidadeSeg > 0 ||
-            estadoMagia.forcaSeg > 0 ||
-            estadoMagia.pelePedraSeg > 0 ||
-            estadoMagia.escudoArcanoSeg > 0 ||
-            estadoMagia.luzGuiaSeg > 0 ||
-            estadoMagia.modoBarco ||
-            estadoMagia.modoMontaria ||
-            culinariaTimerAtivo ||
-            (venenoRestanteSeg > 0 && !efeitosAdorno.imunidadeVeneno)) && (
-            <div className="pointer-events-none fixed left-4 top-20 z-30 flex flex-col gap-1.5">
+          {(() => {
+            const listaMissoesHud = montarListaMissoesAtivasHud({
+              progressoVilas,
+              missoesEventoFallback: missoesEvento,
+              trabalhosFazendeiro,
+              ataqueVila: ataqueVilaHud,
+              eventoNoturno,
+              eventoDiurno,
+              inventario,
+              obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
+            });
+            const temBuffAtivo =
+              buffSopaAtivo ||
+              buffGeleiaAtivo ||
+              buffMinhocaOn ||
+              estadoMagia.regeneracaoSeg > 0 ||
+              estadoMagia.visaoNoturnaSeg > 0 ||
+              estadoMagia.invisibilidadeSeg > 0 ||
+              estadoMagia.forcaSeg > 0 ||
+              estadoMagia.pelePedraSeg > 0 ||
+              estadoMagia.escudoArcanoSeg > 0 ||
+              estadoMagia.luzGuiaSeg > 0 ||
+              estadoMagia.modoBarco ||
+              estadoMagia.modoMontaria ||
+              culinariaTimerAtivo ||
+              (venenoRestanteSeg > 0 && !efeitosAdorno.imunidadeVeneno);
+            if (listaMissoesHud.length === 0 && !temBuffAtivo) return null;
+            return (
+              <div className="pointer-events-none fixed left-4 top-16 z-30 flex flex-col gap-1.5">
+                {listaMissoesHud.length > 0 && (
+                  <div className="flex w-64 max-w-[44vw] flex-col gap-1.5">
+                    {listaMissoesHud.map((item) => {
+                      const cls =
+                        item.categoria === 'fazendeiro'
+                          ? 'border-lime-400/45 bg-[#0f1f14]/90 text-lime-100'
+                          : item.categoria === 'evento'
+                            ? 'border-rose-400/55 bg-[#241016]/90 text-rose-100'
+                            : item.pronta
+                              ? 'border-emerald-400/60 bg-[#0d1f18]/90 text-emerald-100'
+                              : 'border-amber-300/40 bg-[#0c1520]/88 text-amber-100';
+                      const labelCls =
+                        item.categoria === 'fazendeiro'
+                          ? 'text-lime-300'
+                          : item.categoria === 'evento'
+                            ? 'text-rose-300'
+                            : item.pronta
+                              ? 'text-emerald-300'
+                              : 'text-amber-300';
+                      return (
+                        <div
+                          key={item.id}
+                          className={`rounded-xl border px-3 py-1.5 shadow-lg backdrop-blur-sm ${cls}`}
+                        >
+                          <div className={`truncate text-[10px] font-bold uppercase tracking-wide ${labelCls}`}>
+                            {item.etiqueta}
+                          </div>
+                          <div className="truncate text-xs font-semibold">{item.titulo}</div>
+                          <div className="truncate text-[11px] opacity-85 tabular-nums">
+                            {item.progressoTexto}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               {buffSopaAtivo && (
                 <div
                   className="flex items-center gap-1.5 rounded-lg border border-purple-300/45 bg-[#1a1026]/88 px-2 py-1 text-xs font-semibold text-purple-100 shadow-lg"
@@ -7429,8 +7606,9 @@ export default function App() {
                   <span className="tabular-nums">Sorte +20% · {formatarTempoBuff(estadoCulinaria.sorteRaroSeg)}</span>
                 </div>
               )}
-            </div>
-          )}
+              </div>
+            );
+          })()}
 
           {esquivaAtivaSeg > 0 && (
             <div
@@ -7692,18 +7870,6 @@ export default function App() {
             </div>
           )}
 
-          {(() => {
-            if (!missoesEvento) return null;
-            const estacoesHud = engineRef.current?.obterEstacoesPresentesNaVila('principal');
-            const resumoHud = formatarResumoHudMissao(missoesEvento, inventario, estacoesHud);
-            if (!resumoHud) return null;
-            return (
-              <div className="pointer-events-none fixed left-4 top-16 z-30 max-w-sm rounded-xl border border-amber-300/35 bg-[#0c1520]/88 px-3 py-1.5 text-xs font-semibold text-amber-200 shadow-lg backdrop-blur-sm">
-                {resumoHud}
-              </div>
-            );
-          })()}
-
           {avisoHud && (() => {
             const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(avisoHud);
             if (ehAlertaCheia) {
@@ -7746,6 +7912,23 @@ export default function App() {
                 xpProximoNivel={xpParaProximoNivelVila(nivelV)}
                 onFechar={() => setDialogoMissaoAberto(false)}
                 onAceitar={() => {
+                  const totalAtivas = contarMissoesAtivasTotal({
+                    progressoVilas: progressoVilasRef.current,
+                    missoesEventoFallback: missoesEventoRef.current,
+                    trabalhosFazendeiro: trabalhosFazendeiroRef.current,
+                    ataqueVila: ataqueVilaRef.current,
+                    eventoNoturno: eventoNoturnoRef.current,
+                    eventoDiurno: eventoDiurnoRef.current,
+                    inventario: inventarioRef.current,
+                    obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
+                  });
+                  if (totalAtivas >= MAX_MISSOES_ATIVAS) {
+                    tocarSfxUi('denied');
+                    mostrarAvisoHud(
+                      `Você já atingiu o limite de ${MAX_MISSOES_ATIVAS} missões ativas simultâneas!`,
+                    );
+                    return;
+                  }
                   const resAceite = aceitarMissaoEvento(estadoMissaoDialogo, inventarioRef.current);
                   const { apoioEntregue, invAtualizado, ...prox } = resAceite;
                   if (invAtualizado) {
@@ -8032,11 +8215,86 @@ export default function App() {
           {agricultorDialogoVilaId && !vida.morto && !dormindo && (() => {
             const vAgric = progressoVilas[agricultorDialogoVilaId];
             if (!vAgric) return null;
+            const missoesAtivasAgora = contarMissoesAtivasTotal({
+              progressoVilas,
+              missoesEventoFallback: missoesEvento,
+              trabalhosFazendeiro,
+              ataqueVila: ataqueVilaHud,
+              eventoNoturno,
+              eventoDiurno,
+              inventario,
+              obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
+            });
             return (
               <DialogoAgricultor
                 nomeVila={vAgric.nomeVila}
                 plantacoes={vAgric.plantacoes}
                 inventario={inventario}
+                trabalhosAtivos={trabalhosFazendeiro.filter(
+                  (t) => t.vilaId === agricultorDialogoVilaId,
+                )}
+                missoesAtivasCount={missoesAtivasAgora}
+                maxMissoesAtivas={MAX_MISSOES_ATIVAS}
+                onAceitarTrabalho={(plantacaoId) => {
+                  const totalAgora = contarMissoesAtivasTotal({
+                    progressoVilas: progressoVilasRef.current,
+                    missoesEventoFallback: missoesEventoRef.current,
+                    trabalhosFazendeiro: trabalhosFazendeiroRef.current,
+                    ataqueVila: ataqueVilaRef.current,
+                    eventoNoturno: eventoNoturnoRef.current,
+                    eventoDiurno: eventoDiurnoRef.current,
+                    inventario: inventarioRef.current,
+                    obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
+                  });
+                  if (totalAgora >= MAX_MISSOES_ATIVAS) {
+                    tocarSfxUi('denied');
+                    return {
+                      sucesso: false,
+                      mensagem: `Limite de ${MAX_MISSOES_ATIVAS} missões ativas atingido.`,
+                    };
+                  }
+                  const plantAlvo = vAgric.plantacoes.find((p) => p.id === plantacaoId);
+                  if (!plantAlvo) {
+                    tocarSfxUi('denied');
+                    return { sucesso: false, mensagem: 'Horta não encontrada.' };
+                  }
+                  if (
+                    buscarTrabalhoFazendeiroAtivo(
+                      trabalhosFazendeiroRef.current,
+                      agricultorDialogoVilaId,
+                      plantacaoId,
+                    )
+                  ) {
+                    return {
+                      sucesso: false,
+                      mensagem: 'Você já está trabalhando nesta horta.',
+                    };
+                  }
+                  const novoTrab = criarTrabalhoFazendeiro(
+                    agricultorDialogoVilaId,
+                    vAgric.nomeVila,
+                    plantAlvo,
+                  );
+                  if (!novoTrab) {
+                    tocarSfxUi('denied');
+                    return {
+                      sucesso: false,
+                      mensagem: 'Esta horta ainda não está pronta para colheita.',
+                    };
+                  }
+                  const proxLista = [...trabalhosFazendeiroRef.current, novoTrab];
+                  trabalhosFazendeiroRef.current = proxLista;
+                  setTrabalhosFazendeiro(proxLista);
+                  tocarSfxUi('confirm');
+                  const nomeItem = CATALOGO_ITENS[novoTrab.cultura].nome;
+                  mostrarAvisoHud(
+                    `Trabalho aceito: colha ${novoTrab.alvo}× ${nomeItem} (+${novoTrab.recompensaQtdItem}× / ${novoTrab.recompensaMoedas}m).`,
+                  );
+                  return {
+                    sucesso: true,
+                    mensagem: `Trabalho aceito! Colha todos os ${novoTrab.alvo} pés de ${nomeItem} para receber ${novoTrab.recompensaQtdItem}× e ${novoTrab.recompensaMoedas} moedas.`,
+                  };
+                }}
                 onFechar={() => setAgricultorDialogoVilaId(null)}
                 onEntregarVegetal={(plantacaoId, itemId) => {
                   const rem = removerItemDaMochila(inventarioRef.current, itemId, 1);

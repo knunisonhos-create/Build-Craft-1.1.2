@@ -270,6 +270,7 @@ import {
   obterDropsCriatura,
   obterParametrosAtaqueArma,
   soltarPuxadaArco,
+  temInimigoAmeacaDiretaMineracao,
   type EstadoTensaoArco,
 } from './combateLogica';
 import {
@@ -3886,14 +3887,42 @@ export class EngineIlha {
     });
   }
 
+  private estaEmCavernaAtual(): boolean {
+    const footY = this.cameraFP.posicao.y - 1.65;
+    return Boolean(
+      this.streaming.consultarCavernaGlobal(
+        this.cameraFP.posicao.x - this.offsetCenaX,
+        footY,
+        this.cameraFP.posicao.z - this.offsetCenaZ,
+      )?.emCaverna,
+    );
+  }
+
+  private ehNodoMineralMineravel(tipo: TipoProp): boolean {
+    const cat = obterInfoNodoColeta(tipo)?.categoria;
+    return (
+      cat === 'rocha' ||
+      cat === 'carvao' ||
+      cat === 'cobre' ||
+      cat === 'ferro' ||
+      cat === 'prata' ||
+      cat === 'ouro' ||
+      cat === 'cristal_sombrio'
+    );
+  }
+
   /** Verdadeiro quando há monstro hostil vivo perto do jogador (ou perseguindo-o) ou até 3s após acertar um golpe em criatura/animal. */
   estaEmCombateComInimigoProximo(): boolean {
     if (!this.modoJogo || this.jogadorMorto) return false;
     if (performance.now() < this.combatePorAcertoAteMs) return true;
+    const jogadorY = this.cameraFP.posicao.y - 1.65;
     return estaEmCombateComInimigoProximo(
       this.cameraFP.posicao.x,
       this.cameraFP.posicao.z,
       this.criaturas.listarHostisParaCombate(),
+      undefined,
+      undefined,
+      jogadorY,
     );
   }
 
@@ -4539,11 +4568,29 @@ export class EngineIlha {
       }
     }
 
-    const alvoNodoRes = emCombateClique ? null : this.nodosColeta.buscarNodoAlvoComDistancia(raioOrig, raioDir, 4.3);
+    const permitirMineracaoCaverna =
+      emCombateClique &&
+      this.estaEmCavernaAtual() &&
+      !temInimigoAmeacaDiretaMineracao(
+        this.cameraFP.posicao.x,
+        this.cameraFP.posicao.y - 1.65,
+        this.cameraFP.posicao.z,
+        raioDir.x,
+        raioDir.z,
+        this.criaturas.listarHostisParaCombate(),
+      );
+    const alvoNodoBruto =
+      !emCombateClique || permitirMineracaoCaverna
+        ? this.nodosColeta.buscarNodoAlvoComDistancia(raioOrig, raioDir, 4.3)
+        : null;
+    const alvoNodoRes =
+      !emCombateClique || (alvoNodoBruto && this.ehNodoMineralMineravel(alvoNodoBruto.nodo.tipo))
+        ? alvoNodoBruto
+        : null;
     const alvoRec = emCombateClique ? null : this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
     const alvoGrama = emCombateClique ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
     const alvoEscolhido = emCombateClique
-      ? null
+      ? (alvoNodoRes ? 'nodo' : null)
       : selecionarAlvoInteracaoColeta({
           ferramentaEquipada: this.armaEquipadaAtual,
           distRecurso: alvoRec?.dist ?? null,
@@ -5706,9 +5753,27 @@ export class EngineIlha {
 
     const alvoRec = emCombateMira ? null : this.recursosChao.buscarRecursoAlvo(raioOrig, raioDir, 4.2);
     const alvoGrama = emCombateMira ? null : this.coberturaGrama.buscarGramaAlvo(raioOrig, raioDir, 3.8);
-    const alvoNodoRes = emCombateMira ? null : this.nodosColeta.buscarNodoAlvoComDistancia(raioOrig, raioDir, 3.9);
+    const permitirMineracaoMiraCaverna =
+      emCombateMira &&
+      this.estaEmCavernaAtual() &&
+      !temInimigoAmeacaDiretaMineracao(
+        this.cameraFP.posicao.x,
+        this.cameraFP.posicao.y - 1.65,
+        this.cameraFP.posicao.z,
+        raioDir.x,
+        raioDir.z,
+        this.criaturas.listarHostisParaCombate(),
+      );
+    const alvoNodoMiraBruto =
+      !emCombateMira || permitirMineracaoMiraCaverna
+        ? this.nodosColeta.buscarNodoAlvoComDistancia(raioOrig, raioDir, 3.9)
+        : null;
+    const alvoNodoRes =
+      !emCombateMira || (alvoNodoMiraBruto && this.ehNodoMineralMineravel(alvoNodoMiraBruto.nodo.tipo))
+        ? alvoNodoMiraBruto
+        : null;
     const alvoMiraEscolhido = emCombateMira
-      ? null
+      ? (alvoNodoRes ? 'nodo' : null)
       : selecionarAlvoInteracaoColeta({
           ferramentaEquipada: this.armaEquipadaAtual,
           distRecurso: alvoRec?.dist ?? null,
@@ -8347,6 +8412,11 @@ export class EngineIlha {
     alvo.sincronizarCulturas3D(vilaId, plantacoes);
   }
 
+  /** Liga ou desliga o '!' e o posicionamento do agricultor ao lado da horta pronta para colheita. */
+  definirPlantacaoProntaAgricultorVila(vilaId: string, plantacaoId: string | null): void {
+    this.criaturas.definirPlantacaoProntaAgricultorVila(vilaId, plantacaoId);
+  }
+
   /** Registra o furto de um vegetal na horta da vila para acionar raiva/ataque dos aldeões e guarda. */
   registrarFurtoVegetalVila(
     vilaId: string,
@@ -10325,13 +10395,37 @@ export class EngineIlha {
           this.projeteis.emitirExplosao(ev.x, ev.y + 0.15, ev.z, ev.escala);
           if (ev.mortoPeloJogador) {
             const drops = obterDropsCriatura(ev.tipo);
+            const yRefMorte = ev.ySolo ?? ev.y;
+            const cavMorte = this.streaming.consultarCavernaGlobal(
+              ev.x - this.offsetCenaX,
+              yRefMorte + 0.35,
+              ev.z - this.offsetCenaZ,
+            );
+            const emCavernaMorte = Boolean(ev.ehCriaturaCaverna || cavMorte?.emCaverna);
+            const yBaseCav = cavMorte?.emCaverna ? cavMorte.pisoY : yRefMorte;
             for (let d = 0; d < drops.length; d++) {
               const drop = drops[d];
               const ang = (d / Math.max(1, drops.length)) * Math.PI * 2 + Math.random() * 0.6;
               const dist = drops.length > 1 ? 0.45 + Math.random() * 0.35 : 0;
-              const dx = ev.x + Math.cos(ang) * dist;
-              const dz = ev.z + Math.sin(ang) * dist;
-              const ySolo = this.amostrarMundoCriatura(dx, dz)?.altura ?? ev.y;
+              let dx = ev.x + Math.cos(ang) * dist;
+              let dz = ev.z + Math.sin(ang) * dist;
+              let ySolo: number;
+              if (emCavernaMorte) {
+                const cavDrop = this.streaming.consultarCavernaGlobal(
+                  dx - this.offsetCenaX,
+                  yBaseCav + 0.35,
+                  dz - this.offsetCenaZ,
+                );
+                if (cavDrop?.emCaverna) {
+                  ySolo = cavDrop.pisoY;
+                } else {
+                  dx = ev.x;
+                  dz = ev.z;
+                  ySolo = yBaseCav;
+                }
+              } else {
+                ySolo = this.amostrarMundoCriatura(dx, dz, yRefMorte + 0.35)?.altura ?? yRefMorte;
+              }
               this.recursosChao.adicionarDrop(drop.itemId, drop.quantidade, dx, ySolo, dz);
             }
           }

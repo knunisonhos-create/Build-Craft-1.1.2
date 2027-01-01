@@ -12,6 +12,12 @@ import {
   type EstadoPlantacaoVila,
 } from '../jogo/plantacaoVilaLogica';
 import {
+  MAX_MISSOES_ATIVAS,
+  TOTAL_CELULAS_HORTA,
+  obterRecompensaTrabalhoFazendeiro,
+  type EstadoTrabalhoFazendeiro,
+} from '../jogo/trabalhoFazendeiroLogica';
+import {
   GradeItensPadrao,
   PainelDetalhesItemPadrao,
   SlotItemPadrao,
@@ -22,6 +28,10 @@ interface DialogoAgricultorProps {
   nomeVila: string;
   plantacoes: readonly EstadoPlantacaoVila[];
   inventario: EstadoInventario;
+  trabalhosAtivos?: readonly EstadoTrabalhoFazendeiro[];
+  missoesAtivasCount?: number;
+  maxMissoesAtivas?: number;
+  onAceitarTrabalho?: (plantacaoId: string) => { sucesso: boolean; mensagem: string };
   onEntregarVegetal: (plantacaoId: string, itemId: TipoItemId) => { sucesso: boolean; mensagem: string };
   onVenderSemente?: (quantidade: number) => { sucesso: boolean; mensagem: string };
   onFechar: () => void;
@@ -37,6 +47,10 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
   nomeVila,
   plantacoes,
   inventario,
+  trabalhosAtivos = [],
+  missoesAtivasCount = 0,
+  maxMissoesAtivas = MAX_MISSOES_ATIVAS,
+  onAceitarTrabalho,
   onEntregarVegetal,
   onVenderSemente,
   onFechar,
@@ -70,6 +84,17 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
   const itemAtivo: TipoItemId | null =
     itemSel && itensDisponiveis.includes(itemSel) ? itemSel : (itensDisponiveis[0] ?? null);
   const totalSlots = Math.max(6, Math.ceil(itensDisponiveis.length / 6) * 6);
+  const trabalhoDaHortaAtiva = ativa
+    ? (trabalhosAtivos.find((t) => t.plantacaoId === ativa.id) ?? null)
+    : null;
+  const podeAceitarTrabalho = Boolean(
+    ativa &&
+      ativa.estagio === 2 &&
+      ativa.celulasColhidas.length < TOTAL_CELULAS_HORTA &&
+      !trabalhoDaHortaAtiva &&
+      onAceitarTrabalho,
+  );
+  const limiteMissoesAtingido = missoesAtivasCount >= maxMissoesAtivas;
 
   return (
     <div
@@ -89,7 +114,7 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
               Agricultor · {nomeVila}
             </h2>
             <p className="text-xs text-slate-400">
-              Entregue 1 vegetal para plantar ou venda sementes raras por {VALOR_VENDA_SEMENTE_AGRICULTOR} moedas cada.
+              Aceite colheitas, entregue 1 vegetal para plantar ou venda sementes ({VALOR_VENDA_SEMENTE_AGRICULTOR} moedas/un.).
             </p>
           </div>
           <button
@@ -143,6 +168,73 @@ export const DialogoAgricultor: React.FC<DialogoAgricultorProps> = ({
               );
             })}
           </div>
+
+          {/* Trabalho de colheita quando a horta selecionada estiver pronta */}
+          {ativa && trabalhoDaHortaAtiva && (
+            <div className="rounded-xl border border-lime-400/40 bg-lime-950/35 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <IconeItem itemId={trabalhoDaHortaAtiva.cultura} className="h-7 w-7 shrink-0" />
+                  <div>
+                    <div className="text-xs font-bold uppercase tracking-wide text-lime-300">
+                      Trabalho de Colheita em Andamento
+                    </div>
+                    <div className="text-xs text-slate-200">
+                      Colha todos os pés de {CATALOGO_ITENS[trabalhoDaHortaAtiva.cultura].nome} ({trabalhoDaHortaAtiva.progresso}/{trabalhoDaHortaAtiva.alvo} un.)
+                    </div>
+                  </div>
+                </div>
+                <span className="text-right text-[11px] font-semibold text-amber-200 tabular-nums">
+                  +{trabalhoDaHortaAtiva.recompensaQtdItem}× · {trabalhoDaHortaAtiva.recompensaMoedas}m
+                </span>
+              </div>
+              <p className="mt-1.5 text-[11px] text-lime-100/80">
+                Os itens colhidos vão para o estoque da vila; ao concluir tudo você recebe a recompensa.
+              </p>
+            </div>
+          )}
+
+          {ativa && podeAceitarTrabalho && (() => {
+            const rec = obterRecompensaTrabalhoFazendeiro(ativa.cultura);
+            const restantes = TOTAL_CELULAS_HORTA - ativa.celulasColhidas.length;
+            const nomeItem = CATALOGO_ITENS[ativa.cultura].nome;
+            return (
+              <div className="rounded-xl border border-emerald-400/45 bg-emerald-950/35 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <IconeItem itemId={ativa.cultura} className="h-8 w-8 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-bold uppercase tracking-wide text-emerald-300">
+                        Trabalho de Colheita · {rec.raridade}
+                      </div>
+                      <div className="text-xs text-slate-100">
+                        Colha {restantes}× {nomeItem} para a vila e receba{' '}
+                        <strong className="text-lime-200">{rec.qtdItem}× {nomeItem}</strong> e{' '}
+                        <strong className="text-amber-300">{rec.moedas} moedas</strong>.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={limiteMissoesAtingido}
+                    onClick={() => {
+                      const res = onAceitarTrabalho?.(ativa.id);
+                      if (res) setFeedback(res.mensagem);
+                    }}
+                    className="rounded-lg border border-emerald-300/60 bg-emerald-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 transition hover:bg-emerald-400 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap"
+                  >
+                    Aceitar Trabalho
+                  </button>
+                </div>
+                <p className="mt-1.5 text-[11px] text-emerald-100/80">
+                  Durante o trabalho, cada item colhido não vai para sua mochila; a recompensa cai ao colher tudo.
+                  {limiteMissoesAtingido
+                    ? ` (Limite de ${maxMissoesAtivas} missões ativas atingido.)`
+                    : ''}
+                </p>
+              </div>
+            );
+          })()}
 
           {/* Grade Y×Y somente com ícone dos vegetais na mochila */}
           <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">

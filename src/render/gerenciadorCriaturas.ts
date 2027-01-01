@@ -228,6 +228,8 @@ export interface ContextoAtualizacaoCriaturas {
     x: number;
     y: number;
     z: number;
+    ySolo?: number;
+    ehCriaturaCaverna?: boolean;
     escala: number;
     mortoPeloJogador: boolean;
     ehAldeia: boolean;
@@ -608,6 +610,7 @@ export class GerenciadorCriaturas {
   private exclamacaoMissaoAtiva = true;
   private exclamacaoMissaoPorVila = new Map<string, boolean>([['principal', true]]);
   private exclamacaoOutraVilaAtiva = false;
+  private plantacaoProntaPorVila = new Map<string, string | null>();
   private outraVilaPopulada = false;
   private vilasPopuladasSet = new Set<string>();
   private readonly cidadesPopuladasSet = new Set<string>();
@@ -1452,8 +1455,8 @@ export class GerenciadorCriaturas {
   }
 
   /** Lista resumida dos monstros hostis (ou corrompidos por Cristal Sombrio) para combate/trilha. */
-  listarHostisParaCombate(): Array<{ x: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> {
-    const lista: Array<{ x: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> = [];
+  listarHostisParaCombate(): Array<{ x: number; y: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> {
+    const lista: Array<{ x: number; y: number; z: number; vivo: boolean; hostil: boolean; perseguindo: boolean }> = [];
     for (const e of this.entidades) {
       const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
       const ehSacHostil =
@@ -1462,6 +1465,7 @@ export class GerenciadorCriaturas {
       if (e.ehBruxaSacrificio && this.sacrificio?.fase !== 'combate') continue;
       lista.push({
         x: e.x,
+        y: e.y,
         z: e.z,
         vivo: e.vida > 0,
         hostil: true,
@@ -2698,6 +2702,8 @@ export class GerenciadorCriaturas {
             x: e.x,
             y: yBase + pose.offsetY,
             z: e.z,
+            ySolo,
+            ehCriaturaCaverna: Boolean(e.ehCriaturaCaverna),
             escala: escalaExp,
             mortoPeloJogador: Boolean(e.mortoPeloJogador),
             ehAldeia: e.ehAldeia,
@@ -2856,7 +2862,7 @@ export class GerenciadorCriaturas {
         if (ctx.resolverColisao) {
           [knx, knz] = ctx.resolverColisao(knx, knz, e.ySoloCache, e.alturaCorpo * this.obterEscalaEfetiva(e), e.raioCorpo);
         }
-        const amK = ctx.amostrarMundo(knx, knz);
+        const amK = ctx.amostrarMundo(knx, knz, e.ySoloCache);
         if (amK && Number.isFinite(amK.altura) && amK.altura >= LIMITE_QUEDA_ABISMO_CRIATURA) {
           e.x = knx;
           e.z = knz;
@@ -2969,6 +2975,15 @@ export class GerenciadorCriaturas {
       const e = this.entidades[i];
       if (e.morrendo || e.vida <= 0) continue;
 
+      if (e.dormindoNaCasa) {
+        e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+        e.velY = 0;
+        e.knockX = 0;
+        e.knockZ = 0;
+        continue;
+      }
+
       const bloqueioMureta = this.impedirMonstroNaMuretaVila(e, e.x, e.z, ctx);
       if (bloqueioMureta.bloqueado) {
         e.x = bloqueioMureta.x;
@@ -2977,8 +2992,9 @@ export class GerenciadorCriaturas {
         e.knockZ = 0;
       }
 
-      if (e.papelVila === 'vendedor' && ctx.vila.ativa && ctx.vila.casas[0]) {
-        const loja = ctx.vila.casas[0];
+      const vilaVend = e.papelVila === 'vendedor' ? this.obterVilaDaEntidade(e, ctx) : null;
+      if (e.papelVila === 'vendedor' && vilaVend?.ativa && vilaVend.casas[0]) {
+        const loja = vilaVend.casas[0];
         const yPiso = loja.y + ALTURA_TOPO_PISO_LOJA;
         e.x = loja.interiorX;
         e.z = loja.interiorZ;
@@ -3100,7 +3116,7 @@ export class GerenciadorCriaturas {
       const djx = e.x - ctx.jogadorX;
       const djz = e.z - ctx.jogadorZ;
       const dSq = djx * djx + djz * djz;
-      const visivelDist = dSq <= DIST_VISIBILIDADE_CRIATURA_SQ;
+      const visivelDist = !e.dormindoNaCasa && dSq <= DIST_VISIBILIDADE_CRIATURA_SQ;
       if (e.inst.root.visible !== visivelDist) {
         e.inst.root.visible = visivelDist;
       }
@@ -3137,13 +3153,13 @@ export class GerenciadorCriaturas {
     const n = this.entidades.length;
     for (let i = 0; i < n; i++) {
       const a = this.entidades[i];
-      if (a.morrendo || a.vida <= 0) continue;
+      if (a.morrendo || a.vida <= 0 || a.dormindoNaCasa) continue;
       if (a.def.voa && a.voando) continue;
       if (a.papelVila === 'vendedor') continue;
 
       for (let j = i + 1; j < n; j++) {
         const b = this.entidades[j];
-        if (b.morrendo || b.vida <= 0) continue;
+        if (b.morrendo || b.vida <= 0 || b.dormindoNaCasa) continue;
         if (b.def.voa && b.voando) continue;
         if (b.papelVila === 'vendedor') continue;
         // Animal preso pela corda/seguindo seu dono não é empurrado por ele (evita tremor)
@@ -3823,6 +3839,20 @@ export class GerenciadorCriaturas {
     }
   }
 
+  /** Define qual plantação está pronta para o agricultor oferecer trabalho de colheita (ou null). */
+  definirPlantacaoProntaAgricultorVila(vilaId: string, plantacaoId: string | null): void {
+    this.plantacaoProntaPorVila.set(vilaId, plantacaoId);
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (e.papelVila !== 'agricultor') continue;
+      const eVila = e.vilaId ?? 'principal';
+      if (eVila !== vilaId) continue;
+      if (e.marcadorExclamacao && !plantacaoId) {
+        e.marcadorExclamacao.visible = false;
+      }
+    }
+  }
+
   /**
    * Sincroniza moradores mortos já repostos, guardas (dia/noite conforme o nível)
    * e NPCs ajudantes especialistas de uma vila.
@@ -3931,6 +3961,7 @@ export class GerenciadorCriaturas {
         ent.npcChave = chave;
         ent.vilaId = vilaId;
         ent.ehNpcOutraVila = vilaId === 'outra';
+        ent.casaVilaIdx = Math.min(i, Math.max(0, vila.casas.length - 1));
         ent.origemX = rx;
         ent.origemZ = rz;
         if (c) ent.yaw = c.yaw;
@@ -4987,6 +5018,7 @@ export class GerenciadorCriaturas {
       destinatario.ehNpcMissaoEvento = true;
       destinatario.npcChave = chaveDestinatario;
       destinatario.vilaId = vilaId;
+      destinatario.casaVilaIdx = 0;
       destinatario.origemX = rx;
       destinatario.origemZ = rz;
       const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
@@ -5014,6 +5046,7 @@ export class GerenciadorCriaturas {
       ent.ehNpcOutraVila = vilaId === 'outra';
       ent.npcChave = chaveMorador;
       ent.vilaId = vilaId;
+      ent.casaVilaIdx = i;
       ent.origemX = c.portaX;
       ent.origemZ = c.portaZ;
       ent.yaw = c.yaw;
@@ -5798,6 +5831,20 @@ export class GerenciadorCriaturas {
     }
   }
 
+  private obterVilaDaEntidade(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+  ): VilaHexagonal {
+    if (e.vilaId === 'outra' && ctx.outraVila?.ativa) {
+      return ctx.outraVila;
+    }
+    if (e.vilaId && e.vilaId !== 'principal' && ctx.vilasExtras) {
+      const extra = ctx.vilasExtras.find((ve) => ve.id === e.vilaId && ve.vila.ativa);
+      if (extra) return extra.vila;
+    }
+    return ctx.vila;
+  }
+
   private gerenciarSonoNaCasa(
     e: EntidadeAtiva,
     ctx: ContextoAtualizacaoCriaturas,
@@ -5824,15 +5871,26 @@ export class GerenciadorCriaturas {
       if (!casa || papel === 'vendedor') {
         e.dormindoNaCasa = true;
         e.inst.root.visible = false;
+        e.modoAnim = 'idle';
+        e.caminho.pontos = [];
+        e.caminho.indice = 0;
+        e.velY = 0;
+        e.knockX = 0;
+        e.knockZ = 0;
         return true;
       }
       const dPorta = Math.hypot(casa.portaX - e.x, casa.portaZ - e.z);
-      if (dPorta <= 1.8) {
+      if (dPorta <= 2.2) {
         e.dormindoNaCasa = true;
         e.x = casa.interiorX;
         e.z = casa.interiorZ;
         e.inst.root.visible = false;
         e.modoAnim = 'idle';
+        e.caminho.pontos = [];
+        e.caminho.indice = 0;
+        e.velY = 0;
+        e.knockX = 0;
+        e.knockZ = 0;
       } else {
         this.moverEmDirecao(e, casa.portaX, casa.portaZ, e.def.velocidade * 1.15, dt, ctx);
         e.modoAnim = 'walk';
@@ -6032,8 +6090,9 @@ export class GerenciadorCriaturas {
       return;
     }
 
-    const vilaAlvo =
-      e.vilaId === 'outra' && ctx.outraVila?.ativa ? ctx.outraVila : ctx.vila;
+    const vilaAlvo = this.obterVilaDaEntidade(e, ctx);
+    const ctxVila: ContextoAtualizacaoCriaturas =
+      vilaAlvo === ctx.vila ? ctx : { ...ctx, vila: vilaAlvo };
 
     if (e.ehNpcAjudante) {
       const esp = e.especialidadeAjudante ?? 'versatil';
@@ -6049,8 +6108,6 @@ export class GerenciadorCriaturas {
       }
 
       if (periodo === 'noite') {
-        const ctxVila: ContextoAtualizacaoCriaturas =
-          vilaAlvo === ctx.vila ? ctx : { ...ctx, vila: vilaAlvo };
         this.gerenciarSonoNaCasa(e, ctxVila, dt);
         if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
         if (e.marcadorRecursoSprite) e.marcadorRecursoSprite.visible = false;
@@ -6419,6 +6476,10 @@ export class GerenciadorCriaturas {
     }
 
     if (e.ehNpcOutraVila) {
+      if (this.gerenciarSonoNaCasa(e, ctxVila, dt)) {
+        if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
+        return;
+      }
       const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
       if (dJog < 9.0) {
         const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
@@ -6509,7 +6570,7 @@ export class GerenciadorCriaturas {
       return;
     }
 
-    if (this.gerenciarSonoNaCasa(e, ctx, dt)) {
+    if (this.gerenciarSonoNaCasa(e, ctxVila, dt)) {
       if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
       return;
     }
@@ -6540,7 +6601,7 @@ export class GerenciadorCriaturas {
     }
 
     if (e.papelVila === 'vendedor') {
-      const loja = ctx.vila.casas[0];
+      const loja = vilaAlvo.casas[0];
       if (loja) {
         const yPiso = loja.y + ALTURA_TOPO_PISO_LOJA;
         e.x = loja.interiorX;
@@ -6561,8 +6622,51 @@ export class GerenciadorCriaturas {
       return;
     }
 
-    if (e.papelVila === 'agricultor' && ctx.vila.celulasHorta.length > 0) {
-      const celulas = ctx.vila.celulasHorta;
+    if (e.papelVila === 'agricultor' && vilaAlvo.celulasHorta.length > 0) {
+      const hortaProntaId = this.plantacaoProntaPorVila.get(vilaNpcId) ?? null;
+      const ehAgricultorPrincipal =
+        e.npcChave?.endsWith(':morador:4') ||
+        !this.entidades.some(
+          (o) =>
+            o !== e &&
+            o.vida > 0 &&
+            o.papelVila === 'agricultor' &&
+            (o.vilaId ?? 'principal') === vilaNpcId &&
+            Boolean(o.npcChave?.endsWith(':morador:4')),
+        );
+      if (hortaProntaId && ehAgricultorPrincipal) {
+        const horta =
+          vilaAlvo.hortas.find((h) => h.id === hortaProntaId) ?? vilaAlvo.hortas[0];
+        if (horta) {
+          if (!e.marcadorExclamacao) {
+            const marcador = this.criarMarcadorExclamacao3D(0xa3e635);
+            e.inst.root.add(marcador);
+            e.marcadorExclamacao = marcador;
+          }
+          e.marcadorExclamacao.visible = true;
+          this.animarMarcadorExclamacao(e.marcadorExclamacao, ctx.tempo);
+          const alvoX = horta.centroX + 3.05;
+          const alvoZ = horta.centroZ;
+          const dHorta = Math.hypot(alvoX - e.x, alvoZ - e.z);
+          if (dHorta > 0.65) {
+            this.moverEmDirecao(e, alvoX, alvoZ, e.def.velocidade * 0.95, dt, ctxVila);
+            e.modoAnim = 'walk';
+          } else {
+            const dJog = Math.hypot(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
+            const yawAlvo =
+              dJog < 10.0
+                ? Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z)
+                : Math.atan2(horta.centroX - e.x, horta.centroZ - e.z);
+            e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.0);
+            e.modoAnim = 'idle';
+          }
+          return;
+        }
+      }
+      if (e.marcadorExclamacao) {
+        e.marcadorExclamacao.visible = false;
+      }
+      const celulas = vilaAlvo.celulasHorta;
       const cel = celulas[e.hortaCelulaIdx % celulas.length];
       if (e.tempoTrabalhoVila > 0) {
         e.tempoTrabalhoVila -= dt;
@@ -6574,7 +6678,7 @@ export class GerenciadorCriaturas {
       }
       const dCel = Math.hypot(cel.x - e.x, cel.z - e.z);
       if (dCel > 0.48) {
-        this.moverEmDirecao(e, cel.x, cel.z, e.def.velocidade * 0.92, dt, ctx);
+        this.moverEmDirecao(e, cel.x, cel.z, e.def.velocidade * 0.92, dt, ctxVila);
         e.modoAnim = 'walk';
       } else {
         e.tempoTrabalhoVila = 1.6 + Math.random() * 0.9;

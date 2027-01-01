@@ -766,9 +766,16 @@ export function avaliarColisaoArmaMonstro(params: {
 export const RAIO_COMBATE_INIMIGO_PROXIMO = 8;
 /** Inimigo que está perseguindo o jogador conta como "em combate" até um pouco mais longe. */
 export const RAIO_COMBATE_INIMIGO_PERSEGUINDO = 12;
+/** Diferença máxima vertical (m) para considerar um inimigo no mesmo andar/caverna do jogador. */
+export const DESNIVEL_MAX_COMBATE_INIMIGO = 4.5;
+/** Alcance direto frontal (m) para priorizar ataque em vez de mineração dentro de cavernas. */
+export const RAIO_AMEACA_DIRETA_MINERACAO = 3.8;
+/** Alcance imediato em qualquer direção (m) para priorizar ataque em vez de mineração dentro de cavernas. */
+export const RAIO_AMEACA_COSTAS_MINERACAO = 2.4;
 
 export interface InimigoCombateInfo {
   x: number;
+  y?: number;
   z: number;
   vivo: boolean;
   hostil: boolean;
@@ -781,13 +788,52 @@ export function estaEmCombateComInimigoProximo(
   inimigos: ReadonlyArray<InimigoCombateInfo>,
   raio: number = RAIO_COMBATE_INIMIGO_PROXIMO,
   raioPerseguindo: number = RAIO_COMBATE_INIMIGO_PERSEGUINDO,
+  jogadorY?: number,
 ): boolean {
   for (let i = 0; i < inimigos.length; i++) {
     const e = inimigos[i];
     if (!e.vivo || !e.hostil) continue;
+    if (jogadorY !== undefined && e.y !== undefined && Math.abs(e.y - jogadorY) > DESNIVEL_MAX_COMBATE_INIMIGO) {
+      continue;
+    }
     const d = Math.hypot(e.x - jogadorX, e.z - jogadorZ);
     if (d <= raio) return true;
     if (e.perseguindo && d <= raioPerseguindo) return true;
+  }
+  return false;
+}
+
+/**
+ * Dentro de cavernas, inimigos atrás de paredes em salas adjacentes não devem impedir
+ * a mineração de rochas/veios quando não há ameaça imediata ao alcance do jogador.
+ */
+export function temInimigoAmeacaDiretaMineracao(
+  jogadorX: number,
+  jogadorY: number,
+  jogadorZ: number,
+  frenteX: number,
+  frenteZ: number,
+  inimigos: ReadonlyArray<InimigoCombateInfo>,
+  raioDireto: number = RAIO_AMEACA_DIRETA_MINERACAO,
+  raioCostas: number = RAIO_AMEACA_COSTAS_MINERACAO,
+): boolean {
+  const fLen = Math.hypot(frenteX, frenteZ);
+  const fx = fLen > 1e-4 ? frenteX / fLen : 0;
+  const fz = fLen > 1e-4 ? frenteZ / fLen : 1;
+  for (let i = 0; i < inimigos.length; i++) {
+    const e = inimigos[i];
+    if (!e.vivo || !e.hostil) continue;
+    if (e.y !== undefined && Math.abs(e.y - jogadorY) > DESNIVEL_MAX_COMBATE_INIMIGO) {
+      continue;
+    }
+    const dx = e.x - jogadorX;
+    const dz = e.z - jogadorZ;
+    const d = Math.hypot(dx, dz);
+    if (d <= raioCostas) return true;
+    if (d <= raioDireto && d > 1e-4) {
+      const dot = (dx * fx + dz * fz) / d;
+      if (dot >= 0.2) return true;
+    }
   }
   return false;
 }
