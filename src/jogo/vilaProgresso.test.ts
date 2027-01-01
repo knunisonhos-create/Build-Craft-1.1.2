@@ -136,16 +136,17 @@ test('nível 3 libera 1º ajudante com 3 opções; nível 4 libera 2º ajudante 
   assert.equal(obterPeriodoDiaAjudante(15), 'tarde');
   assert.equal(obterPeriodoDiaAjudante(21), 'noite');
 
-  // Tarde acumula terra para o versátil, 3-7 carne/couro/peixe para o caçador e 3-7 frutas/cogumelos/vegetais para o coletor
+  // Tarde acumula terra para o versátil, 1-3 carnes para o caçador e 1-5 frutas para o coletor
   vila = simularColetaAjudantes(vila, 15, 1);
-  assert.ok((vila.ajudantes[0].estoque.terra_seca ?? 0) > 0);
+  const qtdVersatil = vila.ajudantes[0].estoque.terra_seca ?? 0;
+  assert.ok(qtdVersatil >= 5 && qtdVersatil <= 20, `versátil fora da faixa 5-20: ${qtdVersatil}`);
   const totalCacador = totalItensEstoqueAjudante(vila.ajudantes[1]);
-  assert.ok(totalCacador >= 3 && totalCacador <= 7);
+  assert.ok(totalCacador >= 1 && totalCacador <= 3, `caçador fora da faixa 1-3: ${totalCacador}`);
   for (const id of Object.keys(vila.ajudantes[1].estoque)) {
     assert.ok(ITENS_CACADOR.includes(id as (typeof ITENS_CACADOR)[number]));
   }
   const totalColetor = totalItensEstoqueAjudante(vila.ajudantes[2]);
-  assert.ok(totalColetor >= 3 && totalColetor <= 7);
+  assert.ok(totalColetor >= 1 && totalColetor <= 5, `coletor fora da faixa 1-5: ${totalColetor}`);
   for (const id of Object.keys(vila.ajudantes[2].estoque)) {
     assert.ok(ITENS_COLETOR_FRUTAS.includes(id as (typeof ITENS_COLETOR_FRUTAS)[number]));
   }
@@ -196,6 +197,16 @@ test('produção diária fixa dos ajudantes varia por bioma e raridade regional 
   const fazendaPlanicie = calcularQuantidadeDiariaAjudante('principal', 'fazenda', 'planicie');
   const fazendaGeleira = calcularQuantidadeDiariaAjudante('principal', 'fazenda', 'geleira');
   assert.ok(fazendaPlanicie.quantidade > fazendaGeleira.quantidade);
+
+  for (const bioma of ['floresta_tropical', 'deserto', 'montanha_roxa', 'pantano', 'planicie', 'geleira']) {
+    for (const tarefa of ['pedra', 'fibra_grama', 'madeira', 'terra_seca', 'fazenda'] as const) {
+      const prev = calcularQuantidadeDiariaAjudante('principal', tarefa, bioma);
+      assert.ok(
+        prev.quantidade >= 5 && prev.quantidade <= 20,
+        `${tarefa} em ${bioma} fora de 5-20: ${prev.quantidade}`,
+      );
+    }
+  }
 
   // Persistência do bioma na vila e entrega da quantidade fixa da tabela
   let vila = concederXpVila(

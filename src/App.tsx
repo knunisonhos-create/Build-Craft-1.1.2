@@ -426,6 +426,8 @@ interface SaveLimpo {
   horaDia: number;
   /** Horas de jogo decorridas desde o início do mundo (usado na taxa de inimigos após o Dia 1). */
   horasDecorridas?: number;
+  /** Tempo real jogado neste save, em segundos (exibido em horas nos slots de save). */
+  tempoJogadoSegundos?: number;
   energia: number;
   atualizadoEm: number;
   vida?: EstadoVida;
@@ -837,6 +839,12 @@ function carregarSaveSlot(slotIdx: IndiceSlotSave): SaveLimpo | null {
         typeof data.horasDecorridas === 'number' && Number.isFinite(data.horasDecorridas) && data.horasDecorridas >= 0
           ? data.horasDecorridas
           : undefined,
+      tempoJogadoSegundos:
+        typeof data.tempoJogadoSegundos === 'number' &&
+        Number.isFinite(data.tempoJogadoSegundos) &&
+        data.tempoJogadoSegundos >= 0
+          ? data.tempoJogadoSegundos
+          : 0,
       energia: typeof data.energia === 'number' ? data.energia : 100,
       modoVoo: Boolean(data.modoVoo),
       atualizadoEm: typeof data.atualizadoEm === 'number' ? data.atualizadoEm : Date.now(),
@@ -1699,6 +1707,13 @@ export default function App() {
   const habilidadesAbertoRef = useRef(habilidadesAberto);
   const menuPausaAbertoRef = useRef(menuPausaAberto);
   const mundoPausadoRef = useRef(false);
+  const tempoJogadoBaseSegRef = useRef<number>(0);
+  const inicioSessaoAtivaMsRef = useRef<number | null>(null);
+  const obterTempoJogadoSegundos = useCallback(() => {
+    const inicio = inicioSessaoAtivaMsRef.current;
+    const extra = inicio !== null ? Math.max(0, (Date.now() - inicio) / 1000) : 0;
+    return tempoJogadoBaseSegRef.current + extra;
+  }, []);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
   const forjasRef = useRef(forjas);
@@ -4172,6 +4187,11 @@ export default function App() {
         engine.definirHorasDecorridasMundo(
           s.horasDecorridas ?? Math.max(0, s.horaDia - HORA_INICIAL_JOGO),
         );
+        tempoJogadoBaseSegRef.current =
+          typeof s.tempoJogadoSegundos === 'number' && Number.isFinite(s.tempoJogadoSegundos) && s.tempoJogadoSegundos >= 0
+            ? s.tempoJogadoSegundos
+            : 0;
+        inicioSessaoAtivaMsRef.current = null;
         const mvSave = Boolean(s.modoVoo);
         modoVooAtivoRef.current = mvSave;
         setModoVooAtivo(mvSave);
@@ -4633,6 +4653,7 @@ export default function App() {
           yaw: yawFinal,
           horaDia: HORA_INICIAL_JOGO,
           horasDecorridas: 0,
+          tempoJogadoSegundos: 0,
           energia: 100,
           atualizadoEm: Date.now(),
           vida: vidaNova,
@@ -6527,6 +6548,7 @@ export default function App() {
         yaw: engine.cameraFP.yaw,
         horaDia: horaRef.current,
         horasDecorridas: engine.obterHorasDecorridasMundo(),
+        tempoJogadoSegundos: Math.floor(obterTempoJogadoSegundos()),
         energia: energiaRef.current,
         vida: vidaRef.current,
         inventario: inventarioRef.current,
@@ -6628,7 +6650,26 @@ export default function App() {
       gravarSaveSlot(slotAtivoRef.current, save);
     }
     return save;
-  }, []);
+  }, [obterTempoJogadoSegundos]);
+
+  // Cronômetro de tempo real jogado no save (sem timers extras: apenas timestamp de início/pausa)
+  useEffect(() => {
+    const ativo = tela === 'jogando' && !gerando && !menuPausaAberto;
+    if (ativo) {
+      if (inicioSessaoAtivaMsRef.current === null) {
+        inicioSessaoAtivaMsRef.current = Date.now();
+      }
+    } else if (inicioSessaoAtivaMsRef.current !== null) {
+      tempoJogadoBaseSegRef.current += Math.max(0, (Date.now() - inicioSessaoAtivaMsRef.current) / 1000);
+      inicioSessaoAtivaMsRef.current = null;
+    }
+    return () => {
+      if (inicioSessaoAtivaMsRef.current !== null) {
+        tempoJogadoBaseSegRef.current += Math.max(0, (Date.now() - inicioSessaoAtivaMsRef.current) / 1000);
+        inicioSessaoAtivaMsRef.current = null;
+      }
+    };
+  }, [tela, gerando, menuPausaAberto]);
 
   // Salvamento automático escalonado em 3 partes leves (salva só o que mudou) + completo ao sair/ocultar
   useEffect(() => {
@@ -6802,6 +6843,10 @@ export default function App() {
         biomaNome: save.biomaNome,
         seed: save.parametros.seed,
         dia: Math.max(1, Math.floor(horasTotais / 24) + 1),
+        tempoJogadoSegundos:
+          typeof save.tempoJogadoSegundos === 'number' && Number.isFinite(save.tempoJogadoSegundos)
+            ? save.tempoJogadoSegundos
+            : 0,
         biomasExploradosCount: coletarBiomasDeSave(save).length,
         atualizadoEm: save.atualizadoEm,
         modoVoo: Boolean(save.modoVoo),
@@ -7608,6 +7653,7 @@ export default function App() {
                       contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
                         Object.keys(forjasRef.current).length > 0,
                     ),
+                    vAtiva?.nivel,
                   );
                   if (vilaDialogoId === 'principal') {
                     missoesEventoRef.current = prox;
@@ -7642,6 +7688,10 @@ export default function App() {
                     contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
                       Object.keys(forjasRef.current).length > 0,
                   );
+                  const xpPrevisto = xpRecompensaMissao(nivelMissao);
+                  const nivelVilaPrevisto = vAtiva
+                    ? concederXpVila(vAtiva, xpPrevisto).vila.nivel
+                    : undefined;
                   const res = resgatarRecompensaMissaoEvento(
                     estadoMissaoDialogo,
                     inventarioRef.current,
@@ -7652,6 +7702,7 @@ export default function App() {
                       vilaMundoZ: vPos.mundoZ,
                       parametros: ultimoParamsRef.current ?? undefined,
                       contextoLocais,
+                      nivelVila: nivelVilaPrevisto,
                     },
                   );
                   if (!res.ok) {

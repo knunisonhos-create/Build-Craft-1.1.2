@@ -189,3 +189,14 @@ export function ehBiomaDesbloqueado(
   if (biomaId === BIOMA_INICIAL_LIBERADO) return true;
   return biomasDesbloqueados.has(biomaId);
 }
+
+/** Formata o tempo real jogado em um save (segundos -> "Xh YYm", ex.: "0h 15m", "12h 04m"). */
+export function formatarTempoJogado(segundos: number | undefined): string {
+  const s = typeof segundos === 'number' && Number.isFinite(segundos) && segundos > 0
+    ? Math.floor(segundos)
+    : 0;
+  const totalMin = Math.floor(s / 60);
+  const horas = Math.floor(totalMin / 60);
+  const minutos = totalMin % 60;
+  return `${horas}h ${String(minutos).padStart(2, '0')}m`;
+}

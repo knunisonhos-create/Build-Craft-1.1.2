@@ -6,6 +6,7 @@ import {
   TOTAL_SLOTS_SAVE,
   analisarBiomasDesbloqueadosDosSaves,
   ehBiomaDesbloqueado,
+  formatarTempoJogado,
   lerRegistroBiomasDesbloqueados,
   migrarSaveLegadoParaSlot0,
   obterChaveSlot,
@@ -84,4 +85,13 @@ test('migra save legado para o slot 0 preservando biomas', () => {
   assert.ok(lista.includes('planicie'));
   assert.ok(lista.includes('savana'));
   assert.ok(lista.includes('montanha_roxa'));
+});
+
+test('formatarTempoJogado formata segundos reais em horas e minutos', () => {
+  assert.equal(formatarTempoJogado(undefined), '0h 00m');
+  assert.equal(formatarTempoJogado(-10), '0h 00m');
+  assert.equal(formatarTempoJogado(0), '0h 00m');
+  assert.equal(formatarTempoJogado(900), '0h 15m');
+  assert.equal(formatarTempoJogado(3661), '1h 01m');
+  assert.equal(formatarTempoJogado(12 * 3600 + 4 * 60 + 59), '12h 04m');
 });

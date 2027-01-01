@@ -118,7 +118,7 @@ export function DialogoAjudanteVila({
       return 'Tarde · Caçando animais pelos arredores da vila';
     }
     if (ajudante.especialidade === 'coletor_frutas') {
-      return 'Tarde · Colhendo frutas, cogumelos e ervas pela natureza';
+      return 'Tarde · Colhendo frutas silvestres pela natureza';
     }
     if (ajudante.especialidade === 'minerador') {
       return 'Tarde · Procurando minérios longe da vila';

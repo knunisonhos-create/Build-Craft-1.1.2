@@ -23,7 +23,7 @@ import {
   RAIO_PRE_MODELO_MAX,
   RAIO_PRE_MODELO_MIN,
 } from '../render/otimizacaoDinamicaLogica';
-import type { IndiceSlotSave } from '../jogo/savesLogica';
+import { formatarTempoJogado, type IndiceSlotSave } from '../jogo/savesLogica';
 import type { ResumoSlotSave } from './TelaInicial';
 
 interface PropsMenuPausa {
@@ -248,7 +248,7 @@ export function MenuPausa({
                   </div>
                   {r ? (
                     <span className="mt-1 text-xs text-slate-200">
-                      {r.biomaNome} · Dia {r.dia} · {r.biomasExploradosCount} biomas
+                      {r.biomaNome} · Dia {r.dia} · {formatarTempoJogado(r.tempoJogadoSegundos)} · {r.biomasExploradosCount} biomas
                     </span>
                   ) : (
                     <span className="mt-1 text-xs text-slate-500">Vazio</span>

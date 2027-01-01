@@ -4,11 +4,11 @@
  * - Nível 2: +1 casa, +1 fazenda (horta_1).
  * - Nível 3: +1 casa, +1 ajudante versátil (Pedra/Fibra/Madeira), +1 guarda diurno.
  * - Nível 4: +1 casa, libera Terra e Fazenda no ajudante versátil + 2 novos ajudantes automáticos:
- *            Caçador de Animais (3–7 carne/couro/peixe) e Coletor de Frutas (3–7 frutas/cogumelos/vegetais).
+ *            Caçador de Animais (1–3 carnes) e Coletor de Frutas (1–5 frutas) + missões de Nível 2.
  * - Nível 5: +1 casa, +3 soldados (total: 2 guardas de dia e 3 guardas de noite).
  * - Nível 6: +1 casa, +1 ajudante Minerador (coleta cobre/ferro/prata/ouro até 100 blocos).
  * - Nível 7: +1 casa, +1 ajudante Construtor de Tijolos (requer forno construído pelo jogador na vila;
- *            trabalha nos fornos pela manhã entregando tijolos e vai ao rio com a pá à tarde).
+ *            trabalha nos fornos pela manhã entregando tijolos e vai ao rio com a pá à tarde) + missões de Nível 3.
  * - Nível 8: +1 casa e muralha de pedra simples de 4 tijolos de altura ao redor de toda a vila com portão.
  * - Morte de aldeão: vila perde XP e leva 2 dias para aparecer um NPC substituto.
  */
@@ -82,11 +82,11 @@ export const NOMES_ESPECIALIDADE_AJUDANTE: Record<EspecialidadeAjudanteVila, str
 };
 
 export const DESCRICAO_ESPECIALIDADE_AJUDANTE: Record<EspecialidadeAjudanteVila, string> = {
-  versatil: 'Coleta o recurso escolhido à tarde (até 100 blocos) e entrega pela manhã.',
+  versatil: 'Coleta o recurso escolhido à tarde (até 100 blocos) e entrega toda manhã de 5 a 20 unidades.',
   cacador:
-    'Caça animais à tarde pela região e entrega toda manhã de 3 a 7 unidades de carne, couro ou peixe.',
+    'Caça animais à tarde pela região e entrega toda manhã de 1 a 3 carnes.',
   coletor_frutas:
-    'Colhe frutas silvestres, cogumelos e vegetais naturais à tarde e entrega toda manhã de 3 a 7 unidades.',
+    'Colhe frutas silvestres à tarde pela região e entrega toda manhã de 1 a 5 frutas.',
   minerador:
     'Explora veios e rochas à tarde (até 100 blocos) coletando minérios de cobre, ferro, prata ou ouro.',
   construtor_tijolos:
@@ -96,19 +96,13 @@ export const DESCRICAO_ESPECIALIDADE_AJUDANTE: Record<EspecialidadeAjudanteVila,
 export const ITENS_CACADOR: readonly TipoItemId[] = [
   'carne_crua',
   'carne_ave_crua',
-  'couro',
-  'peixe_cru',
 ] as const;
 
 export const ITENS_COLETOR_FRUTAS: readonly TipoItemId[] = [
   'amora_roxa',
   'amora_vermelha',
-  'cogumelo',
-  'erva_medicinal',
-  'cenoura',
-  'batata',
-  'tomate',
-  'abobora',
+  'maca_silvestre',
+  'banana_selvagem',
 ] as const;
 
 export const ITENS_MINERADOR: readonly TipoItemId[] = [
@@ -506,11 +500,11 @@ function hashDeterministico(txt: string): number {
  * Valores base antes do ajuste de bioma e raridade regional.
  */
 export const BASE_PRODUCAO_DIARIA_AJUDANTE: Record<TarefaAjudanteVila, number> = {
-  pedra: 6,
-  fibra_grama: 8,
-  madeira: 6,
-  terra_seca: 8,
-  fazenda: 6,
+  pedra: 11,
+  fibra_grama: 13,
+  madeira: 11,
+  terra_seca: 13,
+  fazenda: 11,
 };
 
 export const MULTIPLICADOR_RARIDADE_REGIAO: Record<RaridadeRegiaoRecurso, number> = {
@@ -631,7 +625,7 @@ export function calcularQuantidadeDiariaAjudante(
   const multBioma = MULTIPLICADOR_BIOMA_RECURSO[b]?.[tarefa] ?? 1.0;
   const raridade = obterRaridadeRegiaoAjudante(vilaId, tarefa, b);
   const multRaridade = MULTIPLICADOR_RARIDADE_REGIAO[raridade];
-  const quantidade = Math.max(2, Math.round(base * multBioma * multRaridade));
+  const quantidade = Math.min(20, Math.max(5, Math.round(base * multBioma * multRaridade)));
   return {
     quantidade,
     raridade,
@@ -646,10 +640,18 @@ export function calcularPrevisaoDiariaEspecialista(
   biomaId?: string,
 ): { minimo: number; maximo: number; raridade: RaridadeRegiaoRecurso; nomeRaridade: string } {
   const raridade = obterRaridadeEspecialista(vilaId, especialidade, biomaId);
-  if (especialidade === 'cacador' || especialidade === 'coletor_frutas') {
+  if (especialidade === 'cacador') {
     return {
-      minimo: 3,
-      maximo: 7,
+      minimo: 1,
+      maximo: 3,
+      raridade,
+      nomeRaridade: NOMES_RARIDADE_REGIAO[raridade],
+    };
+  }
+  if (especialidade === 'coletor_frutas') {
+    return {
+      minimo: 1,
+      maximo: 5,
       raridade,
       nomeRaridade: NOMES_RARIDADE_REGIAO[raridade],
     };
@@ -680,16 +682,15 @@ function gerarLoteCacador(
   const b = biomaId.toLowerCase();
   const h = hashDeterministico(`${vilaId}:cacador:${b}:${dia}`);
   const raridade = obterRaridadeEspecialista(vilaId, 'cacador', b);
-  const baseMin = raridade === 'abundante' ? 5 : raridade === 'comum' ? 4 : 3;
-  const span = raridade === 'raro' ? 3 : 4;
-  const quantidade = Math.min(7, Math.max(3, baseMin + (h % span)));
+  const qtdBruta =
+    raridade === 'abundante'
+      ? 2 + (h % 2)
+      : raridade === 'comum'
+        ? 1 + (h % 3)
+        : 1 + (h % 2);
+  const quantidade = Math.min(3, Math.max(1, qtdBruta));
 
-  // Biomas úmidos/costeiros favorecem peixe; savana/floresta favorecem carne e couro
-  const ehUmido = b.includes('pantano') || b.includes('mangue') || b.includes('costa') || b.includes('oasis');
-  const pool: TipoItemId[] = ehUmido
-    ? ['peixe_cru', 'carne_crua', 'couro', 'carne_ave_crua']
-    : ['carne_crua', 'couro', 'carne_ave_crua', 'peixe_cru'];
-  const item = pool[(h >>> 5) % pool.length];
+  const item = ITENS_CACADOR[(h >>> 5) % ITENS_CACADOR.length];
   return { [item]: quantidade };
 }
 
@@ -701,23 +702,26 @@ function gerarLoteColetorFrutas(
   const b = biomaId.toLowerCase();
   const h = hashDeterministico(`${vilaId}:coletor_frutas:${b}:${dia}`);
   const raridade = obterRaridadeEspecialista(vilaId, 'coletor_frutas', b);
-  const baseMin = raridade === 'abundante' ? 5 : raridade === 'comum' ? 4 : 3;
-  const span = raridade === 'raro' ? 3 : 4;
-  const total = Math.min(7, Math.max(3, baseMin + (h % span)));
+  const totalBruto =
+    raridade === 'abundante'
+      ? 3 + (h % 3)
+      : raridade === 'comum'
+        ? 2 + (h % 3)
+        : raridade === 'incomum'
+          ? 2 + (h % 2)
+          : 1 + (h % 2);
+  const total = Math.min(5, Math.max(1, totalBruto));
 
-  const frutas: readonly TipoItemId[] = ['amora_roxa', 'amora_vermelha'];
-  const cogumelosEErvas: readonly TipoItemId[] = ['cogumelo', 'erva_medicinal'];
-  const vegetaisNat: readonly TipoItemId[] = ['cenoura', 'batata', 'tomate', 'abobora'];
+  const ehTropical = b.includes('tropical') || b.includes('bambu') || b.includes('oasis') || b.includes('mangue');
+  const poolFrutas: readonly TipoItemId[] = ehTropical
+    ? ['banana_selvagem', 'amora_roxa', 'amora_vermelha', 'maca_silvestre']
+    : ['amora_roxa', 'amora_vermelha', 'maca_silvestre'];
 
-  const escolhidos: TipoItemId[] = [
-    frutas[(h >>> 3) % frutas.length],
-    cogumelosEErvas[(h >>> 7) % cogumelosEErvas.length],
-    vegetaisNat[(h >>> 11) % vegetaisNat.length],
-  ];
-  const qtdTipos = total >= 5 ? 3 : 2;
+  const escolhidaA = poolFrutas[(h >>> 3) % poolFrutas.length];
+  const escolhidaB = poolFrutas[(h >>> 7) % poolFrutas.length];
   const lote: Partial<Record<TipoItemId, number>> = {};
   for (let i = 0; i < total; i++) {
-    const item = escolhidos[(i + (h % qtdTipos)) % qtdTipos];
+    const item = total >= 3 && i % 2 === 1 ? escolhidaB : escolhidaA;
     lote[item] = (lote[item] ?? 0) + 1;
   }
   return lote;
@@ -1017,6 +1021,7 @@ export function avancarTempoVila(
     vilaMundoZ,
     params,
     contextoLocais,
+    vila.nivel,
   );
   const novaHora = ((horaAnterior + deltaHoras) % 24 + 24) % 24;
   const diasPulados = Math.max(0, av.estado.diaAtual - vila.missao.diaAtual);
@@ -1069,10 +1074,10 @@ export function avancarTempoVila(
 export function obterDescricaoProximoNivelVila(nivel: number): string {
   if (nivel < 2) return 'Nível 2: +1 casa e +1 fazenda';
   if (nivel === 2) return 'Nível 3: +1 casa, 1º ajudante e +1 guarda diurno';
-  if (nivel === 3) return 'Nível 4: +1 casa, Caçador de Animais, Coletor de Frutas, Terra e Fazenda';
+  if (nivel === 3) return 'Nível 4: +1 casa, Caçadora, Coletor de Frutas, Terra, Fazenda e missões Nv. 2';
   if (nivel === 4) return 'Nível 5: +1 casa e +3 soldados (2 de dia, 3 de noite)';
   if (nivel === 5) return 'Nível 6: +1 casa e ajudante Minerador';
-  if (nivel === 6) return 'Nível 7: +1 casa e Construtor de Tijolos (requer forno na vila)';
+  if (nivel === 6) return 'Nível 7: +1 casa, Construtor de Tijolos (requer forno) e missões Nv. 3';
   if (nivel === 7) return 'Nível 8: +1 casa e muralha de pedra de 4 tijolos com portão';
   return 'Vila no auge · Todos os ajudantes, soldados e muralha de pedra liberados';
 }

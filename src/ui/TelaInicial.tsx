@@ -25,6 +25,7 @@ import {
   BIOMA_INICIAL_LIBERADO,
   TOTAL_SLOTS_SAVE,
   ehBiomaDesbloqueado,
+  formatarTempoJogado,
   type IndiceSlotSave,
 } from '../jogo/savesLogica';
 import type { QualidadeGrafica } from '../tipos';
@@ -88,6 +89,7 @@ export interface ResumoSlotSave {
   biomaNome: string;
   seed: string;
   dia: number;
+  tempoJogadoSegundos: number;
   biomasExploradosCount: number;
   atualizadoEm: number;
   modoVoo: boolean;
@@ -555,6 +557,12 @@ export function TelaInicial({
                               <span>Dia</span>
                               <span className="font-mono font-bold text-slate-100 tabular-nums">
                                 {resumo.dia}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between">
+                              <span>Tempo de jogo</span>
+                              <span className="font-mono font-bold text-sky-300 tabular-nums">
+                                {formatarTempoJogado(resumo.tempoJogadoSegundos)}
                               </span>
                             </div>
                             <div className="flex items-center justify-between">

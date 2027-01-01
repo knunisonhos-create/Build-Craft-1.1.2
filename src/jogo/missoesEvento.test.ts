@@ -37,6 +37,9 @@ import {
   iniciarEscoltaMissao,
   itemColetaExisteNoBioma,
   missaoProntaParaEntrega,
+  NIVEL_VILA_MISSAO_NIVEL_2,
+  NIVEL_VILA_MISSAO_NIVEL_3,
+  nivelMaximoMissao,
   nivelMaximoParaDia,
   pularTutorialMissaoEvento,
   registrarAbateCriaturaMissao,
@@ -65,9 +68,52 @@ test('regras de desbloqueio dos 3 níveis e XP (60 / 100 / 180)', () => {
   assert.equal(nivelMaximoParaDia(DIAS_ATE_NIVEL_3), 2);
   assert.equal(nivelMaximoParaDia(16), 3);
   assert.equal(nivelMaximoParaDia(40), 3);
+  assert.equal(NIVEL_VILA_MISSAO_NIVEL_2, 4);
+  assert.equal(NIVEL_VILA_MISSAO_NIVEL_3, 7);
+  assert.equal(nivelMaximoMissao(1, 1), 1);
+  assert.equal(nivelMaximoMissao(1, 3), 1);
+  assert.equal(nivelMaximoMissao(1, 4), 2);
+  assert.equal(nivelMaximoMissao(1, 6), 2);
+  assert.equal(nivelMaximoMissao(1, 7), 3);
+  assert.equal(nivelMaximoMissao(1, 8), 3);
+  assert.equal(nivelMaximoMissao(6, 1), 2);
+  assert.equal(nivelMaximoMissao(16, 1), 3);
   assert.equal(xpRecompensaMissao(1), 60);
   assert.equal(xpRecompensaMissao(2), 100);
   assert.equal(xpRecompensaMissao(3), 180);
+});
+
+test('vilas nível 4+ oferecem missões de Nível 2 e nível 7+ oferecem Nível 3 mesmo no dia 1', () => {
+  const scanComVizinhos = {
+    biomaVila: 'planicie',
+    nomeBiomaVila: 'Planície',
+    biomasVizinhos: [
+      { biomaId: 'dunas_deserto', nome: 'Dunas do Deserto', amostrasSecas: 10, refMundoX: 250, refMundoZ: 0 },
+      { biomaId: 'geleira', nome: 'Geleira', amostrasSecas: 8, refMundoX: 0, refMundoZ: 260 },
+      { biomaId: 'pantano', nome: 'Pântano', amostrasSecas: 9, refMundoX: -250, refMundoZ: 0 },
+    ],
+    versaoScan: 1,
+  };
+  const niveisVila4 = new Set<number>();
+  const niveisVila7 = new Set<number>();
+  for (let s = 0; s < 40; s++) {
+    const seed = 'seed-vila-lvl-' + s;
+    const m4 = gerarMissaoEventoParaDia(1, seed, 20, 30, undefined, undefined, null, undefined, {
+      nivelVila: 4,
+      scanBiomas: scanComVizinhos,
+    }).missao;
+    assert.ok(m4.nivel <= 2);
+    niveisVila4.add(m4.nivel);
+
+    const m7 = gerarMissaoEventoParaDia(1, seed, 20, 30, undefined, undefined, null, undefined, {
+      nivelVila: 7,
+      scanBiomas: scanComVizinhos,
+    }).missao;
+    assert.ok(m7.nivel <= 3);
+    niveisVila7.add(m7.nivel);
+  }
+  assert.ok(niveisVila4.has(2), 'vila nível 4 deve oferecer missões de Nível 2 no dia 1');
+  assert.ok(niveisVila7.has(3), 'vila nível 7 deve oferecer missões de Nível 3 no dia 1');
 });
 
 test('scanner e filtro de bioma: deserto nunca pede javali nem cogumelo; verme_areia só em deserto/dunas', () => {

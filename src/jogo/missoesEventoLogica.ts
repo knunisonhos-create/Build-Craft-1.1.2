@@ -519,6 +519,9 @@ const BIOMAS_PENALIZADOS_OUTRA_VILA = new Set<string>([
   'terras_vulcanicas',
 ]);
 
+export const NIVEL_VILA_MISSAO_NIVEL_2 = 4;
+export const NIVEL_VILA_MISSAO_NIVEL_3 = 7;
+
 /**
  * Retorna o nível máximo permitido para o dia informado:
  * - Dias 1..5: Nível 1
@@ -529,6 +532,23 @@ export function nivelMaximoParaDia(diaAtual: number): NivelMissaoEvento {
   if (diaAtual <= DIAS_APENAS_NIVEL_1) return 1;
   if (diaAtual <= DIAS_ATE_NIVEL_3) return 2;
   return 3;
+}
+
+/**
+ * Retorna o nível máximo permitido considerando tanto os dias de jogo quanto o nível da vila:
+ * - Vila nível 4+ libera missões de Nível 2 independentemente do dia.
+ * - Vila nível 7+ libera missões de Nível 3 independentemente do dia.
+ */
+export function nivelMaximoMissao(diaAtual: number, nivelVila = 1): NivelMissaoEvento {
+  const nVila = Math.max(1, Math.floor(Number.isFinite(nivelVila) ? nivelVila : 1));
+  const porDia = nivelMaximoParaDia(diaAtual);
+  const porVila: NivelMissaoEvento =
+    nVila >= NIVEL_VILA_MISSAO_NIVEL_3
+      ? 3
+      : nVila >= NIVEL_VILA_MISSAO_NIVEL_2
+        ? 2
+        : 1;
+  return (porVila > porDia ? porVila : porDia) as NivelMissaoEvento;
 }
 
 function registrarModeloRecente(
@@ -1290,6 +1310,8 @@ export interface OpcoesGerarMissao {
   ehVilaPrincipal?: boolean;
   tutorialPasso?: number;
   sequenciaDia?: number;
+  /** Nível atual da vila (4+ libera Nível 2; 7+ libera Nível 3). */
+  nivelVila?: number;
 }
 
 /**
@@ -1329,7 +1351,7 @@ export function gerarMissaoEventoParaDia(
     }
   }
 
-  const nivelMax = nivelMaximoParaDia(diaAtual);
+  const nivelMax = nivelMaximoMissao(diaAtual, extras?.nivelVila ?? 1);
 
   // Escolha de nível e tipo
   let tipo: TipoMissaoEvento;
@@ -2029,6 +2051,7 @@ export function pularTutorialMissaoEvento(
   vilaMundoZ: number,
   parametros?: ParametrosGeracao,
   contextoLocais?: ContextoLocaisEspeciaisMissao,
+  nivelVila?: number,
 ): EstadoMissoesEvento {
   if (!estado.missao || estado.missao.tipo !== 'tutorial_vila') return estado;
   const proxPasso = (estado.tutorialPasso ?? (estado.missao.tutorialPasso ?? 1) - 1) + 1;
@@ -2056,7 +2079,14 @@ export function pularTutorialMissaoEvento(
     parametros,
     estado.outraVila,
     undefined,
-    { scanBiomas: estado.scanBiomas, contextoLocais, ehVilaPrincipal: false, tutorialPasso: proxPasso, ultimosModelos: ultimos },
+    {
+      scanBiomas: estado.scanBiomas,
+      contextoLocais,
+      ehVilaPrincipal: false,
+      tutorialPasso: proxPasso,
+      ultimosModelos: ultimos,
+      nivelVila,
+    },
   );
   return {
     ...estado,
@@ -2340,6 +2370,7 @@ export interface OpcoesProximaMissao {
   vilaMundoZ?: number;
   parametros?: ParametrosGeracao;
   contextoLocais?: ContextoLocaisEspeciaisMissao;
+  nivelVila?: number;
 }
 
 /**
@@ -2464,6 +2495,7 @@ export function resgatarRecompensaMissaoEvento(
         tutorialPasso: proxPasso,
         ultimosModelos: ultimos,
         sequenciaDia: proxSeq,
+        nivelVila: opcoesProxima?.nivelVila,
       },
     );
     return {
@@ -2501,6 +2533,7 @@ export function resgatarRecompensaMissaoEvento(
       tutorialPasso: estado.tutorialPasso,
       ultimosModelos: ultimos,
       sequenciaDia: proxSeq,
+      nivelVila: opcoesProxima?.nivelVila,
     },
   );
   return {
@@ -2529,6 +2562,7 @@ export function avancarTempoMissoesEvento(
   vilaMundoZ: number,
   parametros?: ParametrosGeracao,
   contextoLocais?: ContextoLocaisEspeciaisMissao,
+  nivelVila?: number,
 ): { estado: EstadoMissoesEvento; novoDia: boolean; outraVilaGerada?: DadosOutraVila } {
   if (horasPassadas <= 0 || !Number.isFinite(horasPassadas)) {
     return { estado, novoDia: false };
@@ -2574,6 +2608,7 @@ export function avancarTempoMissoesEvento(
       ehVilaPrincipal: estado.ehVilaPrincipal,
       tutorialPasso: estado.tutorialPasso,
       sequenciaDia: 0,
+      nivelVila,
     },
   );
 
