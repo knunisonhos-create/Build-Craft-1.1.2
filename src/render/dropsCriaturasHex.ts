@@ -104,19 +104,19 @@ export class FabricaDropsCriaturasHex {
     };
     for (let y = 0; y < 32; y++) {
       for (let x = 0; x < 32; x++) {
-        let delta = (rnd() - 0.5) * 20;
+        let delta = (rnd() - 0.5) * 30;
         if (padrao === 'metal') {
-          delta += (y % 6 === 0 ? -18 : y % 9 === 0 ? 14 : 0);
+          delta += (y % 6 === 0 ? -28 : y % 9 === 0 ? 22 : 0);
         } else if (padrao === 'cristal') {
-          delta += ((x + y) % 10 === 0 ? 28 : (x - y + 32) % 14 === 0 ? -20 : 0);
+          delta += ((x + y) % 8 === 0 ? 40 : (x - y + 32) % 12 === 0 ? -28 : 0);
         } else if (padrao === 'pano') {
-          delta += ((x + y) % 4 === 0 ? -12 : 8);
+          delta += ((x + y) % 4 === 0 ? -22 : 16);
         } else if (padrao === 'madeira') {
-          delta += (x % 7 === 0 ? -22 : Math.sin(y * 0.5) * 10);
+          delta += (x % 7 === 0 ? -34 : Math.sin(y * 0.5) * 18);
         } else if (padrao === 'osso') {
-          delta += ((x * 3 + y * 7) % 17 === 0 ? -18 : 6);
+          delta += ((x * 3 + y * 7) % 15 === 0 ? -28 : 12);
         } else {
-          delta += ((x * 5 + y * 11) % 19 === 0 ? -16 : 0);
+          delta += ((x * 5 + y * 11) % 15 === 0 ? -24 : 0);
         }
         const k = (y * 32 + x) * 4;
         im.data[k] = Math.max(0, Math.min(255, Math.round(br + delta)));
@@ -133,6 +133,7 @@ export class FabricaDropsCriaturasHex {
     t.wrapS = THREE.RepeatWrapping;
     t.wrapT = THREE.RepeatWrapping;
     t.colorSpace = THREE.SRGBColorSpace;
+    t.needsUpdate = true;
     this.texturas.push(t);
     return t;
   }
@@ -595,6 +596,14 @@ export class FabricaDropsCriaturasHex {
         this.addMesh(g, new THREE.CylinderGeometry(0.022, 0.022, 0.18, 5), mFer, -0.07, 0.07, -0.02, 0, 0.5, Math.PI * 0.5);
         break;
       }
+    }
+
+    const box = new THREE.Box3().setFromObject(g);
+    const size = box.getSize(new THREE.Vector3());
+    const maxDim = Math.max(size.x, size.y, size.z);
+    if (maxDim > 0.001 && maxDim < 0.44) {
+      const escala = Math.min(1.85, 0.46 / maxDim);
+      g.scale.setScalar(escala);
     }
 
     bloquearSeObjetoPesado(g, `drop_${itemId}`);

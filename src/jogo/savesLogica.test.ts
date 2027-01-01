@@ -3,8 +3,10 @@ import test from 'node:test';
 import {
   BIOMA_INICIAL_LIBERADO,
   CHAVE_SAVE_LEGADO,
+  MAX_GAP_TEMPO_JOGADO_SEG,
   TOTAL_SLOTS_SAVE,
   analisarBiomasDesbloqueadosDosSaves,
+  calcularDeltaTempoJogadoSeg,
   ehBiomaDesbloqueado,
   formatarTempoJogado,
   lerRegistroBiomasDesbloqueados,
@@ -94,4 +96,16 @@ test('formatarTempoJogado formata segundos reais em horas e minutos', () => {
   assert.equal(formatarTempoJogado(900), '0h 15m');
   assert.equal(formatarTempoJogado(3661), '1h 01m');
   assert.equal(formatarTempoJogado(12 * 3600 + 4 * 60 + 59), '12h 04m');
+});
+
+test('calcularDeltaTempoJogadoSeg ignora saltos grandes de suspensão/aba em segundo plano', () => {
+  const base = 1_000_000;
+  assert.equal(calcularDeltaTempoJogadoSeg(null, base + 1000), 0);
+  assert.equal(calcularDeltaTempoJogadoSeg(base, base), 0);
+  assert.equal(calcularDeltaTempoJogadoSeg(base, base - 500), 0);
+  assert.equal(calcularDeltaTempoJogadoSeg(base, base + 1000), 1);
+  assert.equal(calcularDeltaTempoJogadoSeg(base, base + MAX_GAP_TEMPO_JOGADO_SEG * 1000), MAX_GAP_TEMPO_JOGADO_SEG);
+  // 14 horas de PC suspenso ou aba oculta não podem ser somadas
+  assert.equal(calcularDeltaTempoJogadoSeg(base, base + 14 * 3600 * 1000), 0);
+  assert.equal(calcularDeltaTempoJogadoSeg(base, base + (MAX_GAP_TEMPO_JOGADO_SEG + 1) * 1000), 0);
 });

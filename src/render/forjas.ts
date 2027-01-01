@@ -7,6 +7,24 @@
 import * as THREE from 'three';
 import { ehEstacaoFabricacao, type TipoForja } from '../jogo/recursosForjasLogica';
 import { bloquearSeObjetoPesado } from './guardaPesoObjetos';
+import {
+  ColecaoMateriais32,
+  pintarBancadaCulinariaTopo,
+  pintarBasePedraSolo,
+  pintarChamineGradiente,
+  pintarCintaRebitada,
+  pintarCouroCosturado,
+  pintarFrenteBocaForno,
+  pintarMesaArtesanatoLado,
+  pintarMesaArtesanatoTopo,
+  pintarObsidianaLado,
+  pintarObsidianaTopo,
+  pintarPanoEncantamentoLado,
+  pintarPanoEncantamentoTopo,
+  pintarParedeForja,
+  pintarPortaArmario,
+  pintarTabuaCorteMapa,
+} from './texturasObjetos32';
 
 export interface InstanciaForja3D {
   id: string;
@@ -60,41 +78,46 @@ function criarTexturaForja(
   t.wrapT = THREE.RepeatWrapping;
   t.repeat.set(rep, rep);
   t.colorSpace = THREE.SRGBColorSpace;
+  t.needsUpdate = true;
   return t;
 }
 
-const padraoTijolo = (base: [number, number, number], linha: [number, number, number], alt = 8, larg = 16, ruidoBase = 16): FnPixelForja =>
+const padraoTijolo = (base: [number, number, number], linha: [number, number, number], alt = 8, larg = 16, ruidoBase = 24): FnPixelForja =>
   (x, y, rnd) => {
     const row = Math.floor(y / alt);
     const off = (row % 2) * (larg >> 1);
     const rejunte = y % alt === 0 || (x + off) % larg === 0;
-    const varBloco = ((row * 7 + Math.floor((x + off) / larg) * 13) % 5) * 4 - 8;
-    const v = (rnd() - 0.5) * 2 * (rejunte ? 6 : ruidoBase) + (rejunte ? 0 : varBloco);
+    const varBloco = ((row * 7 + Math.floor((x + off) / larg) * 13) % 5) * 12 - 24;
+    const destaqueTopo = !rejunte && y % alt === 1 ? 18 : !rejunte && y % alt === alt - 1 ? -14 : 0;
+    const v = (rnd() - 0.5) * 2 * (rejunte ? 7 : ruidoBase) + (rejunte ? 0 : varBloco + destaqueTopo);
     const src = rejunte ? linha : base;
     return [src[0] + v, src[1] + v * 0.92, src[2] + v * 0.85];
   };
 
 const padraoMadeira = (base: [number, number, number], fenda: [number, number, number], passo = 8): FnPixelForja =>
   (x, y, rnd) => {
-    const junt = x % passo === 0;
-    const veio = Math.sin(y * 0.45 + Math.floor(x / passo) * 2.1) * 9;
-    const v = (rnd() - 0.5) * 10 + (junt ? 0 : veio);
+    const tabua = Math.floor(x / passo);
+    const junt = x % passo === 0 || (x % passo === 1 && tabua % 2 === 1 && y % 16 === 0);
+    const varTabua = ((tabua * 11) % 5) * 10 - 20;
+    const veio = Math.sin(y * 0.55 + tabua * 2.4) * 18;
+    const v = (rnd() - 0.5) * 16 + (junt ? 0 : veio + varTabua);
     const src = junt ? fenda : base;
-    return [src[0] + v, src[1] + v * 0.82, src[2] + v * 0.6];
+    return [src[0] + v, src[1] + v * 0.84, src[2] + v * 0.65];
   };
 
 const padraoMetal = (base: [number, number, number], brilho: [number, number, number], rebite = true): FnPixelForja =>
   (x, y, rnd) => {
-    const isRebite = rebite && ((x === 3 || x === 28) && (y === 4 || y === 16 || y === 27));
-    const risco = y % 7 === 0 ? -12 : y % 11 === 0 ? 8 : 0;
-    const v = (rnd() - 0.5) * 14 + risco;
+    const borda = x === 0 || x === 31 || y === 0 || y === 31;
+    const isRebite = rebite && ((x === 3 || x === 4 || x === 27 || x === 28) && (y === 4 || y === 15 || y === 16 || y === 27));
+    const risco = y % 6 === 0 ? -24 : y % 11 === 0 ? 20 : 0;
+    const v = (rnd() - 0.5) * 20 + (borda ? -32 : isRebite ? 24 : risco);
     const src = isRebite ? brilho : base;
     return [src[0] + v, src[1] + v * 0.95, src[2] + v * 0.9];
   };
 
-const padraoOrganico = (base: [number, number, number], mancha: [number, number, number], probMancha: number, ruido = 14): FnPixelForja =>
+const padraoOrganico = (base: [number, number, number], mancha: [number, number, number], probMancha: number, ruido = 22): FnPixelForja =>
   (x, y, rnd) => {
-    const alt = ((x * 5 + y * 11) % 19 === 0) || rnd() < probMancha;
+    const alt = ((x * 5 + y * 11) % 13 === 0) || rnd() < probMancha;
     const v = (rnd() - 0.5) * ruido;
     const src = alt ? mancha : base;
     return [src[0] + v, src[1] + v * 0.92, src[2] + v * 0.86];
@@ -104,6 +127,32 @@ export class GerenciadorForjas {
   readonly grupo = new THREE.Group();
   private readonly forjas = new Map<string, InstanciaForja3D>();
   private readonly texturas: THREE.CanvasTexture[] = [];
+  private readonly mats32 = new ColecaoMateriais32();
+
+  private readonly matArtTopo = this.mats32.criar(301, 0xa8703b, pintarMesaArtesanatoTopo);
+  private readonly matArtLado = this.mats32.criar(302, 0x7e4d26, pintarMesaArtesanatoLado);
+  private readonly matCouroArt = this.mats32.criar(303, 0x864d26, pintarCouroCosturado);
+  private readonly matCulTopo = this.mats32.criar(304, 0xa87646, pintarBancadaCulinariaTopo);
+  private readonly matCulPorta = this.mats32.criar(305, 0x8f5b30, pintarPortaArmario);
+  private readonly matTabuaMapa = this.mats32.criar(306, 0xd8b074, pintarTabuaCorteMapa);
+  private readonly matCulFrenteFogao = this.mats32.criar(307, 0x7d756c, pintarFrenteBocaForno([128, 122, 116], '#3a3530', '#544e48'));
+  private readonly matObsTopo = this.mats32.criar(308, 0x241d2e, pintarObsidianaTopo, { roughness: 0.42, metalness: 0.12 });
+  private readonly matObsLado = this.mats32.criar(309, 0x241d2e, pintarObsidianaLado, { roughness: 0.42, metalness: 0.12 });
+  private readonly matPanoTopo = this.mats32.criar(310, 0x6d28d9, pintarPanoEncantamentoTopo, { roughness: 0.88 });
+  private readonly matPanoLado = this.mats32.criar(311, 0x6d28d9, pintarPanoEncantamentoLado, { roughness: 0.88 });
+  private readonly matBaseFornoSolo = this.mats32.criar(312, 0x7d756c, pintarBasePedraSolo([136, 128, 118], '#38322c', '#4a3a28'));
+  private readonly matFornoProfFrente = this.mats32.criar(313, 0xb85638, pintarFrenteBocaForno([186, 88, 58], '#5c5248', '#8f3f28'));
+  private readonly matFornoProfCham = this.mats32.criar(314, 0xb85638, pintarChamineGradiente([180, 86, 56], '#584e44'));
+  private readonly matBaseCobreSolo = this.mats32.criar(315, 0x9c6548, pintarBasePedraSolo([152, 96, 66], '#3f2618', '#4a3826'));
+  private readonly matBaseFerroSolo = this.mats32.criar(316, 0x4b5563, pintarBasePedraSolo([78, 86, 98], '#22272f', '#3d3328'));
+  private readonly matParedeCobre = this.mats32.criar(317, 0x9c6548, pintarParedeForja([164, 102, 70], '#452818', '#c86a34', '#f4c084'));
+  private readonly matParedeFerro = this.mats32.criar(318, 0x434a54, pintarParedeForja([78, 86, 98], '#1f252d', '#7d8a9a', '#dce6f2'));
+  private readonly matCintaCobre = this.mats32.criar(319, 0xd9783c, pintarCintaRebitada([217, 120, 60], '#fcd094', '#7a3b18'), { roughness: 0.56, metalness: 0.28 });
+  private readonly matCintaFerro = this.mats32.criar(320, 0x8b98a8, pintarCintaRebitada([138, 150, 166], '#e2ecf8', '#333b46'), { roughness: 0.52, metalness: 0.36 });
+  private readonly matChamCobre = this.mats32.criar(321, 0x9c6548, pintarChamineGradiente([156, 98, 68], '#402516'));
+  private readonly matChamFerro = this.mats32.criar(322, 0x434a54, pintarChamineGradiente([78, 86, 98], '#1f252d'));
+  private readonly matFrenteForjaCobre = this.mats32.criar(323, 0x9c6548, pintarFrenteBocaForno([164, 102, 70], '#3f2416', '#c86a34'));
+  private readonly matFrenteForjaFerro = this.mats32.criar(324, 0x434a54, pintarFrenteBocaForno([78, 86, 98], '#1f252d', '#7d8a9a'));
 
   private criarMatTex(
     seed: number,
@@ -122,11 +171,11 @@ export class GerenciadorForjas {
     });
   }
 
-  private readonly matPedraCobre = this.criarMatTex(101, 0x9c6548, padraoTijolo([156, 101, 72], [86, 54, 38], 8, 14, 18), { roughness: 0.95 });
-  private readonly matCobre = this.criarMatTex(102, 0xd9783c, padraoMetal([217, 120, 60], [244, 174, 106]), { roughness: 0.62, metalness: 0.25 });
-  private readonly matAltoForno = this.criarMatTex(103, 0x434a54, padraoTijolo([67, 74, 84], [38, 42, 48], 8, 16, 15), { roughness: 0.92 });
-  private readonly matFerro = this.criarMatTex(104, 0x8b98a8, padraoMetal([139, 152, 168], [192, 206, 222]), { roughness: 0.58, metalness: 0.35 });
-  private readonly matEscuro = this.criarMatTex(105, 0x201714, padraoOrganico([32, 23, 20], [52, 32, 22], 0.14, 10), { roughness: 1.0 });
+  private readonly matPedraCobre = this.criarMatTex(101, 0x9c6548, padraoTijolo([162, 102, 70], [64, 38, 24], 8, 16, 22), { roughness: 0.95, rep: 2 });
+  private readonly matCobre = this.criarMatTex(102, 0xd9783c, padraoMetal([217, 120, 60], [252, 194, 126]), { roughness: 0.62, metalness: 0.25 });
+  private readonly matAltoForno = this.criarMatTex(103, 0x434a54, padraoTijolo([76, 84, 96], [28, 32, 38], 8, 16, 18), { roughness: 0.92, rep: 2 });
+  private readonly matFerro = this.criarMatTex(104, 0x8b98a8, padraoMetal([139, 152, 168], [214, 226, 240]), { roughness: 0.58, metalness: 0.35 });
+  private readonly matEscuro = this.criarMatTex(105, 0x201714, padraoOrganico([32, 23, 20], [74, 42, 26], 0.22, 14), { roughness: 1.0 });
   private readonly matFogoCobre = new THREE.MeshBasicMaterial({ color: 0xff8c2b });
   private readonly matFogoFerro = new THREE.MeshBasicMaterial({ color: 0xffe082 });
   private readonly matFumaca = new THREE.MeshBasicMaterial({
@@ -135,45 +184,45 @@ export class GerenciadorForjas {
     opacity: 0.38,
     depthWrite: false,
   });
-  private readonly matMadeira = this.criarMatTex(106, 0x9b6436, padraoMadeira([155, 100, 54], [94, 58, 28], 8), { roughness: 0.9 });
-  private readonly matMadeiraEscura = this.criarMatTex(107, 0x613b1c, padraoMadeira([97, 59, 28], [52, 30, 14], 8), { roughness: 0.94 });
+  private readonly matMadeira = this.criarMatTex(106, 0x9b6436, padraoMadeira([168, 108, 56], [76, 44, 20], 8), { roughness: 0.9, rep: 2 });
+  private readonly matMadeiraEscura = this.criarMatTex(107, 0x613b1c, padraoMadeira([108, 66, 30], [42, 24, 10], 8), { roughness: 0.94, rep: 2 });
   private readonly matCouroMesa = this.criarMatTex(108, 0x7a4925, (x, y, rnd) => {
     const costura = (x === 2 || x === 29 || y === 2 || y === 29) && ((x + y) % 3 === 0);
-    const v = (rnd() - 0.5) * 14;
-    const src = costura ? [214, 184, 128] : [122, 73, 37];
+    const v = (rnd() - 0.5) * 20;
+    const src = costura ? [232, 202, 142] : [126, 74, 36];
     return [src[0] + v, src[1] + v * 0.85, src[2] + v * 0.7];
   }, { roughness: 0.86 });
-  private readonly matPedraCulinaria = this.criarMatTex(109, 0x7d756c, padraoTijolo([125, 117, 108], [68, 63, 58], 10, 16, 16), { roughness: 0.96 });
-  private readonly matFerroCulinaria = this.criarMatTex(110, 0x3c3f45, padraoMetal([60, 63, 69], [108, 114, 124], false), { roughness: 0.65, metalness: 0.3 });
+  private readonly matPedraCulinaria = this.criarMatTex(109, 0x7d756c, padraoTijolo([136, 128, 118], [52, 48, 44], 8, 16, 20), { roughness: 0.96, rep: 2 });
+  private readonly matFerroCulinaria = this.criarMatTex(110, 0x3c3f45, padraoMetal([68, 72, 80], [134, 142, 156], true), { roughness: 0.65, metalness: 0.3 });
   private readonly matSopaRoxa = this.criarMatTex(111, 0x8a3fd0, (x, y, rnd) => {
-    const bolha = ((x * 7 + y * 13) % 29 === 0);
-    const v = (rnd() - 0.5) * 14;
-    const src = bolha ? [208, 152, 250] : [138, 63, 208];
+    const bolha = ((x * 7 + y * 13) % 23 === 0);
+    const v = (rnd() - 0.5) * 20;
+    const src = bolha ? [224, 174, 255] : [138, 63, 208];
     return [src[0] + v, src[1] + v, src[2] + v];
   }, { roughness: 0.45 });
-  private readonly matCogumelo = this.criarMatTex(112, 0xd9684f, padraoOrganico([217, 104, 79], [245, 232, 208], 0.08, 12), { roughness: 0.88 });
+  private readonly matCogumelo = this.criarMatTex(112, 0xd9684f, padraoOrganico([217, 104, 79], [250, 238, 214], 0.14, 16), { roughness: 0.88 });
   private readonly matTabuaCorte = this.criarMatTex(113, 0xd2a56a, (x, y, rnd) => {
-    const corte = (x + y) % 13 === 0 && rnd() < 0.45;
-    const veio = Math.sin(y * 0.55) * 7;
-    const v = (rnd() - 0.5) * 8 + veio;
-    const src = corte ? [142, 102, 58] : [210, 165, 106];
+    const corte = (x + y) % 9 === 0 && rnd() < 0.65;
+    const veio = Math.sin(y * 0.55) * 14;
+    const v = (rnd() - 0.5) * 12 + veio;
+    const src = corte ? [118, 82, 44] : [214, 170, 110];
     return [src[0] + v, src[1] + v * 0.9, src[2] + v * 0.75];
   }, { roughness: 0.88 });
-  private readonly matTijoloForno = this.criarMatTex(114, 0xb4553a, padraoTijolo([180, 85, 58], [116, 106, 94], 8, 16, 18), { roughness: 0.94 });
-  private readonly matTijoloFornoClaro = this.criarMatTex(115, 0xd2704c, padraoTijolo([210, 112, 76], [128, 118, 106], 8, 16, 18), { roughness: 0.92 });
-  private readonly matBasePedraForno = this.criarMatTex(116, 0x7d756c, padraoTijolo([130, 124, 116], [70, 66, 62], 8, 12, 16), { roughness: 0.96 });
+  private readonly matTijoloForno = this.criarMatTex(114, 0xb4553a, padraoTijolo([184, 86, 56], [84, 76, 68], 8, 16, 22), { roughness: 0.94, rep: 2 });
+  private readonly matTijoloFornoClaro = this.criarMatTex(115, 0xd2704c, padraoTijolo([216, 116, 76], [96, 86, 76], 8, 16, 22), { roughness: 0.92, rep: 2 });
+  private readonly matBasePedraForno = this.criarMatTex(116, 0x7d756c, padraoTijolo([140, 134, 126], [54, 50, 46], 8, 12, 20), { roughness: 0.96, rep: 2 });
   private readonly matBrasaForno = new THREE.MeshBasicMaterial({ color: 0xffb347 });
   private readonly matObsidianaEnc = this.criarMatTex(117, 0x241d2e, (x, y, rnd) => {
-    const veio = (x * 3 + y * 5) % 23 === 0;
-    const v = (rnd() - 0.5) * 12;
-    const src = veio ? [116, 66, 198] : [36, 29, 46];
+    const veio = (x * 3 + y * 5) % 19 === 0;
+    const v = (rnd() - 0.5) * 16;
+    const src = veio ? [146, 88, 232] : [36, 29, 46];
     return [src[0] + v, src[1] + v, src[2] + v];
-  }, { roughness: 0.42, metalness: 0.15 });
+  }, { roughness: 0.42, metalness: 0.15, rep: 2 });
   private readonly matPanoRoxoEnc = this.criarMatTex(118, 0x6d28d9, (x, y) => {
     const borda = x < 3 || x > 28 || y < 3 || y > 28;
     const runa = ((x === 15 || y === 15) && x > 6 && x < 25 && y > 6 && y < 25) || (Math.abs(x - 15) + Math.abs(y - 15) === 8);
-    if (borda || runa) return [234, 198, 102];
-    return (x + y) % 4 === 0 ? [98, 34, 198] : [114, 44, 224];
+    if (borda || runa) return [244, 210, 108];
+    return (x + y) % 4 === 0 ? [92, 28, 190] : [126, 52, 236];
   }, { roughness: 0.9 });
   private readonly matCristalEnc = new THREE.MeshBasicMaterial({ color: 0xd8b4fe });
   private readonly matMel = this.criarMatTex(119, 0xe3a82b, (x, y, rnd) => {
@@ -231,10 +280,12 @@ export class GerenciadorForjas {
     };
 
     if (tipo === 'mesa_encantamento') {
-      // Base robusta de obsidiana escura (modelo leve: 6 peças visuais)
+      // Base robusta de obsidiana com glifos rúnicos laterais e cantoneiras no tampo
       const gBase = new THREE.BoxGeometry(1.18, 0.78, 0.86);
       geos.push(gBase);
-      const mBase = new THREE.Mesh(gBase, this.matObsidianaEnc);
+      const mBase = new THREE.Mesh(gBase, [
+        this.matObsLado, this.matObsLado, this.matObsTopo, this.matObsLado, this.matObsLado, this.matObsLado,
+      ]);
       mBase.position.y = 0.39;
       mBase.castShadow = true;
       mBase.receiveShadow = true;
@@ -242,7 +293,9 @@ export class GerenciadorForjas {
 
       const gTampo = new THREE.BoxGeometry(1.42, 0.14, 1.02);
       geos.push(gTampo);
-      const mTampo = new THREE.Mesh(gTampo, this.matObsidianaEnc);
+      const mTampo = new THREE.Mesh(gTampo, [
+        this.matObsLado, this.matObsLado, this.matObsTopo, this.matObsLado, this.matObsLado, this.matObsLado,
+      ]);
       mTampo.position.y = 0.85;
       mTampo.castShadow = true;
       mTampo.receiveShadow = true;
@@ -250,7 +303,9 @@ export class GerenciadorForjas {
 
       const gPano = new THREE.BoxGeometry(0.92, 0.04, 0.68);
       geos.push(gPano);
-      const mPano = new THREE.Mesh(gPano, this.matPanoRoxoEnc);
+      const mPano = new THREE.Mesh(gPano, [
+        this.matPanoLado, this.matPanoLado, this.matPanoTopo, this.matPanoLado, this.matPanoLado, this.matPanoLado,
+      ]);
       mPano.position.y = 0.94;
       grupo.add(marcar(mPano));
 
@@ -292,10 +347,12 @@ export class GerenciadorForjas {
     }
 
     if (tipo === 'mesa_artesanato') {
-      // Tampo robusto da bancada de artesanato
+      // Tampo robusto da bancada com mapa dedicado (+Y: grade 3x3, planta azul, esquadro e martelo)
       const gTampo = new THREE.BoxGeometry(1.56, 0.14, 0.92);
       geos.push(gTampo);
-      const mTampo = new THREE.Mesh(gTampo, this.matMadeira);
+      const mTampo = new THREE.Mesh(gTampo, [
+        this.matArtLado, this.matArtLado, this.matArtTopo, this.matMadeiraEscura, this.matArtLado, this.matArtLado,
+      ]);
       mTampo.position.y = 0.88;
       mTampo.castShadow = true;
       mTampo.receiveShadow = true;
@@ -304,7 +361,9 @@ export class GerenciadorForjas {
       // Prateleira inferior
       const gPrat = new THREE.BoxGeometry(1.36, 0.08, 0.72);
       geos.push(gPrat);
-      const mPrat = new THREE.Mesh(gPrat, this.matMadeiraEscura);
+      const mPrat = new THREE.Mesh(gPrat, [
+        this.matArtLado, this.matArtLado, this.matArtLado, this.matMadeiraEscura, this.matArtLado, this.matArtLado,
+      ]);
       mPrat.position.y = 0.28;
       mPrat.castShadow = true;
       mPrat.receiveShadow = true;
@@ -321,10 +380,10 @@ export class GerenciadorForjas {
         grupo.add(marcar(mP));
       }
 
-      // Tapete de couro / ferramentas sobre o tampo
+      // Tapete de couro costurado sobre o tampo
       const gCouro = new THREE.BoxGeometry(0.56, 0.03, 0.46);
       geos.push(gCouro);
-      const mCouro = new THREE.Mesh(gCouro, this.matCouroMesa);
+      const mCouro = new THREE.Mesh(gCouro, this.matCouroArt);
       mCouro.position.set(-0.28, 0.965, 0.02);
       grupo.add(marcar(mCouro));
 
@@ -367,7 +426,7 @@ export class GerenciadorForjas {
     }
 
     if (tipo === 'bancada_culinaria') {
-      const caixa = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+      const caixa = (w: number, h: number, d: number, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number) => {
         const g = new THREE.BoxGeometry(w, h, d);
         geos.push(g);
         const m = new THREE.Mesh(g, mat);
@@ -377,18 +436,25 @@ export class GerenciadorForjas {
         grupo.add(marcar(m));
         return m;
       };
-      // Tampo da bancada de cozinha
-      caixa(1.62, 0.12, 0.92, this.matMadeira, 0, 0.86, 0);
+      // Tampo zoneado da bancada de cozinha (+Y: pedra à esquerda, madeira e farinha à direita)
+      caixa(1.62, 0.12, 0.92, [
+        this.matArtLado, this.matArtLado, this.matCulTopo, this.matMadeiraEscura, this.matArtLado, this.matArtLado,
+      ], 0, 0.86, 0);
       // Armário inferior
-      caixa(1.44, 0.76, 0.76, this.matMadeiraEscura, 0, 0.40, 0);
-      // Portas do armário com puxadores
-      caixa(0.62, 0.58, 0.04, this.matMadeira, -0.36, 0.40, 0.39);
-      caixa(0.62, 0.58, 0.04, this.matMadeira, 0.36, 0.40, 0.39);
+      caixa(1.44, 0.76, 0.76, this.matArtLado, 0, 0.40, 0);
+      // Portas do armário com almofada rebaixada e dobradiças pintadas na frente (+Z)
+      caixa(0.62, 0.58, 0.04, [
+        this.matMadeiraEscura, this.matMadeiraEscura, this.matMadeiraEscura, this.matMadeiraEscura, this.matCulPorta, this.matMadeiraEscura,
+      ], -0.36, 0.40, 0.39);
+      caixa(0.62, 0.58, 0.04, [
+        this.matMadeiraEscura, this.matMadeiraEscura, this.matMadeiraEscura, this.matMadeiraEscura, this.matCulPorta, this.matMadeiraEscura,
+      ], 0.36, 0.40, 0.39);
       caixa(0.06, 0.12, 0.04, this.matFerroCulinaria, -0.10, 0.42, 0.42);
       caixa(0.06, 0.12, 0.04, this.matFerroCulinaria, 0.10, 0.42, 0.42);
-      // Fogão a lenha de pedra no lado esquerdo
-      caixa(0.58, 0.22, 0.62, this.matPedraCulinaria, -0.46, 1.03, 0);
-      caixa(0.34, 0.12, 0.04, this.matEscuro, -0.46, 1.0, 0.31);
+      // Fogão a lenha de pedra com boca/arco/brasa pintados na face frontal (+Z)
+      caixa(0.58, 0.22, 0.62, [
+        this.matPedraCulinaria, this.matPedraCulinaria, this.matPedraCulinaria, this.matPedraCulinaria, this.matCulFrenteFogao, this.matPedraCulinaria,
+      ], -0.46, 1.03, 0);
       const gChama = new THREE.ConeGeometry(0.09, 0.16, 5);
       geos.push(gChama);
       const chama = new THREE.Mesh(gChama, this.matFogoCobre);
@@ -407,8 +473,10 @@ export class GerenciadorForjas {
       sopa.position.set(-0.46, 1.36, 0);
       grupo.add(marcar(sopa));
       caixa(0.26, 0.04, 0.04, this.matMadeiraEscura, -0.22, 1.3, 0.02);
-      // Tábua de corte, faca, cogumelos e amoras sobre o tampo
-      caixa(0.56, 0.04, 0.46, this.matTabuaCorte, 0.42, 0.94, 0.04);
+      // Tábua de corte xadrez (butcher block), faca, cogumelos e amoras sobre o tampo
+      caixa(0.56, 0.04, 0.46, [
+        this.matMadeiraEscura, this.matMadeiraEscura, this.matTabuaMapa, this.matMadeiraEscura, this.matMadeiraEscura, this.matMadeiraEscura,
+      ], 0.42, 0.94, 0.04);
       caixa(0.30, 0.02, 0.06, this.matFerroCulinaria, 0.46, 0.97, -0.10);
       const gCog = new THREE.SphereGeometry(0.07, 6, 4);
       geos.push(gCog);
@@ -467,7 +535,7 @@ export class GerenciadorForjas {
     }
 
     if (tipo === 'forno_tijolos_profissional') {
-      const caixa = (w: number, h: number, d: number, mat: THREE.Material, x: number, y: number, z: number) => {
+      const caixa = (w: number, h: number, d: number, mat: THREE.Material | THREE.Material[], x: number, y: number, z: number) => {
         const g = new THREE.BoxGeometry(w, h, d);
         geos.push(g);
         const m = new THREE.Mesh(g, mat);
@@ -482,7 +550,7 @@ export class GerenciadorForjas {
         rb: number,
         h: number,
         seg: number,
-        mat: THREE.Material,
+        mat: THREE.Material | THREE.Material[],
         x: number,
         y: number,
         z: number,
@@ -496,20 +564,26 @@ export class GerenciadorForjas {
         grupo.add(marcar(m));
         return m;
       };
-      // Base de pedra
-      cilindro(1.02, 1.1, 0.18, 8, this.matBasePedraForno, 0, 0.09, 0);
-      // Corpo quadrado de tijolos com fiadas alternadas
+      // Base de pedra com faixa de terra/musgo no rodapé
+      cilindro(1.02, 1.1, 0.18, 8, [this.matBaseFornoSolo, this.matBasePedraForno, this.matBaseFornoSolo], 0, 0.09, 0);
+      // Corpo quadrado de tijolos com frente arqueada pintada (+Z)
       caixa(1.5, 0.26, 1.4, this.matTijoloForno, 0, 0.31, 0);
-      caixa(1.46, 0.26, 1.36, this.matTijoloFornoClaro, 0, 0.57, 0);
+      caixa(1.46, 0.26, 1.36, [
+        this.matTijoloFornoClaro, this.matTijoloFornoClaro, this.matTijoloFornoClaro, this.matTijoloForno, this.matFornoProfFrente, this.matTijoloFornoClaro,
+      ], 0, 0.57, 0);
       caixa(1.42, 0.26, 1.32, this.matTijoloForno, 0, 0.83, 0);
       // Cúpula de tijolos
       cilindro(0.52, 0.86, 0.34, 8, this.matTijoloFornoClaro, 0, 1.13, 0);
       cilindro(0.24, 0.54, 0.26, 8, this.matTijoloForno, 0, 1.43, 0);
-      // Chaminé traseira de tijolos
-      caixa(0.34, 0.95, 0.34, this.matTijoloForno, 0.42, 1.55, -0.42);
+      // Chaminé traseira de tijolos com topo escurecido por fuligem
+      caixa(0.34, 0.95, 0.34, [
+        this.matFornoProfCham, this.matFornoProfCham, this.matEscuro, this.matTijoloForno, this.matFornoProfCham, this.matFornoProfCham,
+      ], 0.42, 1.55, -0.42);
       caixa(0.42, 0.1, 0.42, this.matTijoloFornoClaro, 0.42, 2.05, -0.42);
-      // Boca frontal arqueada com brasa e chama
-      caixa(0.62, 0.52, 0.08, this.matEscuro, 0, 0.5, 0.69);
+      // Boca frontal arqueada com arco, abertura escura e brasa pintados na face +Z
+      caixa(0.58, 0.52, 0.06, [
+        this.matTijoloForno, this.matTijoloForno, this.matTijoloForno, this.matTijoloForno, this.matFornoProfFrente, this.matTijoloForno,
+      ], 0, 0.5, 0.69);
       caixa(0.74, 0.1, 0.1, this.matTijoloFornoClaro, 0, 0.8, 0.7);
       caixa(0.1, 0.56, 0.1, this.matTijoloFornoClaro, -0.34, 0.5, 0.7);
       caixa(0.1, 0.56, 0.1, this.matTijoloFornoClaro, 0.34, 0.5, 0.7);
@@ -555,7 +629,7 @@ export class GerenciadorForjas {
       w: number,
       h: number,
       d: number,
-      mat: THREE.Material,
+      mat: THREE.Material | THREE.Material[],
       px: number,
       py: number,
       pz: number,
@@ -662,10 +736,16 @@ export class GerenciadorForjas {
     }
 
     if (tipo === 'bancada_magia') {
-      addCaixa(1.18, 0.78, 0.86, this.matObsidianaEnc, 0, 0.39, 0);
-      addCaixa(1.42, 0.14, 1.02, this.matMadeiraEscura, 0, 0.85, 0);
-      addCaixa(0.92, 0.04, 0.68, this.matPanoRoxoEnc, 0, 0.94, 0);
-      addCaixa(0.32, 0.08, 0.24, this.matCouroMesa, -0.32, 0.98, 0.1, 0, 0.3, 0);
+      addCaixa(1.18, 0.78, 0.86, [
+        this.matObsLado, this.matObsLado, this.matObsTopo, this.matObsLado, this.matObsLado, this.matObsLado,
+      ], 0, 0.39, 0);
+      addCaixa(1.42, 0.14, 1.02, [
+        this.matObsLado, this.matObsLado, this.matObsTopo, this.matObsLado, this.matObsLado, this.matObsLado,
+      ], 0, 0.85, 0);
+      addCaixa(0.92, 0.04, 0.68, [
+        this.matPanoLado, this.matPanoLado, this.matPanoTopo, this.matPanoLado, this.matPanoLado, this.matPanoLado,
+      ], 0, 0.94, 0);
+      addCaixa(0.32, 0.08, 0.24, this.matCouroArt, -0.32, 0.98, 0.1, 0, 0.3, 0);
       const gGema = new THREE.OctahedronGeometry(0.18, 0);
       geos.push(gGema);
       const mGema = new THREE.Mesh(gGema, this.matCristalEnc);
@@ -760,7 +840,9 @@ export class GerenciadorForjas {
 
     if (tipo === 'altar_lunar') {
       addCil(0.86, 0.94, 0.24, 8, this.matPedraCulinaria, 0, 0.12, 0);
-      addCaixa(0.92, 0.62, 0.72, this.matObsidianaEnc, 0, 0.54, 0);
+      addCaixa(0.92, 0.62, 0.72, [
+        this.matObsLado, this.matObsLado, this.matObsTopo, this.matObsLado, this.matObsLado, this.matObsLado,
+      ], 0, 0.54, 0);
       addCaixa(0.22, 1.45, 0.22, this.matPedraCulinaria, -0.68, 0.94, 0, 0, 0, -0.14);
       addCaixa(0.22, 1.45, 0.22, this.matPedraCulinaria, 0.68, 0.94, 0, 0, 0, 0.14);
       const gGema = new THREE.OctahedronGeometry(0.22, 0);
@@ -807,7 +889,7 @@ export class GerenciadorForjas {
     if (tipo === 'cama_peles') {
       addCaixa(1.18, 0.22, 2.02, this.matMadeiraEscura, 0, 0.11, 0);
       addCaixa(1.06, 0.18, 1.88, this.matPalha, 0, 0.28, 0);
-      addCaixa(1.1, 0.14, 1.24, this.matCouroMesa, 0, 0.4, 0.3);
+      addCaixa(1.1, 0.14, 1.24, this.matCouroArt, 0, 0.4, 0.3);
       addCil(0.16, 0.16, 0.86, 8, this.matOsso, 0, 0.44, -0.68, 0, Math.PI * 0.5);
       return finalizarEstacaoLeve(null, 1.3, 0.65, 2.15);
     }
@@ -823,47 +905,53 @@ export class GerenciadorForjas {
 
     const ehFerro = tipo === 'forja_ferro';
     const matCorpo = ehFerro ? this.matAltoForno : this.matPedraCobre;
-    const matMetal = ehFerro ? this.matFerro : this.matCobre;
+    const matBaseForja = ehFerro ? this.matBaseFerroSolo : this.matBaseCobreSolo;
+    const matParede = ehFerro ? this.matParedeFerro : this.matParedeCobre;
+    const matCinta = ehFerro ? this.matCintaFerro : this.matCintaCobre;
+    const matCham = ehFerro ? this.matChamFerro : this.matChamCobre;
 
-    // Base hexagonal sólida
+    // Base hexagonal sólida com borda de terra/fuligem nos 4 px inferiores
     const gBase = new THREE.CylinderGeometry(0.84, 0.92, 0.24, 6);
     geos.push(gBase);
-    const mBase = new THREE.Mesh(gBase, matCorpo);
+    const mBase = new THREE.Mesh(gBase, [matBaseForja, matCorpo, matBaseForja]);
     mBase.position.y = 0.12;
     mBase.castShadow = true;
     mBase.receiveShadow = true;
     grupo.add(marcar(mBase));
 
-    // Corpo principal da forja
+    // Corpo principal com placas, cinta, respiros quentes e fuligem no topo
     const altCorpo = ehFerro ? 1.18 : 0.92;
     const gCorpo = new THREE.CylinderGeometry(ehFerro ? 0.62 : 0.56, 0.78, altCorpo, 6);
     geos.push(gCorpo);
-    const mCorpo = new THREE.Mesh(gCorpo, matCorpo);
+    const mCorpo = new THREE.Mesh(gCorpo, [matParede, matCorpo, matBaseForja]);
     mCorpo.position.y = 0.24 + altCorpo * 0.5;
     mCorpo.castShadow = true;
     mCorpo.receiveShadow = true;
     grupo.add(marcar(mCorpo));
 
-    // Cinta metálica reforçando o corpo
+    // Cinta metálica rebitada reforçando o corpo
     const gCinta = new THREE.CylinderGeometry(0.73, 0.75, 0.12, 6);
     geos.push(gCinta);
-    const mCinta = new THREE.Mesh(gCinta, matMetal);
+    const mCinta = new THREE.Mesh(gCinta, [matCinta, matCorpo, matCorpo]);
     mCinta.position.y = 0.62;
     grupo.add(marcar(mCinta));
 
-    // Chaminé
+    // Chaminé com transição de fuligem no topo
     const altCham = ehFerro ? 0.95 : 0.58;
     const gCham = new THREE.CylinderGeometry(0.24, 0.34, altCham, 6);
     geos.push(gCham);
-    const mCham = new THREE.Mesh(gCham, matCorpo);
+    const mCham = new THREE.Mesh(gCham, [matCham, this.matEscuro, matCorpo]);
     mCham.position.y = 0.24 + altCorpo + altCham * 0.5 - 0.06;
     mCham.castShadow = true;
     grupo.add(marcar(mCham));
 
-    // Boca frontal escura + brasa/chama
+    // Boca frontal com arco, abertura escura e brilho de brasa pintados na face +Z
+    const matFrenteForja = ehFerro ? this.matFrenteForjaFerro : this.matFrenteForjaCobre;
     const gBoca = new THREE.BoxGeometry(0.46, 0.38, 0.22);
     geos.push(gBoca);
-    const mBoca = new THREE.Mesh(gBoca, this.matEscuro);
+    const mBoca = new THREE.Mesh(gBoca, [
+      matParede, matParede, matCorpo, matBaseForja, matFrenteForja, matParede,
+    ]);
     mBoca.position.set(0, 0.48, 0.68);
     grupo.add(marcar(mBoca));
 
@@ -1033,5 +1121,6 @@ export class GerenciadorForjas {
     this.matHitbox.dispose();
     for (const tex of this.texturas) tex.dispose();
     this.texturas.length = 0;
+    this.mats32.dispose();
   }
 }

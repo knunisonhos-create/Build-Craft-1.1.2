@@ -6,6 +6,14 @@
  */
 
 import * as THREE from 'three';
+import {
+  ColecaoMateriais32,
+  pintarBasePedraSolo,
+  pintarChamineGradiente,
+  pintarFrenteBocaForno,
+  pintarTijolos,
+  preencherRuido,
+} from './texturasObjetos32';
 
 export interface InstanciaForno3D {
   id: string;
@@ -21,46 +29,15 @@ export interface InstanciaForno3D {
   geometrias: THREE.BufferGeometry[];
 }
 
-function criarTexturaPedraForno(): THREE.CanvasTexture {
-  const c = document.createElement('canvas');
-  c.width = 32;
-  c.height = 32;
-  const ctx = c.getContext('2d');
-  if (ctx) {
-    const im = ctx.createImageData(32, 32);
-    let seed = 4219;
-    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2;
-    for (let y = 0; y < 32; y++) {
-      for (let x = 0; x < 32; x++) {
-        const row = Math.floor(y / 8);
-        const off = (row % 2) * 8;
-        const linha = y % 8 === 0 || (x + off) % 16 === 0;
-        const base = linha ? [78, 76, 72] : [132, 128, 122];
-        const v = rnd() * (linha ? 6 : 16);
-        const k = (y * 32 + x) * 4;
-        im.data[k] = Math.max(0, Math.min(255, base[0] + v));
-        im.data[k + 1] = Math.max(0, Math.min(255, base[1] + v));
-        im.data[k + 2] = Math.max(0, Math.min(255, base[2] + v));
-        im.data[k + 3] = 255;
-      }
-    }
-    ctx.putImageData(im, 0, 0);
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.generateMipmaps = false;
-  t.wrapS = THREE.RepeatWrapping;
-  t.wrapT = THREE.RepeatWrapping;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 export class GerenciadorFornos {
   readonly grupo = new THREE.Group();
   private readonly fornos = new Map<string, InstanciaForno3D>();
-  private readonly texPedra: THREE.CanvasTexture;
-  private readonly matPedra: THREE.MeshStandardMaterial;
+  private readonly mats32 = new ColecaoMateriais32();
+  private readonly matPedraBase: THREE.MeshStandardMaterial;
+  private readonly matPedraCorpo: THREE.MeshStandardMaterial;
+  private readonly matPedraTopo: THREE.MeshStandardMaterial;
+  private readonly matPedraChamine: THREE.MeshStandardMaterial;
+  private readonly matFrenteArco: THREE.MeshStandardMaterial;
   private readonly matEscuro: THREE.MeshStandardMaterial;
   private readonly matFogo: THREE.MeshBasicMaterial;
   private readonly matBrasa: THREE.MeshBasicMaterial;
@@ -68,21 +45,54 @@ export class GerenciadorFornos {
   private readonly matHitbox: THREE.MeshBasicMaterial;
 
   constructor() {
-    this.texPedra = criarTexturaPedraForno();
-    this.matPedra = new THREE.MeshStandardMaterial({
-      map: this.texPedra,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
-      flatShading: true,
-    });
-    this.matEscuro = new THREE.MeshStandardMaterial({
-      color: 0x261a14,
-      roughness: 1.0,
-      metalness: 0.0,
-      envMapIntensity: 0,
-      flatShading: true,
-    });
+    this.matPedraBase = this.mats32.criar(
+      4101,
+      0x8a8076,
+      pintarBasePedraSolo([138, 128, 118], '#3b342e', '#4f4030'),
+      { repeat: 1 },
+    );
+    this.matPedraCorpo = this.mats32.criar(
+      4102,
+      0x968b7e,
+      (ctx, rnd) => {
+        pintarTijolos(ctx, rnd, [152, 140, 126], '#3a322c', 8, 12, 16);
+      },
+      { repeat: 1 },
+    );
+    this.matPedraTopo = this.mats32.criar(
+      4103,
+      0x6e655d,
+      (ctx, rnd) => {
+        pintarTijolos(ctx, rnd, [118, 108, 98], '#2d2621', 8, 12, 14);
+        ctx.fillStyle = '#1f1916';
+        ctx.fillRect(10, 10, 12, 12);
+      },
+    );
+    this.matPedraChamine = this.mats32.criar(
+      4104,
+      0x7f766d,
+      pintarChamineGradiente([140, 128, 116], '#3a322c'),
+    );
+    this.matFrenteArco = this.mats32.criar(
+      4105,
+      0x857a6f,
+      pintarFrenteBocaForno([146, 134, 120], '#38302a', '#645950'),
+    );
+    this.matEscuro = this.mats32.criar(
+      4106,
+      0x241914,
+      (ctx, rnd) => {
+        preencherRuido(ctx, rnd, [34, 24, 20], 10);
+        for (let y = 24; y < 32; y++) {
+          for (let x = 6; x < 26; x++) {
+            if (rnd() < 0.45) {
+              ctx.fillStyle = y > 28 ? '#d9531e' : '#7a2b14';
+              ctx.fillRect(x, y, 1, 1);
+            }
+          }
+        }
+      },
+    );
     this.matFogo = new THREE.MeshBasicMaterial({ color: 0xff8a24 });
     this.matBrasa = new THREE.MeshBasicMaterial({ color: 0x7a2b16 });
     this.matFumaca = new THREE.MeshBasicMaterial({
@@ -116,7 +126,7 @@ export class GerenciadorFornos {
       alvos.push(obj);
     };
 
-    const addMesh = (geo: THREE.BufferGeometry, mat: THREE.Material, px: number, py: number, pz: number) => {
+    const addMesh = (geo: THREE.BufferGeometry, mat: THREE.Material | THREE.Material[], px: number, py: number, pz: number) => {
       geos.push(geo);
       const m = new THREE.Mesh(geo, mat);
       m.position.set(px, py, pz);
@@ -130,18 +140,24 @@ export class GerenciadorFornos {
     const hitbox = addMesh(new THREE.BoxGeometry(1.38, 1.48, 1.38), this.matHitbox, 0, 0.72, 0);
     marcar(hitbox);
 
-    // Base hexagonal de pedra
-    marcar(addMesh(new THREE.CylinderGeometry(0.68, 0.74, 0.24, 6), this.matPedra, 0, 0.12, 0));
-    // Corpo principal do forno
-    marcar(addMesh(new THREE.CylinderGeometry(0.56, 0.66, 0.68, 6), this.matPedra, 0, 0.56, 0));
+    // Base hexagonal de pedra com faixa inferior de terra/musgo
+    marcar(addMesh(new THREE.CylinderGeometry(0.68, 0.74, 0.24, 6), [this.matPedraBase, this.matPedraTopo, this.matPedraBase], 0, 0.12, 0));
+    // Corpo principal do forno (fiadas de pedra + topo circular)
+    marcar(addMesh(new THREE.CylinderGeometry(0.56, 0.66, 0.68, 6), [this.matPedraCorpo, this.matPedraTopo, this.matPedraBase], 0, 0.56, 0));
     // Cúpula superior arredondada em degraus hexagonais
-    marcar(addMesh(new THREE.CylinderGeometry(0.32, 0.56, 0.34, 6), this.matPedra, 0, 1.07, 0));
-    // Chaminé central
-    marcar(addMesh(new THREE.CylinderGeometry(0.18, 0.22, 0.42, 6), this.matPedra, 0, 1.38, -0.04));
+    marcar(addMesh(new THREE.CylinderGeometry(0.32, 0.56, 0.34, 6), [this.matPedraCorpo, this.matPedraTopo, this.matPedraCorpo], 0, 1.07, 0));
+    // Chaminé central com gradiente de fuligem no topo
+    marcar(addMesh(new THREE.CylinderGeometry(0.18, 0.22, 0.42, 6), [this.matPedraChamine, this.matEscuro, this.matPedraCorpo], 0, 1.38, -0.04));
 
-    // Moldura e boca da fornalha na frente (+Z)
-    marcar(addMesh(new THREE.BoxGeometry(0.56, 0.48, 0.22), this.matPedra, 0, 0.42, 0.54));
-    marcar(addMesh(new THREE.BoxGeometry(0.38, 0.34, 0.14), this.matEscuro, 0, 0.36, 0.62));
+    // Moldura frontal com arco, boca e brilho de brasa pintados na face +Z
+    marcar(addMesh(new THREE.BoxGeometry(0.56, 0.48, 0.22), [
+      this.matPedraCorpo,
+      this.matPedraCorpo,
+      this.matPedraTopo,
+      this.matPedraBase,
+      this.matFrenteArco,
+      this.matPedraCorpo,
+    ], 0, 0.42, 0.54));
 
     // Chama / brasa dentro da boca do forno
     const geoChama = new THREE.ConeGeometry(0.14, 0.28, 5);
@@ -247,9 +263,7 @@ export class GerenciadorFornos {
 
   dispose(): void {
     this.limpar();
-    this.texPedra.dispose();
-    this.matPedra.dispose();
-    this.matEscuro.dispose();
+    this.mats32.dispose();
     this.matFogo.dispose();
     this.matBrasa.dispose();
     this.matFumaca.dispose();

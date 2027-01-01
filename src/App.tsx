@@ -386,6 +386,7 @@ import {
   TOTAL_SLOTS_SAVE,
   adicionarBiomaExplorado,
   analisarBiomasDesbloqueadosDosSaves,
+  calcularDeltaTempoJogadoSeg,
   coletarBiomasDeSave,
   ehBiomaDesbloqueado,
   migrarSaveLegadoParaSlot0,
@@ -1721,11 +1722,26 @@ export default function App() {
   const mundoPausadoRef = useRef(false);
   const tempoJogadoBaseSegRef = useRef<number>(0);
   const inicioSessaoAtivaMsRef = useRef<number | null>(null);
-  const obterTempoJogadoSegundos = useCallback(() => {
-    const inicio = inicioSessaoAtivaMsRef.current;
-    const extra = inicio !== null ? Math.max(0, (Date.now() - inicio) / 1000) : 0;
-    return tempoJogadoBaseSegRef.current + extra;
+  const avancarTempoJogadoAtivo = useCallback((forcarPausa = false) => {
+    const agora = Date.now();
+    const abaVisivel = typeof document === 'undefined' || document.visibilityState === 'visible';
+    const deveContar =
+      !forcarPausa &&
+      telaRef.current === 'jogando' &&
+      !menuPausaAbertoRef.current &&
+      abaVisivel;
+    if (inicioSessaoAtivaMsRef.current !== null) {
+      tempoJogadoBaseSegRef.current += calcularDeltaTempoJogadoSeg(
+        inicioSessaoAtivaMsRef.current,
+        agora,
+      );
+    }
+    inicioSessaoAtivaMsRef.current = deveContar ? agora : null;
   }, []);
+  const obterTempoJogadoSegundos = useCallback(() => {
+    avancarTempoJogadoAtivo();
+    return tempoJogadoBaseSegRef.current;
+  }, [avancarTempoJogadoAtivo]);
   const fornosRef = useRef(fornos);
   const fornoAbertoIdRef = useRef(fornoAbertoId);
   const forjasRef = useRef(forjas);
@@ -2129,6 +2145,7 @@ export default function App() {
             !vidaMortaRef.current &&
             !mundoPausadoRef.current
           ) {
+            avancarTempoJogadoAtivo();
             let deltaHoras = h - horaAnterior;
             if (deltaHoras < -12) deltaHoras += 24;
             if (deltaHoras > 0 && deltaHoras < 2) {
@@ -4756,6 +4773,8 @@ export default function App() {
         }
         agendarAberturaJogo(idReqInicio);
 
+        tempoJogadoBaseSegRef.current = 0;
+        inicioSessaoAtivaMsRef.current = null;
         slotAtivoRef.current = pendente.slotIdx;
         setSlotAtivo(pendente.slotIdx);
         const novoSave: SaveLimpo = {
@@ -6769,24 +6788,24 @@ export default function App() {
     return save;
   }, [obterTempoJogadoSegundos]);
 
-  // Cronômetro de tempo real jogado no save (sem timers extras: apenas timestamp de início/pausa)
+  // Cronômetro de tempo real jogado no save (sem timers extras: pulso via onHoraAuto + pausa em segundo plano)
   useEffect(() => {
-    const ativo = tela === 'jogando' && !gerando && !menuPausaAberto;
+    const ativo =
+      tela === 'jogando' &&
+      !gerando &&
+      !menuPausaAberto &&
+      (typeof document === 'undefined' || document.visibilityState === 'visible');
     if (ativo) {
       if (inicioSessaoAtivaMsRef.current === null) {
         inicioSessaoAtivaMsRef.current = Date.now();
       }
-    } else if (inicioSessaoAtivaMsRef.current !== null) {
-      tempoJogadoBaseSegRef.current += Math.max(0, (Date.now() - inicioSessaoAtivaMsRef.current) / 1000);
-      inicioSessaoAtivaMsRef.current = null;
+    } else {
+      avancarTempoJogadoAtivo(true);
     }
     return () => {
-      if (inicioSessaoAtivaMsRef.current !== null) {
-        tempoJogadoBaseSegRef.current += Math.max(0, (Date.now() - inicioSessaoAtivaMsRef.current) / 1000);
-        inicioSessaoAtivaMsRef.current = null;
-      }
+      avancarTempoJogadoAtivo(true);
     };
-  }, [tela, gerando, menuPausaAberto]);
+  }, [tela, gerando, menuPausaAberto, avancarTempoJogadoAtivo]);
 
   // Salvamento automático escalonado em 3 partes leves (salva só o que mudou) + completo ao sair/ocultar
   useEffect(() => {
@@ -6809,21 +6828,31 @@ export default function App() {
       }
     }, 15000);
     const onBeforeUnload = () => {
+      avancarTempoJogadoAtivo(true);
       salvarJogoAgora(true);
     };
     const onVisibilityChange = () => {
       if (document.visibilityState === 'hidden') {
+        avancarTempoJogadoAtivo(true);
         salvarJogoAgora(true);
+      } else {
+        inicioSessaoAtivaMsRef.current =
+          telaRef.current === 'jogando' && !menuPausaAbertoRef.current ? Date.now() : null;
       }
     };
+    const onPageHide = () => {
+      avancarTempoJogadoAtivo(true);
+    };
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onPageHide);
     document.addEventListener('visibilitychange', onVisibilityChange);
     return () => {
       window.clearInterval(timerId);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onPageHide);
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [tela, gerando, salvarJogoAgora]);
+  }, [tela, gerando, salvarJogoAgora, avancarTempoJogadoAtivo]);
 
   const handleVoltarMenu = useCallback(() => {
     const engine = engineRef.current;
@@ -6888,6 +6917,8 @@ export default function App() {
     setDanosJogador([]);
     setMergulho({ submerso: false, arSeg: AR_MAX_SUBMERSO_SEG });
     origemGanchoRef.current = null;
+    tempoJogadoBaseSegRef.current = 0;
+    inicioSessaoAtivaMsRef.current = null;
     setSessao3DAtiva(false);
     setTela('menu');
   }, [salvarJogoAgora]);

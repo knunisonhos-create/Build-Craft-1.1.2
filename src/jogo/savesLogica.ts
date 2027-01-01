@@ -200,3 +200,25 @@ export function formatarTempoJogado(segundos: number | undefined): string {
   const minutos = totalMin % 60;
   return `${horas}h ${String(minutos).padStart(2, '0')}m`;
 }
+
+/** Maior intervalo aceito entre dois pulsos do cronômetro ativo (evita somar horas de aba oculta/suspensão). */
+export const MAX_GAP_TEMPO_JOGADO_SEG = 5;
+
+/**
+ * Calcula quantos segundos reais ativos se passaram entre `ultimoTickMs` e `agoraMs`.
+ * Retorna 0 se o salto for negativo, inválido ou maior que `maxGapSeg` (ex.: PC suspenso ou aba em segundo plano).
+ */
+export function calcularDeltaTempoJogadoSeg(
+  ultimoTickMs: number | null,
+  agoraMs: number,
+  maxGapSeg: number = MAX_GAP_TEMPO_JOGADO_SEG,
+): number {
+  if (ultimoTickMs === null || !Number.isFinite(ultimoTickMs) || !Number.isFinite(agoraMs)) {
+    return 0;
+  }
+  const deltaSeg = (agoraMs - ultimoTickMs) / 1000;
+  if (!Number.isFinite(deltaSeg) || deltaSeg <= 0 || deltaSeg > maxGapSeg) {
+    return 0;
+  }
+  return deltaSeg;
+}
