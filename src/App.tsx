@@ -7371,9 +7371,6 @@ export default function App() {
               progressoVilas,
               missoesEventoFallback: missoesEvento,
               trabalhosFazendeiro,
-              ataqueVila: ataqueVilaHud,
-              eventoNoturno,
-              eventoDiurno,
               inventario,
               obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
             });
@@ -7401,19 +7398,15 @@ export default function App() {
                       const cls =
                         item.categoria === 'fazendeiro'
                           ? 'border-lime-400/45 bg-[#0f1f14]/90 text-lime-100'
-                          : item.categoria === 'evento'
-                            ? 'border-rose-400/55 bg-[#241016]/90 text-rose-100'
-                            : item.pronta
-                              ? 'border-emerald-400/60 bg-[#0d1f18]/90 text-emerald-100'
-                              : 'border-amber-300/40 bg-[#0c1520]/88 text-amber-100';
+                          : item.pronta
+                            ? 'border-emerald-400/60 bg-[#0d1f18]/90 text-emerald-100'
+                            : 'border-amber-300/40 bg-[#0c1520]/88 text-amber-100';
                       const labelCls =
                         item.categoria === 'fazendeiro'
                           ? 'text-lime-300'
-                          : item.categoria === 'evento'
-                            ? 'text-rose-300'
-                            : item.pronta
-                              ? 'text-emerald-300'
-                              : 'text-amber-300';
+                          : item.pronta
+                            ? 'text-emerald-300'
+                            : 'text-amber-300';
                       return (
                         <div
                           key={item.id}
@@ -7916,9 +7909,6 @@ export default function App() {
                     progressoVilas: progressoVilasRef.current,
                     missoesEventoFallback: missoesEventoRef.current,
                     trabalhosFazendeiro: trabalhosFazendeiroRef.current,
-                    ataqueVila: ataqueVilaRef.current,
-                    eventoNoturno: eventoNoturnoRef.current,
-                    eventoDiurno: eventoDiurnoRef.current,
                     inventario: inventarioRef.current,
                     obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
                   });
@@ -8219,9 +8209,6 @@ export default function App() {
               progressoVilas,
               missoesEventoFallback: missoesEvento,
               trabalhosFazendeiro,
-              ataqueVila: ataqueVilaHud,
-              eventoNoturno,
-              eventoDiurno,
               inventario,
               obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
             });
@@ -8240,9 +8227,6 @@ export default function App() {
                     progressoVilas: progressoVilasRef.current,
                     missoesEventoFallback: missoesEventoRef.current,
                     trabalhosFazendeiro: trabalhosFazendeiroRef.current,
-                    ataqueVila: ataqueVilaRef.current,
-                    eventoNoturno: eventoNoturnoRef.current,
-                    eventoDiurno: eventoDiurnoRef.current,
                     inventario: inventarioRef.current,
                     obterEstacoesVila: (id) => engineRef.current?.obterEstacoesPresentesNaVila(id),
                   });

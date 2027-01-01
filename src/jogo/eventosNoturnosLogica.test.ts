@@ -170,3 +170,119 @@ test('O Sacrifício respeita janela 20:00..20:59, intervalo de 10s, início do c
   assert.equal(r2.xpVila, 0);
   assert.equal(r2.xpJogador, 0);
 });
+
+test('Ritual de Sacrifício instancia fila pendente, acorda todos moradores e vendedor das casas e todos marcham com tocha', async () => {
+  const ctxStub: any = new Proxy(
+    {},
+    {
+      get: (_t, k) =>
+        k === 'createImageData' || k === 'getImageData'
+          ? (_a: number, _b: number, w: number, h: number) => ({
+              data: new Uint8ClampedArray(Math.max(4, w * h * 4)),
+            })
+          : typeof k === 'string'
+            ? () => {}
+            : undefined,
+      set: () => true,
+    },
+  );
+  (globalThis as any).document ??= {
+    createElement: () => ({ width: 0, height: 0, getContext: () => ctxStub, style: {} }),
+  };
+
+  const { VilaHexagonal } = await import('../render/vila');
+  const { GerenciadorCriaturas } = await import('../render/gerenciadorCriaturas');
+
+  const v = new VilaHexagonal();
+  v.construir(0, 0, () => 2, false, () => false, 2);
+
+  // Caso 1: iniciado com moradores ainda na filaAldeia
+  const gcFila = new GerenciadorCriaturas();
+  const amostrar = () => ({ altura: 2, ehAgua: false, biomaId: 'planicie' as const });
+  gcFila.popularAldeia(v, amostrar, false);
+  assert.ok((gcFila as any).filaAldeia.length > 0);
+  const okFila = gcFila.iniciarSacrificio({
+    vilaId: 'principal',
+    centroVilaX: 0,
+    centroVilaZ: 0,
+    ritualX: 120,
+    ritualZ: 0,
+    ritualY: 2,
+    caminho: [{ x: 40, z: 0 }, { x: 120, z: 0 }],
+    usarSombras: false,
+    vilaRef: v,
+    amostrarMundo: amostrar,
+  });
+  assert.equal(okFila, true);
+  assert.equal((gcFila as any).filaAldeia.length, 0);
+  const sacFila = (gcFila as any).entidades.filter((e: any) => e.emSacrificio);
+  assert.equal(sacFila.length, 10);
+
+  // Caso 2: moradores já dormindo dentro das casas às 22h + vendedor na loja
+  const gcNoite = new GerenciadorCriaturas();
+  gcNoite.popularAldeia(v, amostrar, false);
+  const ctx: any = {
+    dt: 0.1,
+    tempo: 0,
+    hora: 22,
+    jogadorX: 5,
+    jogadorY: 2,
+    jogadorZ: 5,
+    jogadorMorto: false,
+    modoAtivo: true,
+    isSoftwareGl: true,
+    usarSombras: false,
+    vila: v,
+    amostrarMundo: amostrar,
+    onDanoJogador: () => {},
+  };
+  for (let i = 0; i < 40; i++) {
+    ctx.tempo += 0.1;
+    gcNoite.atualizar(ctx);
+  }
+  const aldeoesAntes = (gcNoite as any).entidades.filter(
+    (e: any) => e.ehAldeia && e.def.comportamento === 'aldeao',
+  );
+  for (const e of aldeoesAntes) {
+    e.dormindoNaCasa = true;
+    e.inst.root.visible = false;
+  }
+
+  const okNoite = gcNoite.iniciarSacrificio({
+    vilaId: 'principal',
+    centroVilaX: 0,
+    centroVilaZ: 0,
+    ritualX: 120,
+    ritualZ: 0,
+    ritualY: 2,
+    caminho: [{ x: 40, z: 0 }, { x: 120, z: 0 }],
+    usarSombras: false,
+    vilaRef: v,
+    amostrarMundo: amostrar,
+  });
+  assert.equal(okNoite, true);
+
+  const participantes = (gcNoite as any).entidades.filter((e: any) => e.emSacrificio);
+  assert.equal(participantes.length, 10);
+  const distInicial = new Map<number, number>();
+  for (const p of participantes) {
+    assert.equal(p.dormindoNaCasa, false);
+    assert.equal(p.inst.root.visible, true);
+    assert.ok(p.tochaSacrificio);
+    distInicial.set(p.uid, Math.hypot(120 - p.x, 0 - p.z));
+  }
+
+  for (let i = 0; i < 30; i++) {
+    ctx.tempo += 0.1;
+    gcNoite.atualizar(ctx);
+  }
+  for (const p of participantes) {
+    assert.equal(p.dormindoNaCasa, false, `${p.papelVila ?? p.def.id} não pode voltar a dormir`);
+    assert.equal(p.inst.root.visible, true, `${p.papelVila ?? p.def.id} deve continuar visível`);
+    const distAtual = Math.hypot(120 - p.x, 0 - p.z);
+    assert.ok(
+      distAtual < (distInicial.get(p.uid) ?? Infinity) - 0.5,
+      `${p.papelVila ?? p.def.id} deveria marchar em direção ao ritual`,
+    );
+  }
+});

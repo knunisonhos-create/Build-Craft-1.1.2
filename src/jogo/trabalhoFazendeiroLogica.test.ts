@@ -72,7 +72,7 @@ test('ciclo completo de colheita do fazendeiro só conclui ao colher todos os it
   assert.equal(reset[0].proximaCultura, null);
 });
 
-test('lista HUD empilha até 4 missões simultâneas (vila 1, vila 2, fazendeiro e evento)', () => {
+test('lista HUD empilha até 4 missões aceitas simultâneas (vilas e fazendeiro, sem eventos)', () => {
   const makeVila = (vilaId: string, nomeVila: string, idMissao: string) => ({
     vilaId,
     nomeVila,
@@ -114,23 +114,9 @@ test('lista HUD empilha até 4 missões simultâneas (vila 1, vila 2, fazendeiro
     horasNoEstagio: 0,
     celulasColhidas: [],
   })!;
-  const ataqueMock = {
-    ultimoDiaAtaque: 2,
-    diaHoraSorteada: 2,
-    horaAtaqueDia: 14,
-    ataqueAtivo: true,
-    vilaId: 'principal',
-    origemX: 200,
-    origemZ: 0,
-    anguloRad: 0,
-    direcaoTexto: 'Leste',
-    totalInimigos: 6,
-    derrotados: 2,
-  };
   const lista = montarListaMissoesAtivasHud({
     progressoVilas,
     trabalhosFazendeiro: [job],
-    ataqueVila: ataqueMock,
   });
 
   assert.equal(lista.length, MAX_MISSOES_ATIVAS);
@@ -140,15 +126,14 @@ test('lista HUD empilha até 4 missões simultâneas (vila 1, vila 2, fazendeiro
     ['vila', 'vila', 'vila', 'fazendeiro'],
   );
 
-  // Sem a 3ª vila, exibe exatamente: vila 1, vila 2, fazendeiro, evento
-  const lista4 = montarListaMissoesAtivasHud({
+  // Sem a 3ª vila, exibe apenas as 3 missões aceitas (sem cards de evento)
+  const lista3 = montarListaMissoesAtivasHud({
     progressoVilas: { principal: progressoVilas.principal, outra: progressoVilas.outra },
     trabalhosFazendeiro: [job],
-    ataqueVila: ataqueMock,
   });
   assert.deepEqual(
-    lista4.map((x) => x.categoria),
-    ['vila', 'vila', 'fazendeiro', 'evento'],
+    lista3.map((x) => x.categoria),
+    ['vila', 'vila', 'fazendeiro'],
   );
 
   // Sanitização + limpeza de trabalho inválido

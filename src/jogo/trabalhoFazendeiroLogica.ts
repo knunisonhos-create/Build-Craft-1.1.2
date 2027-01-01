@@ -17,9 +17,6 @@ import {
 } from './missoesEventoLogica';
 import type { EstadoPlantacaoVila } from './plantacaoVilaLogica';
 import type { EstadoProgressoVilas } from './vilaProgressoLogica';
-import type { EstadoAtaqueVila } from './ataqueVilaLogica';
-import type { EstadoEventosDiurnos } from './eventosDiurnosLogica';
-import type { EstadoEventosNoturnos } from './eventosNoturnosLogica';
 
 export const MAX_MISSOES_ATIVAS = 4;
 export const QTD_ITEM_RECOMPENSA_FAZENDEIRO = 4;
@@ -265,7 +262,7 @@ export function sanitizarTrabalhosFazendeiro(raw: unknown): EstadoTrabalhoFazend
   return out;
 }
 
-export type CategoriaMissaoHud = 'vila' | 'fazendeiro' | 'evento';
+export type CategoriaMissaoHud = 'vila' | 'fazendeiro';
 
 export interface ItemMissaoHud {
   id: string;
@@ -280,94 +277,13 @@ export interface ParamsListaMissoesHud {
   progressoVilas: EstadoProgressoVilas;
   missoesEventoFallback?: EstadoMissoesEvento | null;
   trabalhosFazendeiro: readonly EstadoTrabalhoFazendeiro[];
-  ataqueVila?: EstadoAtaqueVila | null;
-  eventoNoturno?: EstadoEventosNoturnos | null;
-  eventoDiurno?: EstadoEventosDiurnos | null;
   inventario?: EstadoInventario;
   obterEstacoesVila?: (vilaId: string) => ReadonlySet<TipoItemId> | undefined;
 }
 
-function obterResumoEventoAtivo(
-  ataqueVila?: EstadoAtaqueVila | null,
-  eventoNoturno?: EstadoEventosNoturnos | null,
-  eventoDiurno?: EstadoEventosDiurnos | null,
-): ItemMissaoHud | null {
-  if (ataqueVila?.ataqueAtivo) {
-    const rest = Math.max(0, ataqueVila.totalInimigos - ataqueVila.derrotados);
-    return {
-      id: `evento-ataque-d${ataqueVila.ultimoDiaAtaque}`,
-      categoria: 'evento',
-      etiqueta: 'Evento · Invasão',
-      titulo: `Ataque à vila (${ataqueVila.direcaoTexto})`,
-      progressoTexto:
-        ataqueVila.totalInimigos > 0
-          ? `${ataqueVila.derrotados}/${ataqueVila.totalInimigos} inimigos (${rest} rest.)`
-          : 'Defenda a vila!',
-    };
-  }
-  if (eventoNoturno && eventoNoturno.evento !== 'nenhum') {
-    if (eventoNoturno.evento === 'lua_sangrenta') {
-      return {
-        id: 'evento-lua-sangrenta',
-        categoria: 'evento',
-        etiqueta: 'Evento · Noite',
-        titulo: 'Lua Sangrenta',
-        progressoTexto: 'Sobreviva até o amanhecer',
-      };
-    }
-    if (eventoNoturno.evento === 'sinal_ceu' && !eventoNoturno.anjoReclamado) {
-      return {
-        id: 'evento-sinal-ceu',
-        categoria: 'evento',
-        etiqueta: 'Evento · Noite',
-        titulo: 'Sinal no Céu',
-        progressoTexto: 'Procure o anjo sob o feixe de luz',
-      };
-    }
-    if (eventoNoturno.evento === 'sacrificio' && !eventoNoturno.sacrificioEncerrado) {
-      return {
-        id: 'evento-sacrificio',
-        categoria: 'evento',
-        etiqueta: 'Evento · Noite',
-        titulo: 'Ritual de Sacrifício',
-        progressoTexto: 'Impeça a bruxa na vila',
-      };
-    }
-  }
-  if (eventoDiurno && eventoDiurno.evento !== 'nenhum') {
-    if (
-      eventoDiurno.evento === 'mercador_amaldicoado' &&
-      ((eventoDiurno.mercadorAtivo && !eventoDiurno.mercadorEncerrado) ||
-        (eventoDiurno.maldicaoAtiva && !eventoDiurno.cacadorEncerrado))
-    ) {
-      return {
-        id: 'evento-mercador',
-        categoria: 'evento',
-        etiqueta: 'Evento',
-        titulo: eventoDiurno.maldicaoAtiva ? 'Caçador Amaldiçoado' : 'Mercador Amaldiçoado',
-        progressoTexto: eventoDiurno.maldicaoAtiva
-          ? 'Derrote o caçador amaldiçoado'
-          : 'Visite o mercador na vila',
-      };
-    }
-    if (eventoDiurno.evento === 'lobisomem_disfarcado' && !eventoDiurno.lobisomemEncerrado) {
-      return {
-        id: 'evento-lobisomem',
-        categoria: 'evento',
-        etiqueta: 'Evento',
-        titulo: 'Lobisomem Disfarçado',
-        progressoTexto: eventoDiurno.lobisomemTransformado
-          ? 'Derrote o lobisomem na vila'
-          : 'Descubra a ameaça na vila',
-      };
-    }
-  }
-  return null;
-}
-
 /**
- * Monta a lista empilhada de missões ativas (até 4 simultâneas) para o canto esquerdo da tela:
- * missões de vila, trabalhos de fazendeiro e evento ativo.
+ * Monta a lista empilhada de missões aceitas pelo jogador (até 4 simultâneas)
+ * para o canto esquerdo da tela: missões de vila e trabalhos de fazendeiro.
  */
 export function montarListaMissoesAtivasHud(
   params: ParamsListaMissoesHud,
@@ -432,19 +348,10 @@ export function montarListaMissoesAtivasHud(
     });
   }
 
-  const evento = obterResumoEventoAtivo(
-    params.ataqueVila,
-    params.eventoNoturno,
-    params.eventoDiurno,
-  );
-  if (evento) {
-    itens.push(evento);
-  }
-
   return itens.slice(0, MAX_MISSOES_ATIVAS);
 }
 
-/** Conta quantas missões ativas (vila + fazendeiro + evento) o jogador possui atualmente. */
+/** Conta quantas missões aceitas (vila + fazendeiro) o jogador possui atualmente. */
 export function contarMissoesAtivasTotal(params: ParamsListaMissoesHud): number {
   return montarListaMissoesAtivasHud(params).length;
 }

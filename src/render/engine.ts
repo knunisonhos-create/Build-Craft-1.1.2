@@ -7885,11 +7885,12 @@ export class EngineIlha {
     const amRitual = this.amostrarMundoCriatura(ritualX, ritualZ);
     const ritualY = amRitual && Number.isFinite(amRitual.altura) ? amRitual.altura : vilaAlvo.alturaBase;
 
-    // Ponto de saída: se a vila tem muralha (Nível 8), força passagem pelo portão
+    // Ponto de saída: se a vila tem muralha (Nível 8), reúne na praça e passa pelo portão
     const caminho: Array<{ x: number; z: number }> = [];
     let origemX = vilaAlvo.centroX;
     let origemZ = vilaAlvo.centroZ;
     if (vilaAlvo.temMuretaNivel8 && vilaAlvo.raioMureta > 0) {
+      caminho.push({ x: vilaAlvo.centroX, z: vilaAlvo.centroZ });
       const rGate = vilaAlvo.raioMureta + 2.5;
       const gx = vilaAlvo.centroX + Math.cos(vilaAlvo.angPortaoMureta) * rGate;
       const gz = vilaAlvo.centroZ + Math.sin(vilaAlvo.angPortaoMureta) * rGate;
@@ -7942,6 +7943,10 @@ export class EngineIlha {
       ritualY,
       caminho,
       usarSombras: !this.isSoftwareGl && this.qualidade !== 'baixa',
+      vilaRef: vilaAlvo,
+      amostrarMundo: (sx, sz) => this.amostrarMundoCriatura(sx, sz),
+      resolverColisao: (x, z, footY, alt, raio) =>
+        this.colisaoProps.resolverColisaoHorizontal(x, z, footY, alt, raio),
     });
     if (!iniciou) return { ok: false };
 

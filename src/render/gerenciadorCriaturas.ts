@@ -930,6 +930,7 @@ export class GerenciadorCriaturas {
 
   limpar(): void {
     for (const e of this.entidades) {
+      this.removerTochaSacrificio(e);
       if (e.cordaMesh) {
         this.grupo.remove(e.cordaMesh);
         e.cordaMesh.geometry.dispose();
@@ -2346,99 +2347,7 @@ export class GerenciadorCriaturas {
     // Instancia moradores da aldeia aos poucos (1 por frame) para evitar picos no WebGL
     if (this.filaAldeia.length > 0) {
       const item = this.filaAldeia.shift()!;
-      const ehMorador = item.tipo === 'aldeao' || item.tipo === 'aldea' || item.tipo === 'guarda';
-      const defItem = CATALOGO_CRIATURAS[item.tipo];
-      const raioItem = calcularRaioCorpo(defItem);
-
-      let spawnX = item.x;
-      let spawnZ = item.z;
-      let info = ctx.amostrarMundo(spawnX, spawnZ);
-      // Resolve colisão contra casas/poço/pedras e evita nascer sobre lagos
-      if (ctx.resolverColisao && info) {
-        [spawnX, spawnZ] = ctx.resolverColisao(spawnX, spawnZ, info.altura, 1.7, raioItem);
-        info = ctx.amostrarMundo(spawnX, spawnZ);
-      }
-      if (!defItem.voa && (!info || info.ehAgua)) {
-        for (let k = 0; k < 12; k++) {
-          const angT = (k / 12) * Math.PI * 2;
-          const rT = 1.2 + (k % 3) * 1.1;
-          let cx = item.x + Math.cos(angT) * rT;
-          let cz = item.z + Math.sin(angT) * rT;
-          let amT = ctx.amostrarMundo(cx, cz);
-          if (!amT || amT.ehAgua) continue;
-          if (ctx.resolverColisao) {
-            [cx, cz] = ctx.resolverColisao(cx, cz, amT.altura, 1.7, raioItem);
-            amT = ctx.amostrarMundo(cx, cz);
-          }
-          if (amT && !amT.ehAgua) {
-            spawnX = cx;
-            spawnZ = cz;
-            info = amT;
-            break;
-          }
-        }
-      }
-
-      if (info && (defItem.voa || !info.ehAgua)) {
-        // Vendedor fica exatamente dentro da Loja atrás do balcão sem ser empurrado pela colisão da casa
-        const ehVendedor = item.papelVila === 'vendedor';
-        const pxFinal = ehVendedor ? item.x : spawnX;
-        const pzFinal = ehVendedor ? item.z : spawnZ;
-        const ent = this.criarEntidade(
-          item.tipo,
-          pxFinal,
-          pzFinal,
-          info.altura,
-          ehMorador || Boolean(item.vincularAoPapel),
-          ctx.usarSombras,
-        );
-        ent.papelVila = item.papelVila;
-        ent.casaVilaIdx = item.casaVilaIdx;
-        ent.anguloPasseioVila = item.ang;
-        ent.ehNpcMissaoEvento = item.ehNpcMissaoEvento;
-        ent.ehNpcOutraVila = item.ehNpcOutraVila;
-        ent.npcChave = item.npcChave;
-        ent.turnoGuarda = item.turnoGuarda;
-        if (ehMorador && !ent.vilaId) {
-          ent.vilaId = item.vilaId ?? (item.ehNpcOutraVila ? 'outra' : 'principal');
-        }
-        if (item.ehNpcMissaoEvento) {
-          ent.vilaId = 'principal';
-          ent.origemX = pxFinal;
-          ent.origemZ = pzFinal;
-          const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
-          ent.inst.root.add(marcador);
-          ent.marcadorExclamacao = marcador;
-          marcador.visible = this.exclamacaoMissaoPorVila.get('principal') ?? this.exclamacaoMissaoAtiva;
-        } else if (item.ehNpcOutraVila) {
-          ent.vilaId = 'outra';
-          ent.origemX = pxFinal;
-          ent.origemZ = pzFinal;
-          const marcador = this.criarMarcadorExclamacao3D(0x38bdf8);
-          ent.inst.root.add(marcador);
-          ent.marcadorExclamacao = marcador;
-          marcador.visible = this.exclamacaoOutraVilaAtiva;
-        }
-        if (item.papelVila === 'agricultor') {
-          this.anexarEnxada3D(ent);
-          ent.hortaCelulaIdx = (item.casaVilaIdx ?? 0) * 7;
-        }
-        if (item.vincularAoPapel) {
-          const mestre = this.entidades.find((o) => o.papelVila === item.vincularAoPapel);
-          if (mestre) {
-            ent.mestreUid = mestre.uid;
-            ent.vilaId = mestre.vilaId ?? item.vilaId ?? 'principal';
-            if (item.vincularAoPapel === 'condutor_animal') {
-              ent.cordaMesh = this.criarCorda3D();
-              this.grupo.add(ent.cordaMesh);
-            }
-          }
-        }
-        if (ehMorador) {
-          ent.alvoX = ctx.vila.centroX + Math.cos(item.ang + 1.0) * item.raio;
-          ent.alvoZ = ctx.vila.centroZ + Math.sin(item.ang + 1.0) * item.raio;
-        }
-      }
+      this.spawnarItemFilaAldeia(item, ctx.vila, ctx.amostrarMundo, ctx.resolverColisao, ctx.usarSombras);
     }
 
     this.frameCount++;
@@ -2993,7 +2902,7 @@ export class GerenciadorCriaturas {
       }
 
       const vilaVend = e.papelVila === 'vendedor' ? this.obterVilaDaEntidade(e, ctx) : null;
-      if (e.papelVila === 'vendedor' && vilaVend?.ativa && vilaVend.casas[0]) {
+      if (!e.emSacrificio && e.papelVila === 'vendedor' && vilaVend?.ativa && vilaVend.casas[0]) {
         const loja = vilaVend.casas[0];
         const yPiso = loja.y + ALTURA_TOPO_PISO_LOJA;
         e.x = loja.interiorX;
@@ -3155,13 +3064,13 @@ export class GerenciadorCriaturas {
       const a = this.entidades[i];
       if (a.morrendo || a.vida <= 0 || a.dormindoNaCasa) continue;
       if (a.def.voa && a.voando) continue;
-      if (a.papelVila === 'vendedor') continue;
+      if (!a.emSacrificio && a.papelVila === 'vendedor') continue;
 
       for (let j = i + 1; j < n; j++) {
         const b = this.entidades[j];
         if (b.morrendo || b.vida <= 0 || b.dormindoNaCasa) continue;
         if (b.def.voa && b.voando) continue;
-        if (b.papelVila === 'vendedor') continue;
+        if (!b.emSacrificio && b.papelVila === 'vendedor') continue;
         // Animal preso pela corda/seguindo seu dono não é empurrado por ele (evita tremor)
         if (a.mestreUid === b.uid || b.mestreUid === a.uid) continue;
 
@@ -5610,7 +5519,7 @@ export class GerenciadorCriaturas {
     if (e.mestreUid !== undefined) {
       const mestre = this.entidades.find((o) => o.uid === e.mestreUid);
       if (mestre) {
-        if (mestre.dormindoNaCasa) {
+        if (mestre.dormindoNaCasa || mestre.emSacrificio) {
           if (e.cordaMesh) e.cordaMesh.visible = false;
           e.modoAnim = 'idle';
           return;
@@ -8292,6 +8201,106 @@ export class GerenciadorCriaturas {
     };
   }
 
+  private spawnarItemFilaAldeia(
+    item: (typeof this.filaAldeia)[number],
+    vila: VilaHexagonal,
+    amostrarMundo: (sx: number, sz: number) => InfoAmostraMundoCriatura | null,
+    resolverColisao: ((x: number, z: number, footY: number, altura: number, raio: number) => [number, number]) | undefined,
+    usarSombras: boolean,
+  ): void {
+    const ehMorador = item.tipo === 'aldeao' || item.tipo === 'aldea' || item.tipo === 'guarda';
+    const defItem = CATALOGO_CRIATURAS[item.tipo];
+    const raioItem = calcularRaioCorpo(defItem);
+
+    let spawnX = item.x;
+    let spawnZ = item.z;
+    let info = amostrarMundo(spawnX, spawnZ);
+    if (resolverColisao && info) {
+      [spawnX, spawnZ] = resolverColisao(spawnX, spawnZ, info.altura, 1.7, raioItem);
+      info = amostrarMundo(spawnX, spawnZ);
+    }
+    if (!defItem.voa && (!info || info.ehAgua)) {
+      for (let k = 0; k < 12; k++) {
+        const angT = (k / 12) * Math.PI * 2;
+        const rT = 1.2 + (k % 3) * 1.1;
+        let cx = item.x + Math.cos(angT) * rT;
+        let cz = item.z + Math.sin(angT) * rT;
+        let amT = amostrarMundo(cx, cz);
+        if (!amT || amT.ehAgua) continue;
+        if (resolverColisao) {
+          [cx, cz] = resolverColisao(cx, cz, amT.altura, 1.7, raioItem);
+          amT = amostrarMundo(cx, cz);
+        }
+        if (amT && !amT.ehAgua) {
+          spawnX = cx;
+          spawnZ = cz;
+          info = amT;
+          break;
+        }
+      }
+    }
+
+    if (info && (defItem.voa || !info.ehAgua)) {
+      const ehVendedor = item.papelVila === 'vendedor';
+      const pxFinal = ehVendedor ? item.x : spawnX;
+      const pzFinal = ehVendedor ? item.z : spawnZ;
+      const ent = this.criarEntidade(
+        item.tipo,
+        pxFinal,
+        pzFinal,
+        info.altura,
+        ehMorador || Boolean(item.vincularAoPapel),
+        usarSombras,
+      );
+      ent.papelVila = item.papelVila;
+      ent.casaVilaIdx = item.casaVilaIdx;
+      ent.anguloPasseioVila = item.ang;
+      ent.ehNpcMissaoEvento = item.ehNpcMissaoEvento;
+      ent.ehNpcOutraVila = item.ehNpcOutraVila;
+      ent.npcChave = item.npcChave;
+      ent.turnoGuarda = item.turnoGuarda;
+      if (ehMorador && !ent.vilaId) {
+        ent.vilaId = item.vilaId ?? (item.ehNpcOutraVila ? 'outra' : 'principal');
+      }
+      if (item.ehNpcMissaoEvento) {
+        ent.vilaId = 'principal';
+        ent.origemX = pxFinal;
+        ent.origemZ = pzFinal;
+        const marcador = this.criarMarcadorExclamacao3D(0xfacc15);
+        ent.inst.root.add(marcador);
+        ent.marcadorExclamacao = marcador;
+        marcador.visible = this.exclamacaoMissaoPorVila.get('principal') ?? this.exclamacaoMissaoAtiva;
+      } else if (item.ehNpcOutraVila) {
+        ent.vilaId = 'outra';
+        ent.origemX = pxFinal;
+        ent.origemZ = pzFinal;
+        const marcador = this.criarMarcadorExclamacao3D(0x38bdf8);
+        ent.inst.root.add(marcador);
+        ent.marcadorExclamacao = marcador;
+        marcador.visible = this.exclamacaoOutraVilaAtiva;
+      }
+      if (item.papelVila === 'agricultor') {
+        this.anexarEnxada3D(ent);
+        ent.hortaCelulaIdx = (item.casaVilaIdx ?? 0) * 7;
+      }
+      if (item.vincularAoPapel) {
+        const mestre = this.entidades.find((o) => o.papelVila === item.vincularAoPapel);
+        if (mestre) {
+          ent.mestreUid = mestre.uid;
+          ent.vilaId = mestre.vilaId ?? item.vilaId ?? 'principal';
+          if (item.vincularAoPapel === 'condutor_animal') {
+            ent.cordaMesh = this.criarCorda3D();
+            this.grupo.add(ent.cordaMesh);
+          }
+        }
+      }
+      if (ehMorador) {
+        ent.alvoX = vila.centroX + Math.cos(item.ang + 1.0) * item.raio;
+        ent.alvoZ = vila.centroZ + Math.sin(item.ang + 1.0) * item.raio;
+      }
+    }
+  }
+
   iniciarSacrificio(params: {
     vilaId: string;
     centroVilaX: number;
@@ -8301,8 +8310,39 @@ export class GerenciadorCriaturas {
     ritualY: number;
     caminho: Array<{ x: number; z: number }>;
     usarSombras: boolean;
+    vilaRef?: VilaHexagonal;
+    amostrarMundo?: (sx: number, sz: number) => InfoAmostraMundoCriatura | null;
+    resolverColisao?: (x: number, z: number, footY: number, altura: number, raio: number) => [number, number];
   }): boolean {
     if (this.sacrificio?.ativo) return false;
+
+    // Garante que todos os NPCs pendentes da vila alvo sejam instanciados imediatamente
+    if (params.vilaRef && params.amostrarMundo) {
+      if (params.vilaId === 'principal' && !this.aldeiaPopulada && params.vilaRef.ativa) {
+        this.popularAldeia(params.vilaRef, params.amostrarMundo, params.usarSombras);
+      }
+      if (this.filaAldeia.length > 0) {
+        const restantes: typeof this.filaAldeia = [];
+        for (let i = 0; i < this.filaAldeia.length; i++) {
+          const item = this.filaAldeia[i];
+          const itemVila = item.vilaId ?? (item.ehNpcOutraVila ? 'outra' : 'principal');
+          const pertence = itemVila === params.vilaId || (params.vilaId === 'principal' && Boolean(item.vincularAoPapel));
+          if (pertence) {
+            this.spawnarItemFilaAldeia(
+              item,
+              params.vilaRef,
+              params.amostrarMundo,
+              params.resolverColisao,
+              params.usarSombras,
+            );
+          } else {
+            restantes.push(item);
+          }
+        }
+        this.filaAldeia = restantes;
+      }
+    }
+
     const participantes: EntidadeAtiva[] = [];
     for (let i = 0; i < this.entidades.length; i++) {
       const e = this.entidades[i];
@@ -8314,6 +8354,59 @@ export class GerenciadorCriaturas {
     }
     if (participantes.length === 0) return false;
 
+    // Acorda quem estava dormindo/dentro das casas e coloca na porta da própria casa
+    const contagemPorCasa = new Map<number, number>();
+    for (let i = 0; i < participantes.length; i++) {
+      const e = participantes[i];
+      const estavaDentro = e.dormindoNaCasa || e.papelVila === 'vendedor';
+      e.dormindoNaCasa = false;
+      e.furiaVila = false;
+      e.ataqueUnicoPendente = false;
+      if (e.marcadorBravo) e.marcadorBravo.visible = false;
+      if (e.ehNpcAjudante) {
+        if (e.paAnexada) e.paAnexada.visible = false;
+        if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
+        if (e.marcadorRecursoSprite) e.marcadorRecursoSprite.visible = false;
+      }
+      if (estavaDentro && params.vilaRef && params.vilaRef.casas.length > 0) {
+        const casaIdx =
+          e.casaVilaIdx !== undefined && params.vilaRef.casas[e.casaVilaIdx]
+            ? e.casaVilaIdx
+            : 0;
+        const casa = params.vilaRef.casas[casaIdx];
+        const ordemCasa = contagemPorCasa.get(casaIdx) ?? 0;
+        contagemPorCasa.set(casaIdx, ordemCasa + 1);
+        const offPorta = ordemCasa === 0 ? 0 : ((ordemCasa % 2 === 1 ? 1 : -1) * Math.ceil(ordemCasa / 2) * 0.48);
+        e.x = casa.portaX + Math.cos(casa.yaw) * offPorta;
+        e.z = casa.portaZ - Math.sin(casa.yaw) * offPorta;
+        e.yaw = casa.yaw;
+        const amPorta = params.amostrarMundo?.(e.x, e.z);
+        if (amPorta && Number.isFinite(amPorta.altura)) {
+          e.y = amPorta.altura;
+          e.ySoloCache = amPorta.altura;
+          e.emAgua = amPorta.ehAgua;
+          e.ultSoloX = e.x;
+          e.ultSoloZ = e.z;
+          if (!amPorta.ehAgua) {
+            e.ultSecoX = e.x;
+            e.ultSecoZ = e.z;
+          }
+        }
+        e.velY = 0;
+        e.knockX = 0;
+        e.knockZ = 0;
+        e.caminho.pontos = [];
+        e.caminho.indice = 0;
+      }
+    }
+
+    // Ordena do mais próximo do ponto inicial do caminho para o mais distante, evitando travamentos na fila
+    const wp0 = params.caminho[0] ?? { x: params.centroVilaX, z: params.centroVilaZ };
+    participantes.sort(
+      (a, b) =>
+        Math.hypot(a.x - wp0.x, a.z - wp0.z) - Math.hypot(b.x - wp0.x, b.z - wp0.z),
+    );
+
     const total = participantes.length;
     const participantesUids: number[] = [];
     for (let idx = 0; idx < total; idx++) {
@@ -8324,6 +8417,8 @@ export class GerenciadorCriaturas {
       e.anguloCirculoSacrificio = (idx / total) * Math.PI * 2;
       e.caminhandoParaFogueiraSacrificio = false;
       e.inst.root.visible = true;
+      e.inst.root.position.set(e.x, e.y, e.z);
+      e.inst.root.rotation.y = e.yaw;
       e.cooldownAtaque = 0.6;
       this.anexarTochaSacrificio(e);
       participantesUids.push(e.uid);
