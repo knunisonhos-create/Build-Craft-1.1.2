@@ -172,7 +172,7 @@ export function DialogoMissaoEvento({
   const pronta = missaoProntaParaEntrega(estado, inventario, estacoesPresentes);
   const xpNecessario = xpProximoNivel ?? xpParaProximoNivelVila(nivelVila);
   const pctXp = Math.min(100, Math.round((xpVila / Math.max(1, xpNecessario)) * 100));
-  const xpMissao = missao ? xpRecompensaMissao(missao.nivel) : 0;
+  const xpMissao = missao ? (missao.xpRecompensa ?? xpRecompensaMissao(missao.nivel)) : 0;
 
   const progressoAtual = (() => {
     if (!missao) return 0;

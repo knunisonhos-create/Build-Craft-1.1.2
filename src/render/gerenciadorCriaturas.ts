@@ -260,6 +260,8 @@ export interface ContextoAtualizacaoCriaturas {
   onInvocacaoNecromante?: (x: number, y: number, z: number) => void;
   /** Disparado quando uma casa de necromante se torna hostil (fecha diálogo aberto). */
   onNecromanteHostil?: (casaId: string) => void;
+  /** Notifica quando um inimigo da marcha de ataque diário à vila é derrotado. */
+  onInimigoAtaqueVilaDerrotado?: (evento: { vilaId: string; tipo: TipoCriatura }) => void;
 }
 
 /** Raio do passeio pelo lado de fora da vila (fora das casas ~10.8, cerca 12.2 e da horta ~16.9). */
@@ -489,6 +491,11 @@ interface EntidadeAtiva {
   ehLobisomemEvento?: boolean;
   /** Morador marcado como pista de testemunho de uivos no evento O Lobisomem Disfarçado. */
   ehPistaMoradorLobisomem?: boolean;
+  /** Inimigo pertencente à marcha diária de ataque à vila. */
+  emAtaqueVila?: boolean;
+  ataqueVilaId?: string;
+  ataqueDestinoX?: number;
+  ataqueDestinoZ?: number;
   /** Animal passivo laçado pela corda do jogador (segue o jogador). */
   lacoJogador?: boolean;
   /** Animal passivo preso em uma árvore ou cerca da vila por uma corda. */
@@ -2655,6 +2662,12 @@ export class GerenciadorCriaturas {
           if (e.ehLobisomemEvento) {
             ctx.onLobisomemEventoDerrotado?.();
           }
+          if (e.emAtaqueVila) {
+            ctx.onInimigoAtaqueVilaDerrotado?.({
+              vilaId: e.ataqueVilaId ?? 'principal',
+              tipo: e.def.id,
+            });
+          }
           if (e.def.comportamento === 'hostil') {
             this.cooldownSpawnHostil = Math.max(
               this.cooldownSpawnHostil,
@@ -2713,6 +2726,7 @@ export class GerenciadorCriaturas {
         !e.ehEsqueletoCidade &&
         !e.ehCacadorAmaldicoado &&
         !e.ehLobisomemEvento &&
+        !e.emAtaqueVila &&
         this.cidadesSeguras.length > 0 &&
         this.estaEmCidadeSegura(e.x, e.z)
       ) {
@@ -2727,7 +2741,8 @@ export class GerenciadorCriaturas {
         !e.ehCacadorAmaldicoado &&
         !e.ehMercadorAmaldicoado &&
         !e.ehForasteiroLobisomem &&
-        !e.ehLobisomemEvento
+        !e.ehLobisomemEvento &&
+        !e.emAtaqueVila
       ) {
         const dxJ = e.x - ctx.jogadorX;
         const dzJ = e.z - ctx.jogadorZ;
@@ -2921,6 +2936,8 @@ export class GerenciadorCriaturas {
         e.inst.root.position.set(e.x, e.y, e.z);
         e.inst.root.rotation.y = e.yaw;
         e.inst.atualizar(ctx.tempo + e.faseAnim, 'idle');
+      } else if (e.emAtaqueVila && e.ataqueDestinoX !== undefined && e.ataqueDestinoZ !== undefined && this.atualizarMarchaAtaqueVila(e, ctx, dtEfetivo)) {
+        // Marcha leve em direção à vila antes de entrar no combate normal
       } else if (e.emSacrificio || e.ehBruxaSacrificio) {
         this.atualizarEntidadeSacrificio(e, ctx, dtEfetivo);
       } else if (e.ehNpcNecromante) {
@@ -6944,9 +6961,8 @@ export class GerenciadorCriaturas {
 
     // O Caçador Amaldiçoado ignora NPCs e persegue apenas o jogador sem nunca desistir.
     if (!e.ehCacadorAmaldicoado) {
-      // Prioridade absoluta: se houver qualquer NPC próximo (até 4 tiles), o monstro ataca o NPC
-      // mesmo que esteja perseguindo o jogador ou retornando ao território.
-      const raioBuscaNpc = e.ehLobisomemEvento ? 18 : RAIO_PRIORIDADE_NPC_MONSTRO;
+      // Prioridade absoluta: se houver qualquer NPC próximo (até 4 tiles, ou 28 em ataque à vila), o monstro ataca o NPC
+      const raioBuscaNpc = e.ehLobisomemEvento ? 18 : e.emAtaqueVila ? 28 : RAIO_PRIORIDADE_NPC_MONSTRO;
       const npcProximo4 = this.buscarNpcAlvoParaMonstro(e, ctx, raioBuscaNpc);
       if (npcProximo4) {
         e.ataqueEmAndamento = false;
@@ -8658,11 +8674,149 @@ export class GerenciadorCriaturas {
     this.lobisomemEventoMortes = 0;
   }
 
+  /**
+   * Atualiza o deslocamento de marcha de um inimigo do ataque diário à vila.
+   * Retorna true enquanto ele ainda está marchando de longe; ao chegar perto da vila,
+   * retorna false para entrar no combate normal (atacando guardas/aldeões/jogador).
+   */
+  private atualizarMarchaAtaqueVila(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+    dt: number,
+  ): boolean {
+    const destX = e.ataqueDestinoX ?? e.origemX;
+    const destZ = e.ataqueDestinoZ ?? e.origemZ;
+    const dx = destX - e.x;
+    const dz = destZ - e.z;
+    const distDest = Math.hypot(dx, dz);
+    if (distDest <= 26) {
+      e.origemX = destX;
+      e.origemZ = destZ;
+      e.inst.root.visible = true;
+      return false;
+    }
+
+    const dxJ = e.x - ctx.jogadorX;
+    const dzJ = e.z - ctx.jogadorZ;
+    const distJogSq = dxJ * dxJ + dzJ * dzJ;
+
+    // Se o jogador estiver bem perto durante a marcha, reage ao jogador
+    if (!ctx.jogadorMorto && distJogSq <= 16 * 16) {
+      e.inst.root.visible = true;
+      return false;
+    }
+
+    const velMarcha = Math.max(1.15, e.def.velocidade * 1.15);
+    if (distJogSq > 64 * 64) {
+      // Marcha leve longe da câmera: vetor direto sem colisão pesada nem animação 3D
+      const inv = 1 / Math.max(0.001, distDest);
+      const passo = Math.min(distDest, velMarcha * dt);
+      e.x += dx * inv * passo;
+      e.z += dz * inv * passo;
+      e.yaw = Math.atan2(dx, dz);
+      const visivel = distJogSq <= 145 * 145;
+      e.inst.root.visible = visivel;
+      if (visivel) {
+        const am = ctx.amostrarMundo(e.x, e.z, e.y);
+        if (am && Number.isFinite(am.altura)) {
+          e.y = e.def.voa ? am.altura + (e.alturaVoo || 2.8) : am.altura;
+        }
+        e.inst.root.position.set(e.x, e.y, e.z);
+        e.inst.root.rotation.y = e.yaw;
+      }
+      return true;
+    }
+
+    e.inst.root.visible = true;
+    this.moverEmDirecao(e, destX, destZ, velMarcha, dt, ctx);
+    e.modoAnim = e.def.voa ? 'fly' : 'walk';
+    e.inst.root.position.set(e.x, e.y, e.z);
+    e.inst.root.rotation.y = e.yaw;
+    e.inst.atualizar(ctx.tempo + e.faseAnim, e.modoAnim);
+    return true;
+  }
+
+  /**
+   * Inicia uma leva diária de inimigos marchando de (origemX, origemZ) a 200 tiles até a vila.
+   */
+  iniciarAtaqueVila(params: {
+    vilaId: string;
+    origemX: number;
+    origemZ: number;
+    destinoX: number;
+    destinoZ: number;
+    destinoY: number;
+    inimigos: TipoCriatura[];
+    usarSombras: boolean;
+    amostrarAltura?: (x: number, z: number) => number | null;
+  }): number {
+    const lista = params.inimigos;
+    if (lista.length === 0) return 0;
+
+    // Formação em grade/arco compacta ao redor do ponto fixo de partida (200 tiles)
+    const angMarcha = Math.atan2(params.destinoZ - params.origemZ, params.destinoX - params.origemX);
+    const perpX = -Math.sin(angMarcha);
+    const perpZ = Math.cos(angMarcha);
+    const fwdX = Math.cos(angMarcha);
+    const fwdZ = Math.sin(angMarcha);
+    const colunas = Math.max(2, Math.min(6, Math.ceil(Math.sqrt(lista.length))));
+
+    let criados = 0;
+    for (let i = 0; i < lista.length; i++) {
+      const tipo = lista[i];
+      if (!CATALOGO_CRIATURAS[tipo]) continue;
+      const col = i % colunas;
+      const row = Math.floor(i / colunas);
+      const offLat = (col - (colunas - 1) * 0.5) * 2.2;
+      const offBack = -row * 2.4;
+      const sx = params.origemX + perpX * offLat + fwdX * offBack;
+      const sz = params.origemZ + perpZ * offLat + fwdZ * offBack;
+      const alt = params.amostrarAltura?.(sx, sz);
+      const sy = typeof alt === 'number' && Number.isFinite(alt) ? alt : params.destinoY;
+
+      const ent = this.criarEntidade(tipo, sx, sz, sy, false, params.usarSombras);
+      ent.emAtaqueVila = true;
+      ent.ataqueVilaId = params.vilaId;
+      ent.ataqueDestinoX = params.destinoX;
+      ent.ataqueDestinoZ = params.destinoZ;
+      ent.origemX = params.destinoX;
+      ent.origemZ = params.destinoZ;
+      ent.ehAldeia = false;
+      ent.estadoHostil = 'perseguindo';
+      ent.tempoSemAcertarGolpe = 0;
+      ent.yaw = Math.atan2(params.destinoX - sx, params.destinoZ - sz);
+      ent.inst.root.rotation.y = ent.yaw;
+      criados++;
+    }
+    return criados;
+  }
+
+  contarInimigosAtaqueVila(vilaId?: string): number {
+    let n = 0;
+    for (let i = 0; i < this.entidades.length; i++) {
+      const e = this.entidades[i];
+      if (!e.emAtaqueVila || e.vida <= 0) continue;
+      if (vilaId && e.ataqueVilaId !== vilaId) continue;
+      n++;
+    }
+    return n;
+  }
+
+  limparAtaqueVila(vilaId?: string): void {
+    for (let i = this.entidades.length - 1; i >= 0; i--) {
+      const e = this.entidades[i];
+      if (!e.emAtaqueVila) continue;
+      if (vilaId && e.ataqueVilaId !== vilaId) continue;
+      this.removerEntidade(i);
+    }
+  }
+
   dispose(): void {
     this.encerrarSacrificio('amanhecer');
     this.removerMercadorAmaldicoado();
     this.removerCacadorAmaldicoado();
     this.encerrarAtaqueLobisomem();
+    this.limparAtaqueVila();
     this.limpar();
     this.geoCaboTochaSac?.dispose();
     this.geoCaboTochaSac = null;

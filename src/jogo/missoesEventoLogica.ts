@@ -223,6 +223,15 @@ export interface CristalLocalMissao {
   mundoZ: number;
 }
 
+export interface VilaExistenteMissao {
+  vilaId: string;
+  nome: string;
+  mundoX: number;
+  mundoZ: number;
+  alturaBase?: number;
+  biomaId?: string;
+}
+
 export interface ContextoLocaisEspeciaisMissao {
   cavernasDisponiveis?: readonly CavernaLocalMissao[];
   ruinasDisponiveis?: readonly RuinaLocalMissao[];
@@ -231,6 +240,8 @@ export interface ContextoLocaisEspeciaisMissao {
   podeFabricarPicaretaFerro?: boolean;
   /** Estações/itens presentes fisicamente na vila/mundo (ex.: forno_tijolos, fogueira). */
   estacoesPresentes?: ReadonlySet<TipoItemId>;
+  /** Vilas já existentes no mundo — missões de entrega/escolta usam estas em vez de gerar novas. */
+  vilasExistentes?: readonly VilaExistenteMissao[];
 }
 
 export interface MissaoEvento {
@@ -256,6 +267,12 @@ export interface MissaoEvento {
   areaMapa?: AreaMapaMissao;
   nomeItemPerdido?: string;
   nomeOutraVila?: string;
+  /** ID da vila destino já existente no mundo (quando aplicável). */
+  destinoVilaId?: string;
+  /** Distância em tiles até a vila destino (para transparência do XP). */
+  distanciaVilasTiles?: number;
+  /** XP fixo customizado (ex.: 1 XP a cada 20 tiles entre vilas). */
+  xpRecompensa?: number;
   /** Tutorial Nível 1 (1..10). */
   tutorialPasso?: number;
   requisitosTutorial?: readonly RequisitoItemTutorial[];
@@ -1213,15 +1230,67 @@ function escolherItem<T>(arr: readonly T[], rng: () => number): T {
   return arr[Math.floor(rng() * arr.length) % arr.length];
 }
 
-function obterOutraVilaOuGerar(
+/** Calcula o XP de uma missão entre duas vilas: 1 XP a cada 20 tiles de distância (mínimo 1). */
+export function calcularXpDistanciaVilas(
+  x1: number,
+  z1: number,
+  x2: number,
+  z2: number,
+): number {
+  const dist = Math.hypot(x2 - x1, z2 - z1);
+  return Math.max(1, Math.floor(dist / 20));
+}
+
+/** Escolhe uma vila já existente diferente da vila de origem (distância >= 40 tiles). */
+export function escolherVilaExistenteParaMissao(
+  vilasExistentes: readonly VilaExistenteMissao[] | undefined,
+  vilaOrigemX: number,
+  vilaOrigemZ: number,
+  rng: () => number,
+): VilaExistenteMissao | null {
+  if (!vilasExistentes || vilasExistentes.length === 0) return null;
+  const candidatas = vilasExistentes.filter(
+    (v) => Math.hypot(v.mundoX - vilaOrigemX, v.mundoZ - vilaOrigemZ) >= 40,
+  );
+  if (candidatas.length === 0) return null;
+  return escolherItem(candidatas, rng);
+}
+
+function resolverOutraVilaExistenteOuFallback(
+  vilasExistentes: readonly VilaExistenteMissao[] | undefined,
   outraVilaExistente: DadosOutraVila | null | undefined,
   parametros: ParametrosGeracao | undefined,
   vilaMundoX: number,
   vilaMundoZ: number,
   diaAtual: number,
   rng: () => number,
-): DadosOutraVila {
-  if (outraVilaExistente) return outraVilaExistente;
+): { outraVila: DadosOutraVila; foiGerada: boolean; destinoVilaId?: string; distTiles: number; xpDistancia: number } {
+  const existente = escolherVilaExistenteParaMissao(vilasExistentes, vilaMundoX, vilaMundoZ, rng);
+  if (existente) {
+    const distTiles = Math.round(Math.hypot(existente.mundoX - vilaMundoX, existente.mundoZ - vilaMundoZ));
+    return {
+      outraVila: {
+        mundoX: existente.mundoX,
+        mundoZ: existente.mundoZ,
+        alturaBase: existente.alturaBase ?? 2,
+        nome: existente.nome,
+        aguaCount: 0,
+      },
+      foiGerada: false,
+      destinoVilaId: existente.vilaId,
+      distTiles,
+      xpDistancia: calcularXpDistanciaVilas(vilaMundoX, vilaMundoZ, existente.mundoX, existente.mundoZ),
+    };
+  }
+  if (outraVilaExistente) {
+    const distTiles = Math.round(Math.hypot(outraVilaExistente.mundoX - vilaMundoX, outraVilaExistente.mundoZ - vilaMundoZ));
+    return {
+      outraVila: outraVilaExistente,
+      foiGerada: false,
+      distTiles,
+      xpDistancia: calcularXpDistanciaVilas(vilaMundoX, vilaMundoZ, outraVilaExistente.mundoX, outraVilaExistente.mundoZ),
+    };
+  }
   const localOutra = escolherLocalOutraVilaNoMundo(
     parametros,
     vilaMundoX,
@@ -1231,12 +1300,18 @@ function obterOutraVilaOuGerar(
     'outra-vila-d' + diaAtual,
   );
   const nomeVila = escolherItem(NOMES_OUTRA_VILA, rng);
+  const distTiles = Math.round(Math.hypot(localOutra.mundoX - vilaMundoX, localOutra.mundoZ - vilaMundoZ));
   return {
-    mundoX: localOutra.mundoX,
-    mundoZ: localOutra.mundoZ,
-    alturaBase: localOutra.alturaBase,
-    nome: nomeVila,
-    aguaCount: localOutra.aguaCount,
+    outraVila: {
+      mundoX: localOutra.mundoX,
+      mundoZ: localOutra.mundoZ,
+      alturaBase: localOutra.alturaBase,
+      nome: nomeVila,
+      aguaCount: localOutra.aguaCount,
+    },
+    foiGerada: true,
+    distTiles,
+    xpDistancia: calcularXpDistanciaVilas(vilaMundoX, vilaMundoZ, localOutra.mundoX, localOutra.mundoZ),
   };
 }
 
@@ -1733,11 +1808,20 @@ export function gerarMissaoEventoParaDia(
   }
 
   if (tipo === 'caravana_pequena') {
-    const outraVila = obterOutraVilaOuGerar(outraVilaExistente, parametros, vilaMundoX, vilaMundoZ, diaAtual, rng);
+    const dest = resolverOutraVilaExistenteOuFallback(
+      ctxLocais?.vilasExistentes,
+      outraVilaExistente,
+      parametros,
+      vilaMundoX,
+      vilaMundoZ,
+      diaAtual,
+      rng,
+    );
+    const { outraVila } = dest;
     const loc = escolherLocalSecoDistanteNoMundo(parametros, vilaMundoX, vilaMundoZ, 18, 28, 'dia-' + diaAtual + '-mercador-saida' + sufixoSeq, 3);
     const nomeNpc = 'Mário, o mercador';
     return {
-      outraVilaGerada: outraVila,
+      outraVilaGerada: dest.foiGerada ? outraVila : undefined,
       scanBiomas: scan,
       missao: {
         id,
@@ -1746,9 +1830,12 @@ export function gerarMissaoEventoParaDia(
         nivel: 2,
         tipo,
         titulo: 'Caravana pequena',
-        historia: `O mercador jura que a carga é só queijo, mas a estrada anda perigosa. Escolte ${nomeNpc} em segurança até ${outraVila.nome}!`,
-        pedidoResumo: `Escolte ${nomeNpc} até ${outraVila.nome}`,
+        historia: `O mercador jura que a carga é só queijo, mas a estrada anda perigosa. Escolte ${nomeNpc} em segurança até ${outraVila.nome} (${dest.distTiles} tiles · ${dest.xpDistancia} XP)!`,
+        pedidoResumo: `Escolte ${nomeNpc} até ${outraVila.nome} (${dest.distTiles} tiles)`,
         recompensaMoedas: 66,
+        xpRecompensa: dest.xpDistancia,
+        distanciaVilasTiles: dest.distTiles,
+        destinoVilaId: dest.destinoVilaId,
         progresso: 0,
         alvo: 1,
         nomeOutraVila: outraVila.nome,
@@ -1846,10 +1933,19 @@ export function gerarMissaoEventoParaDia(
     const cavs = (ctxLocais?.cavernasDisponiveis ?? []).filter((c) => !c.limpa);
     const cav = cavs[0];
     if (cav) {
-      const outraVila = obterOutraVilaOuGerar(outraVilaExistente, parametros, vilaMundoX, vilaMundoZ, diaAtual, rng);
+      const dest = resolverOutraVilaExistenteOuFallback(
+        ctxLocais?.vilasExistentes,
+        outraVilaExistente,
+        parametros,
+        vilaMundoX,
+        vilaMundoZ,
+        diaAtual,
+        rng,
+      );
+      const { outraVila } = dest;
       const nomeNpc = 'Rui, o explorador';
       return {
-        outraVilaGerada: outraVila,
+        outraVilaGerada: dest.foiGerada ? outraVila : undefined,
         scanBiomas: scan,
         missao: {
           id,
@@ -1858,9 +1954,12 @@ export function gerarMissaoEventoParaDia(
           nivel: 3,
           tipo,
           titulo: 'O Último Sobrevivente',
-          historia: `Um explorador ficou preso nas profundezas da caverna marcada! Resgate ${nomeNpc} lá dentro e escolte-o em segurança até ${outraVila.nome}.`,
-          pedidoResumo: `Resgate ${nomeNpc} e leve-o até ${outraVila.nome}`,
+          historia: `Um explorador ficou preso nas profundezas da caverna marcada! Resgate ${nomeNpc} lá dentro e escolte-o em segurança até ${outraVila.nome} (${dest.distTiles} tiles · ${dest.xpDistancia} XP).`,
+          pedidoResumo: `Resgate ${nomeNpc} e leve-o até ${outraVila.nome} (${dest.distTiles} tiles)`,
           recompensaMoedas: 168,
+          xpRecompensa: dest.xpDistancia,
+          distanciaVilasTiles: dest.distTiles,
+          destinoVilaId: dest.destinoVilaId,
           progresso: 0,
           alvo: 1,
           nomeOutraVila: outraVila.nome,
@@ -1956,10 +2055,19 @@ export function gerarMissaoEventoParaDia(
   }
 
   // Fallback padrão: mensagem_outra_vila / carta_lacrada (Nível 2)
-  const outraVila = obterOutraVilaOuGerar(outraVilaExistente, parametros, vilaMundoX, vilaMundoZ, diaAtual, rng);
+  const destMsg = resolverOutraVilaExistenteOuFallback(
+    ctxLocais?.vilasExistentes,
+    outraVilaExistente,
+    parametros,
+    vilaMundoX,
+    vilaMundoZ,
+    diaAtual,
+    rng,
+  );
+  const { outraVila } = destMsg;
   const motivoCarta = escolherItem(MOTIVOS_CARTA, rng);
   return {
-    outraVilaGerada: outraVila,
+    outraVilaGerada: destMsg.foiGerada ? outraVila : undefined,
     scanBiomas: scan,
     missao: {
       id,
@@ -1968,9 +2076,12 @@ export function gerarMissaoEventoParaDia(
       nivel: 2,
       tipo: 'mensagem_outra_vila',
       titulo: 'Carta lacrada: ' + outraVila.nome,
-      historia: `Precisamos enviar uma carta selada para os moradores de ${outraVila.nome} — ${motivoCarta}! Marquei a vila no seu mapa: entregue a mensagem a um morador lá e volte para receber suas moedas!`,
-      pedidoResumo: 'Entregue a mensagem em ' + outraVila.nome,
+      historia: `Precisamos enviar uma carta selada para os moradores de ${outraVila.nome} (${destMsg.distTiles} tiles · ${destMsg.xpDistancia} XP) — ${motivoCarta}! Marquei a vila existente no seu mapa: entregue a mensagem a um morador lá e volte para receber suas moedas e XP!`,
+      pedidoResumo: `Entregue a mensagem em ${outraVila.nome} (${destMsg.distTiles} tiles)`,
       recompensaMoedas: 64,
+      xpRecompensa: destMsg.xpDistancia,
+      distanciaVilasTiles: destMsg.distTiles,
+      destinoVilaId: destMsg.destinoVilaId,
       progresso: 0,
       alvo: 1,
       nomeOutraVila: outraVila.nome,

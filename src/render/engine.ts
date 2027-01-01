@@ -517,6 +517,7 @@ export interface CallbacksEngine {
   onInteragirForasteiroLobisomem?: (vilaId: string) => void;
   onDescobrirPistaLobisomem?: (pista: 'garras' | 'pelos' | 'morador') => void;
   onLobisomemEventoDerrotado?: () => void;
+  onInimigoAtaqueVilaDerrotado?: (evento: { vilaId: string; tipo: string }) => void;
   onAldeaoMortoLobisomem?: () => void;
   onColetarItemPerdidoMissao?: () => void;
   onLerPlacaPerigo?: (placa: PlacaZonaPerigo) => void;
@@ -6443,6 +6444,7 @@ export class EngineIlha {
     acampamentosDisponiveis: Array<{ acampamentoId: string; mundoX: number; mundoZ: number }>;
     cristaisDisponiveis: Array<{ id: string; mundoX: number; mundoZ: number }>;
     podeFabricarPicaretaFerro: boolean;
+    vilasExistentes: Array<{ vilaId: string; nome: string; mundoX: number; mundoZ: number; alturaBase: number; biomaId: string }>;
   } {
     const raioMax = 420;
     const plano = this.streaming.obterPlanoCavernas();
@@ -6497,12 +6499,22 @@ export class EngineIlha {
       .slice(0, 4)
       .map(({ id, mundoX, mundoZ }) => ({ id, mundoX, mundoZ }));
 
+    const vilasExistentes = this.obterTodasVilasMapa().map((v) => ({
+      vilaId: v.vilaId,
+      nome: v.nome,
+      mundoX: v.mundoX,
+      mundoZ: v.mundoZ,
+      alturaBase: v.alturaBase,
+      biomaId: v.biomaId,
+    }));
+
     return {
       cavernasDisponiveis,
       ruinasDisponiveis,
       acampamentosDisponiveis,
       cristaisDisponiveis,
       podeFabricarPicaretaFerro,
+      vilasExistentes,
     };
   }
 
@@ -7686,6 +7698,72 @@ export class EngineIlha {
 
   temCacadorAmaldicoadoAtivo(): boolean {
     return this.criaturas.temCacadorAmaldicoadoAtivo();
+  }
+
+  obterVilaAlvoAtaque(vilaId = 'principal'): {
+    vilaId: string;
+    nome: string;
+    biomaId: string;
+    mundoX: number;
+    mundoZ: number;
+    alturaBase: number;
+  } | null {
+    const info = this.obterTodasVilasMapa().find((v) => v.vilaId === vilaId);
+    if (info) {
+      return {
+        vilaId: info.vilaId,
+        nome: info.nome,
+        biomaId: info.biomaId,
+        mundoX: info.mundoX,
+        mundoZ: info.mundoZ,
+        alturaBase: info.alturaBase,
+      };
+    }
+    if (vilaId === 'principal' && this.vila.ativa) {
+      return {
+        vilaId: 'principal',
+        nome: 'Vila Principal',
+        biomaId: this.vila.biomaId || 'planicie',
+        mundoX: this.vila.centroX - this.offsetCenaX,
+        mundoZ: this.vila.centroZ - this.offsetCenaZ,
+        alturaBase: this.vila.alturaBase,
+      };
+    }
+    return null;
+  }
+
+  iniciarAtaqueVila(params: {
+    vilaId: string;
+    origemMundoX: number;
+    origemMundoZ: number;
+    inimigos: string[];
+  }): number {
+    const vilaAlvo =
+      params.vilaId === 'principal'
+        ? this.vila
+        : this.vilasRemotas.get(params.vilaId)?.vila;
+    if (!vilaAlvo || !vilaAlvo.ativa) return 0;
+
+    const origemCenaX = params.origemMundoX + this.offsetCenaX;
+    const origemCenaZ = params.origemMundoZ + this.offsetCenaZ;
+    return this.criaturas.iniciarAtaqueVila({
+      vilaId: params.vilaId,
+      origemX: origemCenaX,
+      origemZ: origemCenaZ,
+      destinoX: vilaAlvo.centroX,
+      destinoZ: vilaAlvo.centroZ,
+      destinoY: vilaAlvo.alturaBase,
+      inimigos: params.inimigos as Parameters<GerenciadorCriaturas['iniciarAtaqueVila']>[0]['inimigos'],
+      usarSombras: !this.isSoftwareGl && this.qualidade !== 'baixa',
+      amostrarAltura: (sx, sz) => {
+        const am = this.amostrarMundoCriatura(sx, sz);
+        return am && Number.isFinite(am.altura) ? am.altura : null;
+      },
+    });
+  }
+
+  contarInimigosAtaqueVila(vilaId?: string): number {
+    return this.criaturas.contarInimigosAtaqueVila(vilaId);
   }
 
   /**
@@ -10237,6 +10315,9 @@ export class EngineIlha {
         },
         onAldeaoMortoLobisomem: () => {
           this.callbacks.onAldeaoMortoLobisomem?.();
+        },
+        onInimigoAtaqueVilaDerrotado: (ev) => {
+          this.callbacks.onInimigoAtaqueVilaDerrotado?.(ev);
         },
         cristaisSombrios: this.nodosColeta.listarCristaisSombriosAtivos(),
         onSomCriatura: (ev) => this.callbacks.onSomCriatura?.(ev),

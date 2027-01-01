@@ -35,6 +35,7 @@ import {
   type ZonaExclusaoConstrucao,
 } from '../jogo/zonasExclusaoConstrucao';
 import { FabricaDropsAnimaisHex, ehDropAnimalHex } from './dropsAnimaisHex';
+import { FabricaDropsCriaturasHex, ehDropCriaturaHex } from './dropsCriaturasHex';
 
 export type SubtipoRecursoChao = 'pedra' | 'madeira';
 
@@ -249,6 +250,7 @@ export class RecursosChao {
   private geoDrops = new Map<string, THREE.BufferGeometry>();
   private matDrops = new Map<string, THREE.MeshStandardMaterial>();
   private readonly fabricaDropsAnimais = new FabricaDropsAnimaisHex();
+  private readonly fabricaDropsCriaturas = new FabricaDropsCriaturasHex();
   private nextId = 1;
 
   private inserirItemNaGrade(it: ItemRecursoChao): void {
@@ -387,6 +389,8 @@ export class RecursosChao {
     let obj: THREE.Object3D;
     if (ehDropAnimalHex(itemId)) {
       obj = this.fabricaDropsAnimais.criarDrop(itemId);
+    } else if (ehDropCriaturaHex(itemId)) {
+      obj = this.fabricaDropsCriaturas.criarDrop(itemId);
     } else {
       const mesh = new THREE.Mesh(this.obterGeoDrop(itemId), this.obterMatDrop(itemId));
       mesh.castShadow = false;
@@ -1213,6 +1217,7 @@ export class RecursosChao {
     for (const m of this.matDrops.values()) m.dispose();
     this.matDrops.clear();
     this.fabricaDropsAnimais.dispose();
+    this.fabricaDropsCriaturas.dispose();
   }
 
   /** Exporta chaves dos galhos/pedregulhos do chão já coletados (nunca reaparecem). */

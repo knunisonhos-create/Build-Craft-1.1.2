@@ -315,6 +315,16 @@ import {
   verificarInterrupcaoSonoPorLobisomem,
   type EstadoEventosDiurnos,
 } from './jogo/eventosDiurnosLogica';
+import {
+  DIST_ORIGEM_ATAQUE_VILA,
+  criarEstadoAtaqueVilaInicial,
+  deveDispararAtaqueVila,
+  gerarComposicaoAtaqueVila,
+  obterPontoOrigemAtaqueVila,
+  sanitizarEstadoAtaqueVila,
+  sincronizarHoraAtaqueDia,
+  type EstadoAtaqueVila,
+} from './jogo/ataqueVilaLogica';
 import { trocarOssosPorAjudanteEsqueleto } from './jogo/casaNecromanteLogica';
 import {
   gerarOfertasLegumesLoja,
@@ -460,6 +470,7 @@ interface SaveLimpo {
   bencaosAnjo?: EstadoBencaosAnjo;
   eventoNoturno?: EstadoEventosNoturnos;
   eventoDiurno?: EstadoEventosDiurnos;
+  ataqueVila?: EstadoAtaqueVila;
 }
 
 function ehItemIdValido(valor: unknown): valor is TipoItemId {
@@ -1696,6 +1707,7 @@ export default function App() {
   const bencaosAnjoRef = useRef<EstadoBencaosAnjo>(bencaosAnjo);
   const eventoNoturnoRef = useRef<EstadoEventosNoturnos>(eventoNoturno);
   const eventoDiurnoRef = useRef<EstadoEventosDiurnos>(eventoDiurno);
+  const ataqueVilaRef = useRef<EstadoAtaqueVila>(criarEstadoAtaqueVilaInicial());
   const lojaMercadorAmaldicoadoAbertaRef = useRef(lojaMercadorAmaldicoadoAberta);
   const dialogoForasteiroAbertoRef = useRef(dialogoForasteiroAberto);
   const atualizarSinalCeuPosEstradasRef = useRef<boolean>(false);
@@ -2313,6 +2325,65 @@ export default function App() {
               const diaAtualDia = obterDiaNoMundo(engEvento.obterHorasDecorridasMundo());
               let evDia = eventoDiurnoRef.current;
 
+              // Ataque inimigo diário à vila (1×/dia em qualquer hora [0,24), marchando sempre da mesma direção a 200 tiles)
+              const seedAtaque = mapaRef.current?.parametros.seed;
+              if (seedAtaque) {
+                const vilaAlvo = engEvento.obterVilaAlvoAtaque('principal');
+                if (vilaAlvo) {
+                  let atqAtual = sincronizarHoraAtaqueDia(
+                    ataqueVilaRef.current,
+                    seedAtaque,
+                    vilaAlvo.vilaId,
+                    diaAtualDia,
+                  );
+                  const pontoOrigem = obterPontoOrigemAtaqueVila(
+                    seedAtaque,
+                    vilaAlvo.vilaId,
+                    vilaAlvo.mundoX,
+                    vilaAlvo.mundoZ,
+                  );
+                  if (
+                    atqAtual.origemX !== pontoOrigem.origemX ||
+                    atqAtual.origemZ !== pontoOrigem.origemZ ||
+                    atqAtual.direcaoTexto !== pontoOrigem.direcaoTexto
+                  ) {
+                    atqAtual = {
+                      ...atqAtual,
+                      origemX: pontoOrigem.origemX,
+                      origemZ: pontoOrigem.origemZ,
+                      anguloRad: pontoOrigem.anguloRad,
+                      direcaoTexto: pontoOrigem.direcaoTexto,
+                    };
+                  }
+                  if (deveDispararAtaqueVila(atqAtual, diaAtualDia, h)) {
+                    const composicao = gerarComposicaoAtaqueVila(
+                      diaAtualDia,
+                      vilaAlvo.biomaId,
+                      seedAtaque,
+                    );
+                    const criados = engEvento.iniciarAtaqueVila({
+                      vilaId: vilaAlvo.vilaId,
+                      origemMundoX: pontoOrigem.origemX,
+                      origemMundoZ: pontoOrigem.origemZ,
+                      inimigos: composicao,
+                    });
+                    if (criados > 0) {
+                      atqAtual = {
+                        ...atqAtual,
+                        ultimoDiaAtaque: diaAtualDia,
+                        ataqueAtivo: true,
+                        totalInimigos: criados,
+                        derrotados: 0,
+                      };
+                      mostrarAvisoHud(
+                        `Alerta: Ataque inimigo! ${criados} inimigos marchando do ${pontoOrigem.direcaoTexto} (${DIST_ORIGEM_ATAQUE_VILA} tiles) rumo à vila.`,
+                      );
+                    }
+                  }
+                  ataqueVilaRef.current = atqAtual;
+                }
+              }
+
               // Sorteio diário (Dia >= 2, máx. 1 evento por dia, 10% por evento)
               if (evDia.diaSorteado !== diaAtualDia && h >= 6 && h < 18) {
                 const sorteadoDia = sortearEventoDia(diaAtualDia);
@@ -2919,16 +2990,42 @@ export default function App() {
           }
           const idAlvo = vilaId || 'principal';
           const pvMap = progressoVilasRef.current;
+          // Se alguma vila tem uma missão ativa de mensagem destinada a esta vila existente, entrega imediatamente
+          for (const [origemId, progOrigem] of Object.entries(pvMap)) {
+            const mOrig = progOrigem.missao;
+            if (
+              mOrig.status === 'ativa' &&
+              mOrig.missao?.tipo === 'mensagem_outra_vila' &&
+              ((mOrig.missao.destinoVilaId && mOrig.missao.destinoVilaId === idAlvo) ||
+                (!mOrig.missao.destinoVilaId && idAlvo !== origemId))
+            ) {
+              const prox = registrarEntregaMensagemOutraVilaMissao(mOrig);
+              const proxMap = {
+                ...pvMap,
+                [origemId]: { ...progOrigem, missao: prox },
+              };
+              progressoVilasRef.current = proxMap;
+              setProgressoVilas(proxMap);
+              if (origemId === 'principal') {
+                missoesEventoRef.current = prox;
+                setMissoesEvento(prox);
+              }
+              tocarSfxUi('confirm');
+              mostrarAvisoHud(`Mensagem entregue em ${progOrigem.missao.missao?.nomeOutraVila ?? 'outra vila'}! Volte para receber suas moedas e XP.`);
+              return;
+            }
+          }
           if (!pvMap[idAlvo]) {
             const mAtual = mapaRef.current;
+            const infoMapa = engineRef.current?.obterTodasVilasMapa().find((v) => v.vilaId === idAlvo);
             const outraInfo = missoesEventoRef.current?.outraVila;
-            if (mAtual && outraInfo) {
+            if (mAtual && (infoMapa || outraInfo)) {
               const novaVila = criarProgressoVilaInicial(
                 idAlvo,
-                outraInfo.nome || 'Vila Vizinha',
+                infoMapa?.nome || outraInfo?.nome || 'Vila Vizinha',
                 mAtual.parametros.seed,
-                outraInfo.mundoX,
-                outraInfo.mundoZ,
+                infoMapa?.mundoX ?? outraInfo?.mundoX ?? 0,
+                infoMapa?.mundoZ ?? outraInfo?.mundoZ ?? 0,
                 mAtual.parametros,
               );
               const proxMap = { ...pvMap, [idAlvo]: novaVila };
@@ -3299,6 +3396,21 @@ export default function App() {
           mostrarAvisoHud(
             `Você derrotou o Lobisomem Disfarçado! +${rec.xpJogador} XP para você e +${rec.xpVila} XP para a vila.`,
           );
+        },
+        onInimigoAtaqueVilaDerrotado: () => {
+          const atq = ataqueVilaRef.current;
+          if (!atq.ataqueAtivo) return;
+          const derrotados = atq.derrotados + 1;
+          const restantes = engineRef.current?.contarInimigosAtaqueVila(atq.vilaId) ?? 0;
+          const encerrou = derrotados >= atq.totalInimigos || restantes <= 0;
+          ataqueVilaRef.current = {
+            ...atq,
+            derrotados,
+            ataqueAtivo: !encerrou,
+          };
+          if (encerrou) {
+            mostrarAvisoHud('A vila repeliu o ataque inimigo!');
+          }
         },
         onAldeaoMortoLobisomem: () => {
           const evDia = eventoDiurnoRef.current;
@@ -4308,6 +4420,7 @@ export default function App() {
         const evDiurnoLoad = sanitizarEstadoEventosDiurnos(s.eventoDiurno);
         eventoDiurnoRef.current = evDiurnoLoad;
         setEventoDiurno(evDiurnoLoad);
+        ataqueVilaRef.current = sanitizarEstadoAtaqueVila(s.ataqueVila);
         setLojaMercadorAmaldicoadoAberta(false);
         setDialogoForasteiroAberto(false);
         atualizarSinalCeuPosEstradasRef.current = false;
@@ -4598,6 +4711,8 @@ export default function App() {
         const evDiurnoNovo = criarEstadoEventosDiurnosInicial();
         eventoDiurnoRef.current = evDiurnoNovo;
         setEventoDiurno(evDiurnoNovo);
+        const atqVilaNovo = criarEstadoAtaqueVilaInicial();
+        ataqueVilaRef.current = atqVilaNovo;
         setLojaMercadorAmaldicoadoAberta(false);
         setDialogoForasteiroAberto(false);
         atualizarSinalCeuPosEstradasRef.current = false;
@@ -4680,6 +4795,7 @@ export default function App() {
           bencaosAnjo: bencaosNovas,
           eventoNoturno: evNoturnoNovo,
           eventoDiurno: evDiurnoNovo,
+          ataqueVila: atqVilaNovo,
         };
         gravarSaveSlot(pendente.slotIdx, novoSave);
         setSlotsSave((prev) => {
@@ -6566,6 +6682,7 @@ export default function App() {
         bencaosAnjo: bencaosAnjoRef.current,
         eventoNoturno: eventoNoturnoRef.current,
         eventoDiurno: eventoDiurnoRef.current,
+        ataqueVila: ataqueVilaRef.current,
       };
     };
 
@@ -7688,7 +7805,7 @@ export default function App() {
                     contarItemNaMochila(inventarioRef.current, 'picareta_ferro') > 0 ||
                       Object.keys(forjasRef.current).length > 0,
                   );
-                  const xpPrevisto = xpRecompensaMissao(nivelMissao);
+                  const xpPrevisto = estadoMissaoDialogo.missao?.xpRecompensa ?? xpRecompensaMissao(nivelMissao);
                   const nivelVilaPrevisto = vAtiva
                     ? concederXpVila(vAtiva, xpPrevisto).vila.nivel
                     : undefined;
@@ -7718,7 +7835,7 @@ export default function App() {
                   }
                   const tipoMissaoEntregue = estadoMissaoDialogo.missao?.tipo;
                   const moedasBaseMissao = estadoMissaoDialogo.missao?.recompensaMoedas ?? 0;
-                  const xpGanho = xpRecompensaMissao(nivelMissao);
+                  const xpGanho = estadoMissaoDialogo.missao?.xpRecompensa ?? xpRecompensaMissao(nivelMissao);
                   const bhM = bonusHabilidadesRef.current;
                   const ehMissaoCombate =
                     tipoMissaoEntregue === 'eliminar_goblins' ||

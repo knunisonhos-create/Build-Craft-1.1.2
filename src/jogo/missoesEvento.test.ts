@@ -489,4 +489,26 @@ test('todas as missões de vila com item de construção exigem construção na 
   assert.equal(resgatarRecompensaMissaoEvento(estNormal, invEst).ok, false);
 });
 
+test('missões para outra vila reutilizam vila existente sem gerar nova e dão 1 XP por 20 tiles', () => {
+  const vilaExistente = {
+    vilaId: 'vila_remota_2',
+    nome: 'Aldeia do Norte',
+    biomaId: 'taiga',
+    mundoX: 300,
+    mundoZ: 400,
+    alturaBase: 5,
+  };
+  const res = gerarMissaoEventoParaDia(10, 'seed-reuso-vila', 0, 0, undefined, undefined, null, 'mensagem_outra_vila', {
+    nivelVila: 5,
+    contextoLocais: {
+      vilasExistentes: [vilaExistente],
+    },
+  });
+  assert.equal(res.outraVilaGerada, undefined, 'não deve gerar nova vila quando já existe vila no mapa');
+  assert.equal(res.missao.destinoVilaId, 'vila_remota_2');
+  const distEsperada = Math.hypot(300, 400); // 500 tiles
+  assert.equal(res.missao.distanciaVilasTiles, Math.round(distEsperada));
+  assert.equal(res.missao.xpRecompensa, Math.floor(distEsperada / 20)); // 25 XP
+});
+
 

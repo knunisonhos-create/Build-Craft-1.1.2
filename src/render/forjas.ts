@@ -22,43 +22,111 @@ export interface InstanciaForja3D {
   geometrias: THREE.BufferGeometry[];
 }
 
+type FnPixelForja = (x: number, y: number, rnd: () => number) => [number, number, number];
+
+function criarTexturaForja(
+  seedInicial: number,
+  fn: FnPixelForja,
+  rep = 1,
+): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 32;
+  c.height = 32;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  const im = ctx.createImageData(32, 32);
+  let seed = seedInicial;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let y = 0; y < 32; y++) {
+    for (let x = 0; x < 32; x++) {
+      const p = fn(x, y, rnd);
+      const k = (y * 32 + x) * 4;
+      im.data[k] = Math.max(0, Math.min(255, Math.round(p[0])));
+      im.data[k + 1] = Math.max(0, Math.min(255, Math.round(p[1])));
+      im.data[k + 2] = Math.max(0, Math.min(255, Math.round(p[2])));
+      im.data[k + 3] = 255;
+    }
+  }
+  ctx.putImageData(im, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = THREE.NearestFilter;
+  t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  t.wrapS = THREE.RepeatWrapping;
+  t.wrapT = THREE.RepeatWrapping;
+  t.repeat.set(rep, rep);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+const padraoTijolo = (base: [number, number, number], linha: [number, number, number], alt = 8, larg = 16, ruidoBase = 16): FnPixelForja =>
+  (x, y, rnd) => {
+    const row = Math.floor(y / alt);
+    const off = (row % 2) * (larg >> 1);
+    const rejunte = y % alt === 0 || (x + off) % larg === 0;
+    const varBloco = ((row * 7 + Math.floor((x + off) / larg) * 13) % 5) * 4 - 8;
+    const v = (rnd() - 0.5) * 2 * (rejunte ? 6 : ruidoBase) + (rejunte ? 0 : varBloco);
+    const src = rejunte ? linha : base;
+    return [src[0] + v, src[1] + v * 0.92, src[2] + v * 0.85];
+  };
+
+const padraoMadeira = (base: [number, number, number], fenda: [number, number, number], passo = 8): FnPixelForja =>
+  (x, y, rnd) => {
+    const junt = x % passo === 0;
+    const veio = Math.sin(y * 0.45 + Math.floor(x / passo) * 2.1) * 9;
+    const v = (rnd() - 0.5) * 10 + (junt ? 0 : veio);
+    const src = junt ? fenda : base;
+    return [src[0] + v, src[1] + v * 0.82, src[2] + v * 0.6];
+  };
+
+const padraoMetal = (base: [number, number, number], brilho: [number, number, number], rebite = true): FnPixelForja =>
+  (x, y, rnd) => {
+    const isRebite = rebite && ((x === 3 || x === 28) && (y === 4 || y === 16 || y === 27));
+    const risco = y % 7 === 0 ? -12 : y % 11 === 0 ? 8 : 0;
+    const v = (rnd() - 0.5) * 14 + risco;
+    const src = isRebite ? brilho : base;
+    return [src[0] + v, src[1] + v * 0.95, src[2] + v * 0.9];
+  };
+
+const padraoOrganico = (base: [number, number, number], mancha: [number, number, number], probMancha: number, ruido = 14): FnPixelForja =>
+  (x, y, rnd) => {
+    const alt = ((x * 5 + y * 11) % 19 === 0) || rnd() < probMancha;
+    const v = (rnd() - 0.5) * ruido;
+    const src = alt ? mancha : base;
+    return [src[0] + v, src[1] + v * 0.92, src[2] + v * 0.86];
+  };
+
 export class GerenciadorForjas {
   readonly grupo = new THREE.Group();
   private readonly forjas = new Map<string, InstanciaForja3D>();
-  private readonly matPedraCobre = new THREE.MeshStandardMaterial({
-    color: 0x9c6548,
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matCobre = new THREE.MeshStandardMaterial({
-    color: 0xd9783c,
-    roughness: 0.72,
-    metalness: 0.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matAltoForno = new THREE.MeshStandardMaterial({
-    color: 0x434a54,
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matFerro = new THREE.MeshStandardMaterial({
-    color: 0x8b98a8,
-    roughness: 0.75,
-    metalness: 0.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matEscuro = new THREE.MeshStandardMaterial({
-    color: 0x201714,
-    roughness: 1.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
+  private readonly texturas: THREE.CanvasTexture[] = [];
+
+  private criarMatTex(
+    seed: number,
+    corFallback: number,
+    fn: FnPixelForja,
+    opts?: { roughness?: number; metalness?: number; rep?: number },
+  ): THREE.MeshStandardMaterial {
+    const tex = criarTexturaForja(seed, fn, opts?.rep ?? 1);
+    if (tex) this.texturas.push(tex);
+    return new THREE.MeshStandardMaterial({
+      ...(tex ? { map: tex } : { color: corFallback }),
+      roughness: opts?.roughness ?? 1.0,
+      metalness: opts?.metalness ?? 0.0,
+      envMapIntensity: 0,
+      flatShading: true,
+    });
+  }
+
+  private readonly matPedraCobre = this.criarMatTex(101, 0x9c6548, padraoTijolo([156, 101, 72], [86, 54, 38], 8, 14, 18), { roughness: 0.95 });
+  private readonly matCobre = this.criarMatTex(102, 0xd9783c, padraoMetal([217, 120, 60], [244, 174, 106]), { roughness: 0.62, metalness: 0.25 });
+  private readonly matAltoForno = this.criarMatTex(103, 0x434a54, padraoTijolo([67, 74, 84], [38, 42, 48], 8, 16, 15), { roughness: 0.92 });
+  private readonly matFerro = this.criarMatTex(104, 0x8b98a8, padraoMetal([139, 152, 168], [192, 206, 222]), { roughness: 0.58, metalness: 0.35 });
+  private readonly matEscuro = this.criarMatTex(105, 0x201714, padraoOrganico([32, 23, 20], [52, 32, 22], 0.14, 10), { roughness: 1.0 });
   private readonly matFogoCobre = new THREE.MeshBasicMaterial({ color: 0xff8c2b });
   private readonly matFogoFerro = new THREE.MeshBasicMaterial({ color: 0xffe082 });
   private readonly matFumaca = new THREE.MeshBasicMaterial({
@@ -67,45 +135,72 @@ export class GerenciadorForjas {
     opacity: 0.38,
     depthWrite: false,
   });
-  private readonly matMadeira = new THREE.MeshStandardMaterial({
-    color: 0x9b6436,
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matMadeiraEscura = new THREE.MeshStandardMaterial({
-    color: 0x613b1c,
-    roughness: 1.0,
-    metalness: 0.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matCouroMesa = new THREE.MeshStandardMaterial({
-    color: 0x7a4925,
-    roughness: 1.0,
-    envMapIntensity: 0,
-    flatShading: true,
-  });
-  private readonly matPedraCulinaria = new THREE.MeshStandardMaterial({ color: 0x7d756c, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matFerroCulinaria = new THREE.MeshStandardMaterial({ color: 0x3c3f45, roughness: 0.8, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-  private readonly matSopaRoxa = new THREE.MeshStandardMaterial({ color: 0x8a3fd0, roughness: 0.9, envMapIntensity: 0, flatShading: true });
-  private readonly matCogumelo = new THREE.MeshStandardMaterial({ color: 0xd9684f, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matTabuaCorte = new THREE.MeshStandardMaterial({ color: 0xd2a56a, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matTijoloForno = new THREE.MeshStandardMaterial({ color: 0xb4553a, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matTijoloFornoClaro = new THREE.MeshStandardMaterial({ color: 0xd2704c, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matBasePedraForno = new THREE.MeshStandardMaterial({ color: 0x7d756c, roughness: 1.0, envMapIntensity: 0, flatShading: true });
+  private readonly matMadeira = this.criarMatTex(106, 0x9b6436, padraoMadeira([155, 100, 54], [94, 58, 28], 8), { roughness: 0.9 });
+  private readonly matMadeiraEscura = this.criarMatTex(107, 0x613b1c, padraoMadeira([97, 59, 28], [52, 30, 14], 8), { roughness: 0.94 });
+  private readonly matCouroMesa = this.criarMatTex(108, 0x7a4925, (x, y, rnd) => {
+    const costura = (x === 2 || x === 29 || y === 2 || y === 29) && ((x + y) % 3 === 0);
+    const v = (rnd() - 0.5) * 14;
+    const src = costura ? [214, 184, 128] : [122, 73, 37];
+    return [src[0] + v, src[1] + v * 0.85, src[2] + v * 0.7];
+  }, { roughness: 0.86 });
+  private readonly matPedraCulinaria = this.criarMatTex(109, 0x7d756c, padraoTijolo([125, 117, 108], [68, 63, 58], 10, 16, 16), { roughness: 0.96 });
+  private readonly matFerroCulinaria = this.criarMatTex(110, 0x3c3f45, padraoMetal([60, 63, 69], [108, 114, 124], false), { roughness: 0.65, metalness: 0.3 });
+  private readonly matSopaRoxa = this.criarMatTex(111, 0x8a3fd0, (x, y, rnd) => {
+    const bolha = ((x * 7 + y * 13) % 29 === 0);
+    const v = (rnd() - 0.5) * 14;
+    const src = bolha ? [208, 152, 250] : [138, 63, 208];
+    return [src[0] + v, src[1] + v, src[2] + v];
+  }, { roughness: 0.45 });
+  private readonly matCogumelo = this.criarMatTex(112, 0xd9684f, padraoOrganico([217, 104, 79], [245, 232, 208], 0.08, 12), { roughness: 0.88 });
+  private readonly matTabuaCorte = this.criarMatTex(113, 0xd2a56a, (x, y, rnd) => {
+    const corte = (x + y) % 13 === 0 && rnd() < 0.45;
+    const veio = Math.sin(y * 0.55) * 7;
+    const v = (rnd() - 0.5) * 8 + veio;
+    const src = corte ? [142, 102, 58] : [210, 165, 106];
+    return [src[0] + v, src[1] + v * 0.9, src[2] + v * 0.75];
+  }, { roughness: 0.88 });
+  private readonly matTijoloForno = this.criarMatTex(114, 0xb4553a, padraoTijolo([180, 85, 58], [116, 106, 94], 8, 16, 18), { roughness: 0.94 });
+  private readonly matTijoloFornoClaro = this.criarMatTex(115, 0xd2704c, padraoTijolo([210, 112, 76], [128, 118, 106], 8, 16, 18), { roughness: 0.92 });
+  private readonly matBasePedraForno = this.criarMatTex(116, 0x7d756c, padraoTijolo([130, 124, 116], [70, 66, 62], 8, 12, 16), { roughness: 0.96 });
   private readonly matBrasaForno = new THREE.MeshBasicMaterial({ color: 0xffb347 });
-  private readonly matObsidianaEnc = new THREE.MeshStandardMaterial({ color: 0x241d2e, roughness: 0.9, metalness: 0.0, envMapIntensity: 0, flatShading: true });
-  private readonly matPanoRoxoEnc = new THREE.MeshStandardMaterial({ color: 0x6d28d9, roughness: 0.95, metalness: 0.0, envMapIntensity: 0, flatShading: true });
+  private readonly matObsidianaEnc = this.criarMatTex(117, 0x241d2e, (x, y, rnd) => {
+    const veio = (x * 3 + y * 5) % 23 === 0;
+    const v = (rnd() - 0.5) * 12;
+    const src = veio ? [116, 66, 198] : [36, 29, 46];
+    return [src[0] + v, src[1] + v, src[2] + v];
+  }, { roughness: 0.42, metalness: 0.15 });
+  private readonly matPanoRoxoEnc = this.criarMatTex(118, 0x6d28d9, (x, y) => {
+    const borda = x < 3 || x > 28 || y < 3 || y > 28;
+    const runa = ((x === 15 || y === 15) && x > 6 && x < 25 && y > 6 && y < 25) || (Math.abs(x - 15) + Math.abs(y - 15) === 8);
+    if (borda || runa) return [234, 198, 102];
+    return (x + y) % 4 === 0 ? [98, 34, 198] : [114, 44, 224];
+  }, { roughness: 0.9 });
   private readonly matCristalEnc = new THREE.MeshBasicMaterial({ color: 0xd8b4fe });
-  private readonly matMel = new THREE.MeshStandardMaterial({ color: 0xe3a82b, roughness: 0.95, envMapIntensity: 0, flatShading: true });
-  private readonly matPalha = new THREE.MeshStandardMaterial({ color: 0xc9a861, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matAgua = new THREE.MeshStandardMaterial({ color: 0x3b9ad9, roughness: 0.4, envMapIntensity: 0, flatShading: true });
-  private readonly matOsso = new THREE.MeshStandardMaterial({ color: 0xe3dac5, roughness: 0.95, envMapIntensity: 0, flatShading: true });
-  private readonly matEspinho = new THREE.MeshStandardMaterial({ color: 0x456b3a, roughness: 1.0, envMapIntensity: 0, flatShading: true });
-  private readonly matGelo = new THREE.MeshStandardMaterial({ color: 0x93d5f0, roughness: 0.55, envMapIntensity: 0, flatShading: true });
-  private readonly matResina = new THREE.MeshStandardMaterial({ color: 0x8f5f1e, roughness: 0.85, envMapIntensity: 0, flatShading: true });
+  private readonly matMel = this.criarMatTex(119, 0xe3a82b, (x, y, rnd) => {
+    const hex = (x % 8 === 0 || (y + (Math.floor(x / 8) % 2) * 4) % 8 === 0);
+    const v = (rnd() - 0.5) * 10;
+    const src = hex ? [168, 112, 22] : [230, 174, 48];
+    return [src[0] + v, src[1] + v * 0.9, src[2] + v * 0.5];
+  }, { roughness: 0.72 });
+  private readonly matPalha = this.criarMatTex(120, 0xc9a861, (x, y, rnd) => {
+    const fio = (y * 3 + x) % 5 === 0 ? -18 : (y % 4 === 0 ? 12 : 0);
+    const v = (rnd() - 0.5) * 14 + fio;
+    return [201 + v, 168 + v * 0.9, 97 + v * 0.7];
+  }, { roughness: 0.98 });
+  private readonly matAgua = this.criarMatTex(121, 0x3b9ad9, (x, y, rnd) => {
+    const onda = Math.sin(x * 0.5 + y * 0.4) * 16;
+    const v = (rnd() - 0.5) * 8 + onda;
+    return [59 + v * 0.7, 154 + v, 217 + v * 0.8];
+  }, { roughness: 0.25 });
+  private readonly matOsso = this.criarMatTex(122, 0xe3dac5, padraoOrganico([227, 218, 197], [186, 174, 152], 0.1, 10), { roughness: 0.85 });
+  private readonly matEspinho = this.criarMatTex(123, 0x456b3a, padraoOrganico([69, 107, 58], [44, 72, 36], 0.18, 14), { roughness: 0.95 });
+  private readonly matGelo = this.criarMatTex(124, 0x93d5f0, (x, y, rnd) => {
+    const trinca = (x + y * 2) % 17 === 0;
+    const v = (rnd() - 0.5) * 10;
+    const src = trinca ? [220, 245, 255] : [147, 213, 240];
+    return [src[0] + v, src[1] + v, src[2] + v];
+  }, { roughness: 0.35 });
+  private readonly matResina = this.criarMatTex(125, 0x8f5f1e, padraoOrganico([143, 95, 30], [188, 134, 48], 0.12, 12), { roughness: 0.5 });
   private readonly matHitbox = new THREE.MeshBasicMaterial({ visible: false });
 
   adicionarForja(
@@ -936,5 +1031,7 @@ export class GerenciadorForjas {
     this.matGelo.dispose();
     this.matResina.dispose();
     this.matHitbox.dispose();
+    for (const tex of this.texturas) tex.dispose();
+    this.texturas.length = 0;
   }
 }

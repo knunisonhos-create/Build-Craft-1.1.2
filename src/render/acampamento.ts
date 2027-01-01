@@ -469,10 +469,18 @@ export function criarRecursosBauPadrao(): RecursosBauPadrao {
     flatShading: true,
     side: THREE.FrontSide,
   });
+  const texBrass = hasDoc
+    ? criarTexturaPixel((x, y) => {
+        const risco = (x + y) % 9 === 0 ? 18 : y % 11 === 0 ? -16 : 0;
+        const v = noise(10) + risco;
+        return [226 + v, 178 + v * 0.85, 76 + v * 0.6];
+      }, 1)
+    : null;
+
   const matBrass = new THREE.MeshStandardMaterial({
-    color: 0xe2b24c,
-    roughness: 0.78,
-    metalness: 0.0,
+    ...(texBrass ? { map: texBrass } : { color: 0xe2b24c }),
+    roughness: 0.58,
+    metalness: 0.25,
     envMapIntensity: 0,
     flatShading: true,
   });
@@ -490,6 +498,7 @@ export function criarRecursosBauPadrao(): RecursosBauPadrao {
     dispose() {
       texChestWood?.dispose();
       texIron?.dispose();
+      texBrass?.dispose();
       matChestWood.dispose();
       matIron.dispose();
       matBrass.dispose();
