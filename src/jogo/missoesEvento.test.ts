@@ -278,6 +278,34 @@ test('Nível 2 (locais especiais gated) e Nível 3 (chefes fortalecidos, picaret
   let estR = aceitarMissaoEvento({ diaAtual: 9, horasAcumuladas: 0, status: 'disponivel', missao: ruina.missao });
   estR = registrarBauRuinaMissao(estR, 'ruina_bau_1');
   assert.equal(estR.status, 'pronta_entrega');
+
+  // Resgate pós-game (ultimo_sobrevivente) reutiliza ruína já existente quando não há caverna
+  const resgateRuina = gerarMissaoEventoParaDia(20, 's-resg-ruina', 0, 0, undefined, undefined, null, 'ultimo_sobrevivente', {
+    scanBiomas: scanComVizinhos,
+    contextoLocais: {
+      cavernasDisponiveis: [],
+      ruinasDisponiveis: [{ ruinasId: 'ruina_existente_7', bauId: 'ruina_bau_7', mundoX: 190, mundoZ: -140 }],
+    },
+  });
+  assert.equal(resgateRuina.missao.tipo, 'ultimo_sobrevivente');
+  assert.equal(resgateRuina.missao.localEspecialId, 'ruina_existente_7');
+  assert.equal(resgateRuina.missao.escolta?.mundoX, 190);
+  assert.equal(resgateRuina.missao.escolta?.mundoZ, -140);
+  assert.ok(resgateRuina.missao.historia.toLowerCase().includes('ruínas'));
+
+  // Resgate nível 2 (lenco_gaiola) também reutiliza ruína existente sem criar novo local
+  const gaiolaRuina = gerarMissaoEventoParaDia(10, 's-gaiola-ruina', 0, 0, undefined, undefined, null, 'lenco_gaiola', {
+    scanBiomas: scanComVizinhos,
+    contextoLocais: {
+      acampamentosDisponiveis: [],
+      cavernasDisponiveis: [],
+      ruinasDisponiveis: [{ ruinasId: 'ruina_existente_3', bauId: 'ruina_bau_3', mundoX: -120, mundoZ: 95 }],
+    },
+  });
+  assert.equal(gaiolaRuina.missao.tipo, 'lenco_gaiola');
+  assert.equal(gaiolaRuina.missao.localEspecialId, 'ruina_existente_3');
+  assert.equal(gaiolaRuina.missao.escolta?.mundoX, -120);
+  assert.equal(gaiolaRuina.missao.escolta?.mundoZ, 95);
 });
 
 test('máquina de estado de resgate/escolta: esperando -> seguindo -> entregue ou caido', () => {

@@ -1181,6 +1181,10 @@ export class ControladorPrimeiraPessoa {
     return this.cavaloYaw;
   }
 
+  obterFootY(): number {
+    return this.footY;
+  }
+
   obterEnergiaCavalo(): number {
     return this.energiaCavalo;
   }

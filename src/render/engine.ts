@@ -1515,7 +1515,10 @@ export class EngineIlha {
     this.tochaFP = new TochaPrimeiraPessoa(this.armaFP.cena);
     this.escudoFP = new EscudoPrimeiraPessoa(this.armaFP.cena);
     this.maoColetandoFP = new MaoColetandoPrimeiraPessoa(this.armaFP.cena);
-    this.cavaloFP = new CavaloPrimeiraPessoa(this.armaFP.cena);
+    this.cavaloFP = new CavaloPrimeiraPessoa(
+      this.scene,
+      !this.isSoftwareGl && this.qualidade !== 'baixa',
+    );
     this.scene.add(this.grupoCulturasSelvagens);
     for (const l of this.poolPointLights) {
       l.intensity = 0;
@@ -2218,6 +2221,7 @@ export class EngineIlha {
       }
     }
     this.props.definirSombras(sombras);
+    this.cavaloFP?.definirSombras(sombras);
     this.aplicarConfigAdaptativaGpu();
     if (sombras) {
       this.renderer.shadowMap.needsUpdate = true;
@@ -10907,6 +10911,8 @@ export class EngineIlha {
           let ehCaverna = false;
           let cavernaId: string | undefined;
 
+          const ehLocalSuperficie =
+            Boolean(esc.localEspecialId) && !esc.localEspecialId!.startsWith('caverna_');
           if (esc.estado === 'seguindo' && distEsc > 26) {
             const [atrasX, atrasZ] = calcularPosicaoAtrasJogador(jMx, jMz, this.cameraFP.yaw, 0, 2.4);
             alvoMundoX = atrasX;
@@ -10915,6 +10921,7 @@ export class EngineIlha {
           } else if (
             esc.estado === 'esperando' &&
             planoCav &&
+            !ehLocalSuperficie &&
             (esc.localEspecialId?.startsWith('caverna_') || distEsc <= 116)
           ) {
             const cavsProx = obterCavernasProximas(planoCav, esc.mundoX, esc.mundoZ, 78);
@@ -11141,14 +11148,14 @@ export class EngineIlha {
     const mostrarCavaloFP =
       emFP &&
       !this.jogadorMorto &&
-      !this.inputBloqueadoUI &&
       this.cameraFP.estaEmMontaria();
     this.cavaloFP?.atualizar(
       dt,
       mostrarCavaloFP,
+      this.cameraFP.posicao.x,
+      this.cameraFP.obterFootY(),
+      this.cameraFP.posicao.z,
       this.cameraFP.obterCavaloYaw(),
-      this.cameraFP.yaw,
-      this.cameraFP.pitch,
       this.cameraFP.estaEmMovimentoMontaria(),
       this.cameraFP.estaCorrendoMontaria(),
       this.cameraFP.obterVelocidadeVertical(),
@@ -11197,7 +11204,7 @@ export class EngineIlha {
     } else {
       this.renderer.render(this.scene, cameraAtiva);
     }
-    if ((mostrarArmaFP || mostrarTochaFP || mostrarEscudoFP || mostrarMaoColetando || mostrarCavaloFP) && !this.contextoPerdido && !gl.isContextLost()) {
+    if ((mostrarArmaFP || mostrarTochaFP || mostrarEscudoFP || mostrarMaoColetando) && !this.contextoPerdido && !gl.isContextLost()) {
       const autoClearAntes = this.renderer.autoClear;
       this.renderer.autoClear = false;
       this.renderer.clearDepth();

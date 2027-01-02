@@ -738,7 +738,7 @@ function tick(t){
       if(l.front)arm(l,-.15+Math.sin(w+Math.PI/2*(l.s<0?1:-1))*.05-Math.sin(a)*l.s*.4,-.55,.18);
       else leg(l,Math.sin(a)*l.s*.4,Math.max(0,-Math.cos(a)*l.s)*.6,-.55,1.1)}
   }else if(mode=='run'){
-    const a=t*10;
+    const a=t*14;
     body.position.y+=Math.sin(a)*.08;body.rotation.x+=Math.cos(a)*.14;
     head.rotation.set(.95*stand+.1-Math.cos(a)*.14,0,0);jaw.rotation.x=.3+Math.sin(a)*.1;tail1.rotation.x+=.55+Math.sin(a)*.2;
     for(const l of legs){const w=a+(l.front?0:2.4)+(l.s<0?.5:0);leg(l,Math.sin(w)*.7,Math.max(0,-Math.cos(w))*(l.front?-1.3:.8))}
@@ -900,6 +900,17 @@ function tick(t){
     B.shoulderL.rotation.x=.15+s*.55;B.shoulderR.rotation.x=.15-s*.55;
     head.rotation.set(-.45+Math.sin(a*2)*.05,-s*.15,Math.cos(a)*.05);
     tail.rotation.y=-s*.3;
+  }else if(mode=='run'){
+    const a=t*11.5,s=Math.sin(a);
+    hips.position.y=.79+Math.abs(Math.cos(a))*.07;hips.rotation.y=s*.22;hips.rotation.z=Math.cos(a)*.07;
+    spine.rotation.x=.55;chest.rotation.x=.32;chest.rotation.y=-s*.28;chest.rotation.z=Math.cos(a)*.06;
+    B.thighL.rotation.x=-.25-s*.88;B.thighR.rotation.x=-.25+s*.88;
+    B.shinL.rotation.x=.45+Math.max(0,Math.cos(a))*.95;B.shinR.rotation.x=.45+Math.max(0,-Math.cos(a))*.95;
+    B.shoulderL.rotation.x=.15+s*.92;B.shoulderR.rotation.x=.15-s*.92;
+    B.elbowL.rotation.x=-.75;B.elbowR.rotation.x=-.75;
+    head.rotation.set(-.58+Math.sin(a*2)*.06,-s*.12,Math.cos(a)*.06);
+    jaw.rotation.x=.22+Math.sin(a*2)*.08;
+    tail.rotation.y=-s*.38;
   }else if(mode=='atk'){
     const p=(t%1.5)/1.5;
     B.shoulderR.rotation.x=key(p,[[0,.15],[.12,-2.3],[.3,.5],[.45,.15],[1,.15]]);

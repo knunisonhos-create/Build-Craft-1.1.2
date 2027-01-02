@@ -171,6 +171,11 @@ export function obterPlanoCavernasMundo(
       ctx.ctxEnvelope,
       parametros,
       ctx.seedNum,
+      {
+        ctxBiomas: ctx.ctxBiomas,
+        ctxAgua: ctx.ctxAgua,
+        ctxCampoRios: ctx.ctxCampoRios,
+      },
     );
   }
   return ctx.planoCavernas;
@@ -1462,8 +1467,27 @@ export function gerarDadosChunkPuro(
     }
   }
 
-  // Garante estrada e rampa de entrada da caverna secas e desobstruídas após a hidrologia
+  // Garante estrada, rampa, entorno imediato e boca do portal da caverna secos e desobstruídos após a hidrologia
   if (chunkTemCaverna) {
+    const limparAguaTile = (idx: number) => {
+      hidro.tipoAgua[idx] = AGUA_NENHUMA;
+      hidro.aguaLajes[idx] = 0;
+      hidro.fluxo[idx] = 0;
+      hidro.ehNascente[idx] = 0;
+      hidro.ehAnelNascente[idx] = 0;
+      hidro.ehPatamarAgua[idx] = 0;
+      hidro.ehCachoeiraTopo[idx] = 0;
+      hidro.ehCachoeiraBase[idx] = 0;
+      hidro.ehCorredeira[idx] = 0;
+      hidro.ehMargemRio[idx] = 0;
+      hidro.ehMargemLagoa[idx] = 0;
+    };
+    const limparAguaDoceNaoMar = (idx: number) => {
+      const ta = hidro.tipoAgua[idx];
+      if (ta !== AGUA_MAR && ta !== AGUA_FOZ && ta !== AGUA_LAVA) {
+        limparAguaTile(idx);
+      }
+    };
     for (let lz = 0; lz < dim; lz++) {
       const gz = origemZ + lz;
       const row = lz * dim;
@@ -1474,12 +1498,8 @@ export function gerarDadosChunkPuro(
         const cel = obterCelulaCaverna(planoCavernas, gx, gz);
         if (cel?.ehAcessoExterior) {
           const tinhaAgua = hidro.tipoAgua[idx] !== AGUA_NENHUMA;
-          if (tinhaAgua) {
-            hidro.tipoAgua[idx] = AGUA_NENHUMA;
-            hidro.aguaLajes[idx] = 0;
-            hidro.ehNascente[idx] = 0;
-            hidro.ehAnelNascente[idx] = 0;
-            hidro.ehPatamarAgua[idx] = 0;
+          if (tinhaAgua || hidro.ehNascente[idx] || hidro.ehAnelNascente[idx]) {
+            limparAguaTile(idx);
           }
           const distCentroV = Math.abs(cel.localV - (CAVERNA_CENTRO_V + 0.5));
           if (tinhaAgua || distCentroV <= 1.8) {
@@ -1488,17 +1508,26 @@ export function gerarDadosChunkPuro(
           }
           continue;
         }
+        // Mantém a cobertura e o portal imediato sem lagoas, oásis ou nascentes sobre a boca
+        if (cel?.temTeto && cel.localU <= ENTRADA_CAVERNA_U + 5) {
+          limparAguaDoceNaoMar(idx);
+        }
         const est = obterInfoEstradaEntradaCaverna(planoCavernas, gx, gz);
         if (est?.ehLeito) {
-          if (hidro.tipoAgua[idx] !== AGUA_NENHUMA) {
-            hidro.tipoAgua[idx] = AGUA_NENHUMA;
-            hidro.aguaLajes[idx] = 0;
-            hidro.ehNascente[idx] = 0;
-            hidro.ehAnelNascente[idx] = 0;
-            hidro.ehPatamarAgua[idx] = 0;
-          }
+          limparAguaDoceNaoMar(idx);
           lajes[idx] = Math.max(1, est.lajeAlvo);
           mascaraEscarpa[idx] = 0;
+          continue;
+        }
+        // Zona de drenagem lateral ao redor da estrada e da boca da caverna para evitar muros de água colados à entrada
+        for (let ci = 0; ci < cavernasNoChunk.length; ci++) {
+          const cavC = cavernasNoChunk[ci];
+          const du = (gx - cavC.origemGx) * cavC.dirX + (gz - cavC.origemGz) * cavC.dirZ;
+          const dv = (gx - cavC.origemGx) * cavC.perpX + (gz - cavC.origemGz) * cavC.perpZ;
+          if (du >= -16 && du <= ENTRADA_CAVERNA_U + 2 && Math.abs(dv - (CAVERNA_CENTRO_V + 0.5)) <= 6.0) {
+            limparAguaDoceNaoMar(idx);
+            break;
+          }
         }
       }
     }

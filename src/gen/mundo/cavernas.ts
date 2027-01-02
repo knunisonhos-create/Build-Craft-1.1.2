@@ -26,9 +26,18 @@ import {
   type TipoProp,
 } from '../../tipos';
 import { clamp, hash2D, smoothstep } from '../ruido';
+import { avaliarLagoaOuOasisNoPonto, criarContextoRuidoAgua, type ContextoRuidoAgua } from './aguaChunk';
+import { avaliarBiomaAncoras, criarContextoRuidoBiomas, type ContextoRuidoBiomas } from './biomasIlha';
+import { avaliarCampoRio, criarContextoCampoRios, type ContextoCampoRios } from './campoRios';
 import { avaliarEnvelopeMacroRapido, type ContextoRuidoEnvelope } from './envelope';
 import { avaliarIlhasNoPonto, type ContextoRuidoIlhas } from './ilhas';
 import type { CacheMacroCelulas, MacicoTectonico } from './macrocelulas';
+
+export interface ContextoHydroCavernas {
+  ctxBiomas: ContextoRuidoBiomas;
+  ctxAgua: ContextoRuidoAgua;
+  ctxCampoRios: ContextoCampoRios;
+}
 
 export type TipoCelulaCaverna =
   | 'ROCHA'
@@ -988,9 +997,101 @@ export function gerarPlanoCavernasMundo(
   ctxEnvelope: ContextoRuidoEnvelope,
   parametros: ParametrosGeracao,
   seedNum: number,
+  ctxHydro?: ContextoHydroCavernas,
 ): PlanoCavernasMundo {
+  const hydro: ContextoHydroCavernas = ctxHydro ?? {
+    ctxBiomas: criarContextoRuidoBiomas(seedNum),
+    ctxAgua: criarContextoRuidoAgua(seedNum),
+    ctxCampoRios: criarContextoCampoRios(seedNum),
+  };
   const todasMassas = cacheMacro.mundoContinente.todasMassas;
   const [spawnX, spawnZ] = cacheMacro.spawnSugerido;
+
+  // Verifica se um ponto da entrada/estrada intercepta lago, oásis, rio ou costa alagada.
+  const pontoBloqueadoPorAgua = (gx: number, gz: number, envBlocosHint?: number): boolean => {
+    if (gx <= MUNDO_MIN_X + 16 || gx >= MUNDO_MAX_X - 16 || gz <= MUNDO_MIN_Z + 16 || gz >= MUNDO_MAX_Z - 16) {
+      return true;
+    }
+    const ilhas = cacheMacro.coletarIlhasNaRegiao(gx - 12, gz - 12, gx + 12, gz + 12);
+    const amIlha = avaliarIlhasNoPonto(ilhas, ctxIlhas, gx, gz, parametros.escalaRuido, parametros.nivelMar);
+    if (!amIlha.ehTerra || !amIlha.ilhaPrincipal || (amIlha.margemCosta >= 0 && amIlha.margemCosta < 12)) {
+      return true;
+    }
+    const envBlocos =
+      envBlocosHint !== undefined
+        ? envBlocosHint
+        : avaliarEnvelopeMacroRapido(
+            ilhas,
+            amIlha.ilhaPrincipal,
+            amIlha.mascara,
+            gx,
+            gz,
+            parametros.escalaRuido,
+            ctxEnvelope,
+          );
+    const amB = avaliarBiomaAncoras(
+      amIlha.ilhaPrincipal,
+      hydro.ctxBiomas,
+      gx,
+      gz,
+      amIlha.mascara,
+      amIlha.margemCosta,
+      parametros.temperaturaGlobal,
+      parametros.umidadeGlobal,
+    );
+    if (amB.bioma === 22) return true;
+    const resLago = avaliarLagoaOuOasisNoPonto(
+      hydro.ctxAgua.ruidoLago,
+      seedNum,
+      gx,
+      gz,
+      amB.bioma,
+      amB.umidade,
+      envBlocos,
+      amIlha.mascara,
+    );
+    if (resLago.ehLagoa || resLago.ehOasis) return true;
+    const amRio = avaliarCampoRio(
+      hydro.ctxCampoRios,
+      gx,
+      gz,
+      envBlocos,
+      amIlha.margemCosta,
+      amB.bioma,
+      parametros.numRios,
+    );
+    if (amRio.ehRioPrincipal || amRio.ehAfluente || amRio.influenciaCanal > 0) {
+      return true;
+    }
+    return false;
+  };
+
+  // Rejeita candidatos cuja estrada de acesso, boca do portal ou entorno imediato caiam em lago, oásis ou rio.
+  const entradaOuEstradaTemAgua = (
+    origemGx: number,
+    origemGz: number,
+    dirX: number,
+    dirZ: number,
+    perpX: number,
+    perpZ: number,
+  ): boolean => {
+    const uInicio = -ESTRADA_CAVERNA_COMPRIMENTO - 2;
+    const uFim = ENTRADA_CAVERNA_U + 4;
+    // Checagem rápida no eixo central (boca, rampa e estrada)
+    for (const u of [ENTRADA_CAVERNA_U, 0, -6, -ESTRADA_CAVERNA_COMPRIMENTO, uInicio, uFim]) {
+      const [gx, gz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, u, centroV);
+      if (pontoBloqueadoPorAgua(gx, gz)) return true;
+    }
+    // Varredura lateral na margem imediata da entrada, estrada e topo da boca
+    const offsetsV = [-4, 0, 4];
+    for (let u = uInicio; u <= uFim; u += 4) {
+      for (let vi = 0; vi < offsetsV.length; vi++) {
+        const [gx, gz] = uvParaMundo(origemGx, origemGz, dirX, dirZ, perpX, perpZ, u, centroV + offsetsV[vi]);
+        if (pontoBloqueadoPorAgua(gx, gz)) return true;
+      }
+    }
+    return false;
+  };
 
   interface CandidatoMacico {
     macico: MacicoTectonico;
@@ -1505,6 +1606,8 @@ export function gerarPlanoCavernasMundo(
       if (!amK.ehTerra || amK.lajesEnv < reqMin) return null;
     }
 
+    if (entradaOuEstradaTemAgua(origemGx, origemGz, dirX, dirZ, perpX, perpZ)) return null;
+
     const dropExtra = profundidadeForcada ? (profundidadeForcada - 1) * 3 : 0;
     const layout = construirGradeMultiNivel((seedNum ^ m.seedMacico ^ seedExtra) >>> 0, pisoEntrada, dropExtra);
 
@@ -1697,7 +1800,7 @@ export function gerarPlanoCavernasMundo(
 
   // FASE 3: Completa até ~100 cavernas varrendo encostas e morros secundários em todas as massas continentais.
   if (cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO && todosMacicos.length > 0) {
-    const passo = 48;
+    const passo = 24;
     const macFallbackBase = todosMacicos[0];
     const passeColina = {
       margemPortal: 2,
@@ -1711,13 +1814,13 @@ export function gerarPlanoCavernasMundo(
     for (let ii = 0; ii < massaCount && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; ii++) {
       const ilha = todasMassas[ii];
       if (!ilha.ehContinente && ilha.raio < 120) continue;
-      const rSpan = Math.min(ilha.raio * 0.95, 2500);
+      const rSpan = Math.min(ilha.raio * 0.95, 3200);
       for (let dz = -rSpan; dz <= rSpan && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; dz += passo) {
         for (let dx = -rSpan; dx <= rSpan && cavernasAceitas.length < TOTAL_CAVERNAS_MUNDO; dx += passo) {
           const tx = Math.round(ilha.cx + dx);
           const tz = Math.round(ilha.cz + dz);
           const amC = amostrarEnvelopeMundoLajes(cacheMacro, ctxIlhas, ctxEnvelope, parametros, tx, tz);
-          if (!amC.ehTerra || amC.lajesEnv < 30) continue;
+          if (!amC.ehTerra || amC.lajesEnv < 24) continue;
 
           const altEstBlocos = Math.max(16, amC.lajesEnv * ALTURA_LAJE);
           const fakeMac: MacicoTectonico = {

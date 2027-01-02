@@ -3,8 +3,11 @@ import test from 'node:test';
 import * as THREE from 'three';
 import { ALTURA_LAJE, PARAMETROS_PADRAO, TAMANHO_CHUNK, type ParametrosGeracao } from '../../tipos';
 import { gerarChunk, obterCentroIlhaInicial, obterOuCriarContextoMundo, obterPlanoCavernasMundo } from '../geracao';
+import { AGUA_NENHUMA } from '../rios';
 import {
+  CAVERNA_CENTRO_V,
   ENTRADA_CAVERNA_U,
+  ESTRADA_CAVERNA_COMPRIMENTO,
   NOME_TEMA_INIMIGO_CAVERNA,
   PREFIXO_BAU_CAVERNA,
   SPAWN_DIST_ENTRADA_CAVERNA,
@@ -450,4 +453,46 @@ test('espalha cerca de 100 cavernas sem sobreposição com baú no fim da câmar
     assert.ok(loot4.some((slot) => pool4Ids.has(slot!.itemId)), 'Profundidade 4 (Abissal) deve conter item raro do tier 4');
   }
 });
+
+test('entradas, rampas e estradas de acesso das cavernas nunca ficam alagadas por lago, oásis ou rio', () => {
+  const p = { ...PARAMETROS_PADRAO };
+  const ctx = obterOuCriarContextoMundo(p.seed, p);
+  const plano = obterPlanoCavernasMundo(ctx, p);
+  assert.ok(plano.cavernas.length >= 10, 'Deveria gerar cavernas para verificar drenagem');
+
+  const cacheChunks = new Map<string, ReturnType<typeof gerarChunk>['dados']>();
+  const lerTipoAgua = (gx: number, gz: number): number => {
+    const cx = Math.floor(gx / TAMANHO_CHUNK);
+    const cz = Math.floor(gz / TAMANHO_CHUNK);
+    const k = `${cx},${cz}`;
+    let d = cacheChunks.get(k);
+    if (!d) {
+      d = gerarChunk(cx, cz, p.seed, 1, p).dados;
+      cacheChunks.set(k, d);
+    }
+    const lx = gx - cx * TAMANHO_CHUNK;
+    const lz = gz - cz * TAMANHO_CHUNK;
+    return d.tipoAgua[lz * TAMANHO_CHUNK + lx];
+  };
+
+  // Verifica uma amostra ampla das cavernas espalhadas pelo mundo (principal + distribuídas)
+  const passo = Math.max(1, Math.floor(plano.cavernas.length / 12));
+  for (let i = 0; i < plano.cavernas.length; i += passo) {
+    const c = plano.cavernas[i];
+    for (let u = -ESTRADA_CAVERNA_COMPRIMENTO - 2; u <= ENTRADA_CAVERNA_U + 2; u++) {
+      for (let dv = -2; dv <= 2; dv++) {
+        const v = CAVERNA_CENTRO_V + dv;
+        const gx = c.origemGx + u * c.dirX + v * c.perpX;
+        const gz = c.origemGz + u * c.dirZ + v * c.perpZ;
+        const ta = lerTipoAgua(gx, gz);
+        assert.equal(
+          ta,
+          AGUA_NENHUMA,
+          `Caverna ${c.id} tem água (tipo=${ta}) na entrada/estrada em u=${u}, dv=${dv} (${gx},${gz})`,
+        );
+      }
+    }
+  }
+});
+
 

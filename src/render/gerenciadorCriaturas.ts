@@ -7385,7 +7385,7 @@ export class GerenciadorCriaturas {
       e.modoAnim =
         e.tempoAtaqueAnim > 0
           ? 'atk'
-          : e.def.id === 'lobisomem_quad' && distReal > 5.0
+          : e.def.id === 'lobisomem_quad' || e.def.id === 'lobisomem_bipe'
             ? 'run'
             : 'walk';
     }
@@ -7645,7 +7645,7 @@ export class GerenciadorCriaturas {
       // Aproxima-se até a distância de ataque (mantendo folga mínima para não sobrepor o jogador)
       if (distJog > distParar) {
         this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, e.def.velocidadePerseguicao, dt, ctx);
-        e.modoAnim = e.def.id === 'lobisomem_quad' && distJog > 5.0 ? 'run' : 'walk';
+        e.modoAnim = e.def.id === 'lobisomem_quad' || e.def.id === 'lobisomem_bipe' ? 'run' : 'walk';
       } else if (ehRangedBruxa && distJog < 2.8 && distJog > 0.1) {
         const recX = e.x - ((ctx.jogadorX - e.x) / distJog) * 2.5;
         const recZ = e.z - ((ctx.jogadorZ - e.z) / distJog) * 2.5;

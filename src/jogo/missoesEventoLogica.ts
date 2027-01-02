@@ -1322,12 +1322,12 @@ function listarCandidatosNivel3(
 ): Array<
   | { tipo: 'chefe_expedicao'; modeloId: string; biomaId: string; nomeBioma: string; refX: number; refZ: number; specIdx: number }
   | { tipo: 'coracao_sombrio'; modeloId: string; cristal: CristalLocalMissao }
-  | { tipo: 'ultimo_sobrevivente'; modeloId: string; caverna: CavernaLocalMissao }
+  | { tipo: 'ultimo_sobrevivente'; modeloId: string; caverna?: CavernaLocalMissao; ruina?: RuinaLocalMissao }
 > {
   const out: Array<
     | { tipo: 'chefe_expedicao'; modeloId: string; biomaId: string; nomeBioma: string; refX: number; refZ: number; specIdx: number }
     | { tipo: 'coracao_sombrio'; modeloId: string; cristal: CristalLocalMissao }
-    | { tipo: 'ultimo_sobrevivente'; modeloId: string; caverna: CavernaLocalMissao }
+    | { tipo: 'ultimo_sobrevivente'; modeloId: string; caverna?: CavernaLocalMissao; ruina?: RuinaLocalMissao }
   > = [];
 
   for (const viz of scan.biomasVizinhos) {
@@ -1361,13 +1361,15 @@ function listarCandidatosNivel3(
     });
   }
 
-  // O Último Sobrevivente: resgate em caverna profunda
+  // O Último Sobrevivente: resgate em caverna ou ruína já existente no mundo
   const cavs = (contextoLocais?.cavernasDisponiveis ?? []).filter((c) => !c.limpa);
-  if (cavs.length > 0) {
+  const ruinas = (contextoLocais?.ruinasDisponiveis ?? []).filter((r) => !r.limpa);
+  if (cavs.length > 0 || ruinas.length > 0) {
     out.push({
       tipo: 'ultimo_sobrevivente',
       modeloId: 'n3_ultimo_sobrevivente',
       caverna: cavs[0],
+      ruina: ruinas[0],
     });
   }
 
@@ -1456,7 +1458,7 @@ export function gerarMissaoEventoParaDia(
       const camps = (ctxLocais?.acampamentosDisponiveis ?? []).filter((a) => !a.limpo);
       if (cavs.length > 0) cands2.push('caverna_que_respira');
       if (ruinas.length > 0) cands2.push('heranca_ruinas');
-      if (camps.length > 0 || cavs.length > 0) cands2.push('lenco_gaiola');
+      if (camps.length > 0 || cavs.length > 0 || ruinas.length > 0) cands2.push('lenco_gaiola');
 
       const semUltTipo = ultimoTipo ? cands2.filter((t) => t !== ultimoTipo) : cands2;
       const semRecentes = semUltTipo.filter((t) => !ultimosSet.has('n2_' + t));
@@ -1728,13 +1730,24 @@ export function gerarMissaoEventoParaDia(
   if (tipo === 'lenco_gaiola') {
     const camps = (ctxLocais?.acampamentosDisponiveis ?? []).filter((a) => !a.limpo);
     const cavs = (ctxLocais?.cavernasDisponiveis ?? []).filter((c) => !c.limpa);
+    const ruinas = (ctxLocais?.ruinasDisponiveis ?? []).filter((r) => !r.limpa);
     const motivo = escolherItem(MOTIVOS_GAIOLA, rng);
     const nomePrisioneiro = escolherItem(NOMES_PRISIONEIRO_ESCOLTA, rng);
-    const destino: AcampamentoLocalMissao | CavernaLocalMissao | undefined =
-      camps.length > 0 ? camps[0] : cavs[0];
+    const destinos: Array<AcampamentoLocalMissao | CavernaLocalMissao | RuinaLocalMissao> = [
+      ...camps,
+      ...cavs,
+      ...ruinas,
+    ];
+    const destino = destinos.length > 0 ? escolherItem(destinos, rng) : undefined;
     if (destino) {
       const ehAcamp = 'acampamentoId' in destino;
-      const idLocal = ehAcamp ? destino.acampamentoId : destino.id;
+      const ehRuina = 'ruinasId' in destino;
+      const idLocal = ehAcamp ? destino.acampamentoId : ehRuina ? destino.ruinasId : destino.id;
+      const localTexto = ehAcamp
+        ? 'acampamento de bandidos'
+        : ehRuina
+          ? 'abrigo nas ruínas'
+          : 'esconderijo na caverna';
       return {
         scanBiomas: scan,
         missao: {
@@ -1744,7 +1757,7 @@ export function gerarMissaoEventoParaDia(
           nivel: 2,
           tipo,
           titulo: 'Lenço na gaiola',
-          historia: `Um lenço rasgado apareceu na estrada — ${motivo}! Ataque o ${ehAcamp ? 'acampamento de bandidos' : 'esconderijo na caverna'} marcado no mapa, fale com ${nomePrisioneiro} e traga-o de volta vivo!`,
+          historia: `Um lenço rasgado apareceu na estrada — ${motivo}! Ataque o ${localTexto} marcado no mapa, fale com ${nomePrisioneiro} e traga-o de volta vivo!`,
           pedidoResumo: `Resgate ${nomePrisioneiro} e escolte até a vila`,
           recompensaMoedas: 68,
           progresso: 0,
@@ -1931,8 +1944,12 @@ export function gerarMissaoEventoParaDia(
 
   if (tipo === 'ultimo_sobrevivente') {
     const cavs = (ctxLocais?.cavernasDisponiveis ?? []).filter((c) => !c.limpa);
-    const cav = cavs[0];
-    if (cav) {
+    const ruinas = (ctxLocais?.ruinasDisponiveis ?? []).filter((r) => !r.limpa);
+    const destinos: Array<CavernaLocalMissao | RuinaLocalMissao> = [...cavs, ...ruinas];
+    const destino = destinos.length > 0 ? escolherItem(destinos, rng) : undefined;
+    if (destino) {
+      const ehRuina = 'ruinasId' in destino;
+      const localId = ehRuina ? destino.ruinasId : destino.id;
       const dest = resolverOutraVilaExistenteOuFallback(
         ctxLocais?.vilasExistentes,
         outraVilaExistente,
@@ -1944,6 +1961,9 @@ export function gerarMissaoEventoParaDia(
       );
       const { outraVila } = dest;
       const nomeNpc = 'Rui, o explorador';
+      const historiaLocal = ehRuina
+        ? `Um explorador ficou preso nas ruínas antigas marcadas! Resgate ${nomeNpc} lá e escolte-o em segurança até ${outraVila.nome} (${dest.distTiles} tiles · ${dest.xpDistancia} XP).`
+        : `Um explorador ficou preso nas profundezas da caverna marcada! Resgate ${nomeNpc} lá dentro e escolte-o em segurança até ${outraVila.nome} (${dest.distTiles} tiles · ${dest.xpDistancia} XP).`;
       return {
         outraVilaGerada: dest.foiGerada ? outraVila : undefined,
         scanBiomas: scan,
@@ -1954,7 +1974,7 @@ export function gerarMissaoEventoParaDia(
           nivel: 3,
           tipo,
           titulo: 'O Último Sobrevivente',
-          historia: `Um explorador ficou preso nas profundezas da caverna marcada! Resgate ${nomeNpc} lá dentro e escolte-o em segurança até ${outraVila.nome} (${dest.distTiles} tiles · ${dest.xpDistancia} XP).`,
+          historia: historiaLocal,
           pedidoResumo: `Resgate ${nomeNpc} e leve-o até ${outraVila.nome} (${dest.distTiles} tiles)`,
           recompensaMoedas: 168,
           xpRecompensa: dest.xpDistancia,
@@ -1963,19 +1983,19 @@ export function gerarMissaoEventoParaDia(
           progresso: 0,
           alvo: 1,
           nomeOutraVila: outraVila.nome,
-          localEspecialId: cav.id,
+          localEspecialId: localId,
           escolta: {
             npcNome: nomeNpc,
             estado: 'esperando',
-            mundoX: cav.mundoX,
-            mundoZ: cav.mundoZ,
+            mundoX: destino.mundoX,
+            mundoZ: destino.mundoZ,
             vida: 85,
             vidaMax: 85,
             destinoVilaNome: outraVila.nome,
             destinoX: outraVila.mundoX,
             destinoZ: outraVila.mundoZ,
           },
-          areaMapa: { mundoX: cav.mundoX, mundoZ: cav.mundoZ, raio: 16, tipoVisual: 'escolta', rotulo: nomeNpc },
+          areaMapa: { mundoX: destino.mundoX, mundoZ: destino.mundoZ, raio: 16, tipoVisual: 'escolta', rotulo: nomeNpc },
         },
       };
     }
