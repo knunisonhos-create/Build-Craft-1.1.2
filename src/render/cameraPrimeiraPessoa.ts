@@ -29,6 +29,7 @@ import { clamp } from '../gen/ruido';
 import {
   CUSTO_ENERGIA_CORRER_SEG,
   DURACAO_IMUNIDADE_ESQUIVA_SEG,
+  ENERGIA_MAX_CAVALO,
   ENERGIA_MIN_RETOMAR_CORRIDA,
   PAUSA_EXAUSTAO_CORRIDA_SEG,
   PAUSA_RECUPERACAO_ATAQUE_SEG,
@@ -37,6 +38,8 @@ import {
   VEL_MOV_MUITO_LENTO,
   VEL_MOV_NORMAL,
   atualizarRegenEnergia,
+  avancarDirecaoCavaloMontado,
+  avancarEnergiaCavalo,
   avancarTimerImunidade,
   avaliarMovimentoEnergiaTerreno,
   calcularLookAtEsquiva,
@@ -170,6 +173,7 @@ export interface CallbacksPrimeiraPessoa {
     dirFrenteZ: number,
   ) => InfoEscadaParede | null;
   onEnergiaChange?: (energia: number) => void;
+  onEnergiaCavaloChange?: (energia: number) => void;
   onBotaoDireito?: () => void;
   onCliqueEsquerdoEspecial?: (clientX: number, clientY: number, usarCentro: boolean) => boolean;
   onBotaoEsquerdoSolto?: () => void;
@@ -241,6 +245,10 @@ export class ControladorPrimeiraPessoa {
   private multiplicadorSubirEncostas = 1;
   private multiplicadorCustoNado = 1;
   private modoMontaria = false;
+  private cavaloYaw = 0;
+  private energiaCavalo = ENERGIA_MAX_CAVALO;
+  private ultimaEnergiaCavaloEmitida = ENERGIA_MAX_CAVALO;
+  private movimentoCavaloCorrendo = false;
   private emPulo = false;
   private pausaRegenEnergiaSeg = 0;
   private exaustoCorrida = false;
@@ -582,6 +590,18 @@ export class ControladorPrimeiraPessoa {
     }
   }
 
+  private emitirEnergiaCavalo(forcar = false): void {
+    if (
+      forcar ||
+      Math.abs(this.energiaCavalo - this.ultimaEnergiaCavaloEmitida) >= 0.4 ||
+      (this.energiaCavalo <= 0 && this.ultimaEnergiaCavaloEmitida > 0) ||
+      (this.energiaCavalo >= 99.9 && this.ultimaEnergiaCavaloEmitida < 100)
+    ) {
+      this.ultimaEnergiaCavaloEmitida = this.energiaCavalo;
+      this.callbacks.onEnergiaCavaloChange?.(this.energiaCavalo);
+    }
+  }
+
   private emitirImunidadeEsquiva(forcar = false): void {
     if (
       forcar ||
@@ -649,6 +669,7 @@ export class ControladorPrimeiraPessoa {
     if (yawOpcional !== undefined) {
       this.yaw = yawOpcional;
       this.yawInicial = yawOpcional;
+      this.cavaloYaw = yawOpcional;
     }
     if (pitchOpcional !== undefined) {
       this.pitch = clamp(pitchOpcional, -PITCH_FP_MAX, PITCH_FP_MAX);
@@ -1103,8 +1124,12 @@ export class ControladorPrimeiraPessoa {
   }
 
   definirModoMontaria(ativo: boolean): void {
+    const mudouParaAtivo = ativo && !this.modoMontaria;
     this.modoMontaria = ativo;
     if (ativo) {
+      if (mudouParaAtivo) {
+        this.cavaloYaw = this.yaw;
+      }
       this.subindoEscada = false;
       this.escadaAtiva = null;
       this.escadaAlinhandoTopo = false;
@@ -1112,7 +1137,64 @@ export class ControladorPrimeiraPessoa {
       this.escPitchOffset = 0;
       this.escRollOffset = 0;
       this.escadaPitchOffset = 0;
+      this.dashAtivo = false;
+    } else {
+      this.movimentoCavaloCorrendo = false;
     }
+  }
+
+  iniciarMontaria(cavaloMundoYaw: number, energiaInicial: number, manterCameraYaw = false): void {
+    const cavYawCam = cavaloMundoYaw + Math.PI;
+    this.cavaloYaw = cavYawCam;
+    if (!manterCameraYaw) {
+      this.yaw = cavYawCam;
+    }
+    this.energiaCavalo = clamp(energiaInicial, 0, ENERGIA_MAX_CAVALO);
+    this.modoMontaria = true;
+    this.subindoEscada = false;
+    this.escadaAtiva = null;
+    this.escadaAlinhandoTopo = false;
+    this.escalando = false;
+    this.escPitchOffset = 0;
+    this.escRollOffset = 0;
+    this.escadaPitchOffset = 0;
+    this.dashAtivo = false;
+    this.movimentoCavaloCorrendo = false;
+    this.emitirEnergiaCavalo(true);
+    this.aplicarOrientacao();
+  }
+
+  restaurarCavaloMontado(energiaInicial: number): void {
+    this.cavaloYaw = this.yaw;
+    this.energiaCavalo = clamp(energiaInicial, 0, ENERGIA_MAX_CAVALO);
+    this.modoMontaria = true;
+    this.dashAtivo = false;
+    this.movimentoCavaloCorrendo = false;
+    this.emitirEnergiaCavalo(true);
+  }
+
+  estaEmMontaria(): boolean {
+    return this.modoMontaria;
+  }
+
+  obterCavaloYaw(): number {
+    return this.cavaloYaw;
+  }
+
+  obterEnergiaCavalo(): number {
+    return this.energiaCavalo;
+  }
+
+  obterVelocidadeVertical(): number {
+    return this.velY;
+  }
+
+  estaCorrendoMontaria(): boolean {
+    return this.movimentoCavaloCorrendo;
+  }
+
+  estaEmMovimentoMontaria(): boolean {
+    return this.modoMontaria && this.emMovimentoAtual;
   }
 
   adicionarEnergia(delta: number): void {
@@ -1319,15 +1401,38 @@ export class ControladorPrimeiraPessoa {
       return;
     }
 
+    const teclaFrente = this.teclas.has('KeyW') || this.teclas.has('ArrowUp');
+    const teclaTras = this.teclas.has('KeyS') || this.teclas.has('ArrowDown');
+    const teclaDireita = this.teclas.has('KeyD') || this.teclas.has('ArrowRight');
+    const teclaEsquerda = this.teclas.has('KeyA') || this.teclas.has('ArrowLeft');
+
     let fwd = 0;
     let strafe = 0;
-    if (this.teclas.has('KeyW') || this.teclas.has('ArrowUp')) fwd += 1;
-    if (this.teclas.has('KeyS') || this.teclas.has('ArrowDown')) fwd -= 1;
-    if (this.teclas.has('KeyD') || this.teclas.has('ArrowRight')) strafe += 1;
-    if (this.teclas.has('KeyA') || this.teclas.has('ArrowLeft')) strafe -= 1;
+    let tentandoMover = false;
+    if (this.modoMontaria) {
+      const dirCav = avancarDirecaoCavaloMontado({
+        cavaloYaw: this.cavaloYaw,
+        cameraYaw: this.yaw,
+        teclaFrente,
+        teclaTras,
+        teclaEsquerda,
+        teclaDireita,
+        dt: dtLim,
+      });
+      this.cavaloYaw = dirCav.cavaloYaw;
+      this.yaw = dirCav.cameraYaw;
+      fwd = dirCav.fwd;
+      strafe = 0;
+      tentandoMover = dirCav.tentandoDeslocar;
+    } else {
+      if (teclaFrente) fwd += 1;
+      if (teclaTras) fwd -= 1;
+      if (teclaDireita) strafe += 1;
+      if (teclaEsquerda) strafe -= 1;
+      tentandoMover = fwd !== 0 || strafe !== 0;
+    }
     const querPular = this.teclas.has('Space');
     const querCorrer = this.teclas.has('ShiftLeft') || this.teclas.has('ShiftRight');
-    const tentandoMover = fwd !== 0 || strafe !== 0;
 
     // 0. Entrada e movimentação vertical na escada de madeira amarrada fixada na parede (bloqueada em montaria)
     if (
@@ -1532,8 +1637,25 @@ export class ControladorPrimeiraPessoa {
       modoMontaria: this.modoMontaria,
     });
     let gastandoEnergia = mov.gastandoEnergia;
-    const correndo = mov.correndo;
-    const velBase = mov.vel * this.multiplicadorVelocidade;
+    let correndo = mov.correndo;
+    let velBase = mov.vel * this.multiplicadorVelocidade;
+    if (this.modoMontaria && !this.voando) {
+      const movCav = avancarEnergiaCavalo({
+        energiaCavalo: this.energiaCavalo,
+        tentandoDeslocar: tentandoMover,
+        querCorrer,
+        emInclinacao4,
+        naAgua,
+        dt: dtLim,
+      });
+      this.energiaCavalo = movCav.energiaCavalo;
+      this.movimentoCavaloCorrendo = movCav.correndo;
+      correndo = movCav.correndo;
+      velBase = movCav.velCavalo * this.multiplicadorVelocidade;
+      this.emitirEnergiaCavalo();
+    } else {
+      this.movimentoCavaloCorrendo = false;
+    }
     const vel = this.voando ? velBase * 4 : velBase;
     if (this.energiaInfinita || this.modoVooPermitido) {
       this.energia = this.energiaMax;
@@ -1605,6 +1727,7 @@ export class ControladorPrimeiraPessoa {
       !this.noChao && !this.voando && this.emPulo && !naAgua
         ? vel * this.multiplicadorDistanciaPulo
         : vel;
+    const yawMovimento = this.modoMontaria ? this.cavaloYaw : this.yaw;
     if (this.dashAtivo) {
       this.dashTimer -= dtLim;
       const frac = Math.max(0, this.dashTimer / this.dashDuracao);
@@ -1637,8 +1760,8 @@ export class ControladorPrimeiraPessoa {
         const mag = Math.hypot(fwd, strafe);
         const nf = fwd / mag;
         const ns = strafe / mag;
-        _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-        _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+        _frente.set(-Math.sin(yawMovimento), 0, -Math.cos(yawMovimento));
+        _direita.set(Math.cos(yawMovimento), 0, -Math.sin(yawMovimento));
         const velGeloMax = velHoriz * 1.18;
         desX = (_frente.x * nf + _direita.x * ns) * velGeloMax;
         desZ = (_frente.z * nf + _direita.z * ns) * velGeloMax;
@@ -1677,8 +1800,8 @@ export class ControladorPrimeiraPessoa {
         const mag = Math.hypot(fwd, strafe);
         const nf = fwd / mag;
         const ns = strafe / mag;
-        _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-        _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
+        _frente.set(-Math.sin(yawMovimento), 0, -Math.cos(yawMovimento));
+        _direita.set(Math.cos(yawMovimento), 0, -Math.sin(yawMovimento));
         const gripAr = 1 - Math.exp(-1.5 * dtLim);
         this.velGeloX += ((_frente.x * nf + _direita.x * ns) * velHoriz - this.velGeloX) * gripAr;
         this.velGeloZ += ((_frente.z * nf + _direita.z * ns) * velHoriz - this.velGeloZ) * gripAr;
@@ -1689,12 +1812,13 @@ export class ControladorPrimeiraPessoa {
       this.velGeloX = 0;
       this.velGeloZ = 0;
       const mag = Math.hypot(fwd, strafe);
-      fwd /= mag;
-      strafe /= mag;
-      _frente.set(-Math.sin(this.yaw), 0, -Math.cos(this.yaw));
-      _direita.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw));
-      moveX = (_frente.x * fwd + _direita.x * strafe) * velHoriz * dtLim;
-      moveZ = (_frente.z * fwd + _direita.z * strafe) * velHoriz * dtLim;
+      const nf = fwd / mag;
+      const ns = strafe / mag;
+      _frente.set(-Math.sin(yawMovimento), 0, -Math.cos(yawMovimento));
+      _direita.set(Math.cos(yawMovimento), 0, -Math.sin(yawMovimento));
+      const fatorFrente = this.modoMontaria ? Math.abs(fwd) : 1;
+      moveX = (_frente.x * nf + _direita.x * ns) * velHoriz * fatorFrente * dtLim;
+      moveZ = (_frente.z * nf + _direita.z * ns) * velHoriz * fatorFrente * dtLim;
     } else if (emInclinacao4 && this.noChao) {
       this.velGeloX = 0;
       this.velGeloZ = 0;
@@ -2006,7 +2130,12 @@ export class ControladorPrimeiraPessoa {
         : (1 - this.pesoAgua) * (this.noChao ? 1 : 0) * this.pesoMovimento * Math.sin(this.fasePasso) * 0.044;
     const bobAgua = this.voando ? 0 : this.pesoAgua * Math.sin(this.tempoAcum * 2.8) * 0.035;
 
-    const alturaAlvoOlho = this.footY + OLHO_ALTURA;
+    const extraMontariaOlho = this.modoMontaria && !this.voando ? 0.30 : 0;
+    const alturaBrutaOlho = this.footY + OLHO_ALTURA + extraMontariaOlho;
+    const alturaAlvoOlho =
+      !this.voando && dentroCavNova && cavNovaFrame && !cavNovaFrame.ehAcessoExterior
+        ? Math.min(alturaBrutaOlho, Math.max(this.footY + OLHO_ALTURA, cavNovaFrame.tetoY - 0.25))
+        : alturaBrutaOlho;
     const eyeLambda = this.voando ? 24 : 16;
     this.eyeYAtual = desabilitarDamping
       ? alturaAlvoOlho
@@ -2047,7 +2176,7 @@ export class ControladorPrimeiraPessoa {
     ) {
       e.preventDefault();
     }
-    if (!e.repeat && (e.code === 'KeyA' || e.code === 'KeyD')) {
+    if (!e.repeat && !this.modoMontaria && (e.code === 'KeyA' || e.code === 'KeyD')) {
       const alvo = this.callbacks.onObterAlvoCombate?.() ?? null;
       const toque = registrarToqueEsquiva(this.duploToqueEsquiva, e.code, performance.now());
       this.duploToqueEsquiva = toque.proximo;

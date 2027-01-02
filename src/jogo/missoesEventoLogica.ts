@@ -2421,11 +2421,19 @@ export function registrarEntregaMensagemOutraVilaMissao(estado: EstadoMissoesEve
 export function iniciarEscoltaMissao(estado: EstadoMissoesEvento): EstadoMissoesEvento {
   if (estado.status !== 'ativa' || !estado.missao?.escolta) return estado;
   if (estado.missao.escolta.estado !== 'esperando') return estado;
+  const esc = estado.missao.escolta;
   return {
     ...estado,
     missao: {
       ...estado.missao,
-      escolta: { ...estado.missao.escolta, estado: 'seguindo' },
+      escolta: { ...esc, estado: 'seguindo' },
+      areaMapa: {
+        mundoX: esc.destinoX,
+        mundoZ: esc.destinoZ,
+        raio: 16,
+        tipoVisual: 'escolta',
+        rotulo: `Escoltar ${esc.npcNome} -> ${esc.destinoVilaNome}`,
+      },
     },
   };
 }

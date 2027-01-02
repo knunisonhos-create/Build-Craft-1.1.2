@@ -86,9 +86,12 @@ import {
 } from './jogo/gaiolaLogica';
 import {
   DIAS_MACA_PARA_DOMAR,
+  RECARGA_MACA_CAVALO_PCT,
   alimentarCavaloComMaca,
   colocarSelaNoCavalo,
   encontrarMacaDisponivelParaCavalo,
+  obterEnergiaCavalo,
+  recarregarEnergiaCavaloComMaca,
   retirarSelaDoCavalo,
   type EstadoCavaloDados,
 } from './jogo/cavaloDomacaoLogica';
@@ -335,10 +338,12 @@ import {
 } from './jogo/plantacaoVilaLogica';
 import {
   aceitarMissaoEvento,
+  atualizarPosicaoEscoltaMissao,
   criarEstadoMissoesInicial,
   desistirMissaoEvento,
   deveMostrarExclamacaoNpc,
   garantirAreaMissaoColeta,
+  iniciarEscoltaMissao,
   pularTutorialMissaoEvento,
   registrarAbateCriaturaMissao,
   registrarBauRuinaMissao,
@@ -1067,6 +1072,7 @@ export default function App() {
   const [cicloAutomatico, setCicloAutomatico] = useState(true);
   const [audioMudo, setAudioMudo] = useState(() => obterConfigAudio().mudo);
   const [energiaFP, setEnergiaFP] = useState(100);
+  const [energiaCavaloFP, setEnergiaCavaloFP] = useState(100);
   const [modoVooAtivo, setModoVooAtivo] = useState(false);
   const [tensaoArco, setTensaoArco] = useState(0);
   const [esquivaAtivaSeg, setEsquivaAtivaSeg] = useState(0);
@@ -1885,14 +1891,61 @@ export default function App() {
   useEffect(() => { missoesEventoRef.current = missoesEvento; }, [missoesEvento]);
   useEffect(() => { progressoVilasRef.current = progressoVilas; }, [progressoVilas]);
 
-  // Sincroniza '!' amarelo de cada vila, área laranja, item perdido, segunda vila, casas extras e ajudantes
+  // Sincroniza '!' amarelo de cada vila, área laranja, item perdido, segunda vila, escoltas, casas extras e ajudantes
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
+    const escoltasAtivas: Array<{
+      vilaId: string;
+      missaoId: string;
+      localEspecialId?: string;
+      nome: string;
+      estado: 'esperando' | 'seguindo';
+      mundoX: number;
+      mundoZ: number;
+      vida: number;
+      vidaMax: number;
+      destinoX: number;
+      destinoZ: number;
+      destinoNome: string;
+    }> = [];
+    const escVistas = new Set<string>();
+    let missaoEscoltaSeguindo: EstadoMissoesEvento | null = null;
+    const registrarEscoltaSeAtiva = (vilaId: string, est: EstadoMissoesEvento | null | undefined) => {
+      if (!est || est.status !== 'ativa' || !est.missao?.escolta) return;
+      const esc = est.missao.escolta;
+      if (esc.estado !== 'esperando' && esc.estado !== 'seguindo') return;
+      if (escVistas.has(est.missao.id)) return;
+      escVistas.add(est.missao.id);
+      if (esc.estado === 'seguindo' && !missaoEscoltaSeguindo) {
+        missaoEscoltaSeguindo = est;
+      }
+      escoltasAtivas.push({
+        vilaId,
+        missaoId: est.missao.id,
+        localEspecialId: est.missao.localEspecialId,
+        nome: esc.npcNome,
+        estado: esc.estado,
+        mundoX: esc.mundoX,
+        mundoZ: esc.mundoZ,
+        vida: esc.vida,
+        vidaMax: esc.vidaMax,
+        destinoX: esc.destinoX,
+        destinoZ: esc.destinoZ,
+        destinoNome: esc.destinoVilaNome,
+      });
+    };
+    registrarEscoltaSeAtiva('principal', missoesEvento);
+    for (const [vilaId, pv] of Object.entries(progressoVilas)) {
+      registrarEscoltaSeAtiva(vilaId, pv.missao);
+    }
+    engine.sincronizarEscoltasAtivas(escoltasAtivas);
+
     const missaoParaSincronizar =
-      missoesEvento?.status === 'ativa'
+      missaoEscoltaSeguindo ??
+      (missoesEvento?.status === 'ativa'
         ? missoesEvento
-        : (Object.values(progressoVilas).find((pv) => pv.missao.status === 'ativa')?.missao ?? missoesEvento);
+        : (Object.values(progressoVilas).find((pv) => pv.missao.status === 'ativa')?.missao ?? missoesEvento));
     if (missoesEvento) {
       engine.definirExclamacaoMissaoVila(
         'principal',
@@ -3091,6 +3144,127 @@ export default function App() {
           setVilaDialogoId(idAlvo);
           tocarSfxUi('menu_open');
           setDialogoMissaoAberto(true);
+        },
+        onIniciarEscoltaMissao: ({ vilaId, missaoId }) => {
+          const pvMap = progressoVilasRef.current;
+          const alvoVilaId =
+            Object.entries(pvMap).find(([, pv]) => pv.missao.missao?.id === missaoId)?.[0] ??
+            (vilaId || 'principal');
+          let escoltaIniciada: { npcNome: string; destinoVilaNome: string } | null = null;
+          if (
+            alvoVilaId === 'principal' &&
+            missoesEventoRef.current?.missao?.id === missaoId &&
+            missoesEventoRef.current.missao.escolta
+          ) {
+            const prox = iniciarEscoltaMissao(missoesEventoRef.current);
+            if (prox !== missoesEventoRef.current && prox.missao?.escolta) {
+              escoltaIniciada = prox.missao.escolta;
+              missoesEventoRef.current = prox;
+              setMissoesEvento(prox);
+            }
+          }
+          const progV = pvMap[alvoVilaId];
+          if (progV && progV.missao.missao?.id === missaoId && progV.missao.missao.escolta) {
+            const prox = iniciarEscoltaMissao(progV.missao);
+            if (prox !== progV.missao && prox.missao?.escolta) {
+              escoltaIniciada = prox.missao.escolta;
+              const proxMap = { ...pvMap, [alvoVilaId]: { ...progV, missao: prox } };
+              progressoVilasRef.current = proxMap;
+              setProgressoVilas(proxMap);
+              if (alvoVilaId === 'principal') {
+                missoesEventoRef.current = prox;
+                setMissoesEvento(prox);
+              }
+            }
+          }
+          if (escoltaIniciada) {
+            tocarSfxUi('confirm');
+            mostrarAvisoHud(
+              `${escoltaIniciada.npcNome} está seguindo você! Escolte até ${escoltaIniciada.destinoVilaNome}.`,
+            );
+          }
+        },
+        onAtualizarEscoltaMissao: ({ vilaId, missaoId, mundoX, mundoZ, vida: vidaNpc }) => {
+          const pvMap = progressoVilasRef.current;
+          const alvoVilaId =
+            Object.entries(pvMap).find(([, pv]) => pv.missao.missao?.id === missaoId)?.[0] ??
+            (vilaId || 'principal');
+          const precisaCommitEstado = (ant: EstadoMissoesEvento, prox: EstadoMissoesEvento): boolean => {
+            if (ant === prox) return false;
+            if (ant.status !== prox.status) return true;
+            const eAnt = ant.missao?.escolta;
+            const eProx = prox.missao?.escolta;
+            if (!eAnt || !eProx) return true;
+            if (eAnt.estado !== eProx.estado) return true;
+            if (Math.round(eAnt.vida) !== Math.round(eProx.vida)) return true;
+            return Math.hypot(eProx.mundoX - eAnt.mundoX, eProx.mundoZ - eAnt.mundoZ) >= 2.0;
+          };
+
+          let notifStatus: { tipo: 'entregue' | 'caido'; nome: string; destino: string } | null = null;
+
+          if (
+            alvoVilaId === 'principal' &&
+            missoesEventoRef.current?.missao?.id === missaoId &&
+            missoesEventoRef.current.missao.escolta
+          ) {
+            const ant = missoesEventoRef.current;
+            const prox = atualizarPosicaoEscoltaMissao(ant, mundoX, mundoZ, vidaNpc);
+            if (precisaCommitEstado(ant, prox)) {
+              missoesEventoRef.current = prox;
+              setMissoesEvento(prox);
+              if (prox.status === 'pronta_entrega' && ant.status !== 'pronta_entrega' && prox.missao?.escolta) {
+                notifStatus = {
+                  tipo: 'entregue',
+                  nome: prox.missao.escolta.npcNome,
+                  destino: prox.missao.escolta.destinoVilaNome,
+                };
+              } else if (prox.status === 'falhou_dia' && ant.status !== 'falhou_dia' && prox.missao?.escolta) {
+                notifStatus = {
+                  tipo: 'caido',
+                  nome: prox.missao.escolta.npcNome,
+                  destino: prox.missao.escolta.destinoVilaNome,
+                };
+              }
+            }
+          }
+
+          const progV = pvMap[alvoVilaId];
+          if (progV && progV.missao.missao?.id === missaoId && progV.missao.missao.escolta) {
+            const ant = progV.missao;
+            const prox = atualizarPosicaoEscoltaMissao(ant, mundoX, mundoZ, vidaNpc);
+            if (precisaCommitEstado(ant, prox)) {
+              const proxMap = { ...pvMap, [alvoVilaId]: { ...progV, missao: prox } };
+              progressoVilasRef.current = proxMap;
+              setProgressoVilas(proxMap);
+              if (alvoVilaId === 'principal') {
+                missoesEventoRef.current = prox;
+                setMissoesEvento(prox);
+              }
+              if (prox.status === 'pronta_entrega' && ant.status !== 'pronta_entrega' && prox.missao?.escolta) {
+                notifStatus = {
+                  tipo: 'entregue',
+                  nome: prox.missao.escolta.npcNome,
+                  destino: prox.missao.escolta.destinoVilaNome,
+                };
+              } else if (prox.status === 'falhou_dia' && ant.status !== 'falhou_dia' && prox.missao?.escolta) {
+                notifStatus = {
+                  tipo: 'caido',
+                  nome: prox.missao.escolta.npcNome,
+                  destino: prox.missao.escolta.destinoVilaNome,
+                };
+              }
+            }
+          }
+
+          if (notifStatus?.tipo === 'entregue') {
+            tocarSfxUi('confirm');
+            mostrarAvisoHud(
+              `${notifStatus.nome} chegou em segurança em ${notifStatus.destino}! Volte ao aldeão da vila para receber sua recompensa.`,
+            );
+          } else if (notifStatus?.tipo === 'caido') {
+            tocarSfxUi('denied');
+            mostrarAvisoHud(`${notifStatus.nome} caiu em combate! A missão de escolta falhou.`);
+          }
         },
         onInteragirNpcOutraVila: () => {
           if (engineRef.current?.estaVilaEmSacrificio('outra')) {
@@ -4356,6 +4530,12 @@ export default function App() {
       }),
       onPointerLockChange: () => {},
       onEnergiaChange: (energia) => setEnergiaFP(energia),
+      onEnergiaCavaloChange: (energia) => {
+        setEnergiaCavaloFP(energia);
+        if (cavaloMontadoRef.current) {
+          cavaloMontadoRef.current = { ...cavaloMontadoRef.current, energia };
+        }
+      },
     });
 
     const agendarAberturaJogo = (idReqInicio: number) => {
@@ -4557,6 +4737,7 @@ export default function App() {
         const cavMontadoLoad = s.cavaloMontado && s.cavaloMontado.selado ? s.cavaloMontado : null;
         cavaloMontadoRef.current = cavMontadoLoad;
         setCavaloMontado(cavMontadoLoad);
+        setEnergiaCavaloFP(obterEnergiaCavalo(cavMontadoLoad));
         setEstadoMagia((e) => ({
           ...e,
           modoMontaria: Boolean(cavMontadoLoad),
@@ -4591,6 +4772,7 @@ export default function App() {
         engine.prepararVilaPrincipalDoSave(s.vilaPrincipal);
         engine.definirModoJogo(true);
         engine.sincronizarPosicaoMundo(posMundoSaveX, posMundoSaveZ, s.yaw);
+        engine.restaurarCavaloMontadoFP(cavMontadoLoad);
         setEstadoFogueira(engine.obterEstadoFogueira());
         fogueirasAcesasMapRef.current.clear();
         setVersaoEstacoesVila((v) => v + 1);
@@ -7669,6 +7851,8 @@ export default function App() {
             maxEnergia={atributos.estaminaMax}
             fome={inventario.fome}
             sono={inventario.sono}
+            montadoCavalo={estadoMagia.modoMontaria || cavaloMontado !== null}
+            energiaCavalo={energiaCavaloFP}
           />
           <BarraAcoes
             inventario={inventario}
@@ -7807,6 +7991,10 @@ export default function App() {
                 {alvoMira.tipo === 'loja_vila' && 'Clique esquerdo: Abrir Loja da Vila'}
                 {alvoMira.tipo === 'vendedor_cidade' && `Clique esquerdo: Loja de ${alvoMira.cidadeNome}`}
                 {alvoMira.tipo === 'npc_missao_evento' && 'Clique esquerdo: Falar com Aldeão (Missão da Vila)'}
+                {alvoMira.tipo === 'npc_escolta_missao' &&
+                  (alvoMira.estado === 'esperando'
+                    ? `Clique esquerdo: Resgatar ${alvoMira.nome}`
+                    : `${alvoMira.nome} (${alvoMira.vida}/${alvoMira.vidaMax} HP) · Escolte até ${alvoMira.destinoNome}`)}
                 {alvoMira.tipo === 'npc_outra_vila' && 'Clique esquerdo: Falar com Aldeão da Vila Vizinha'}
                 {alvoMira.tipo === 'npc_ajudante' && 'Clique esquerdo: Falar com Ajudante da Vila'}
                 {alvoMira.tipo === 'npc_agricultor' && 'Clique esquerdo: Falar com Agricultor (trocar plantação)'}
@@ -9327,6 +9515,8 @@ export default function App() {
               cavaloAberto.ultimoDiaAlimentadoMaca >= diaAtualCavalo;
             const domadoEfetivo =
               cavaloAberto.domado || cavaloAberto.diasAlimentadoMaca >= DIAS_MACA_PARA_DOMAR;
+            const energiaCav = obterEnergiaCavalo(cavaloAberto);
+            const energiaCavPct = Math.round(energiaCav);
             return (
               <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/45 px-4">
                 <div className="w-full max-w-xs rounded-xl border border-amber-300/45 bg-[#0e161e]/95 p-5 text-center shadow-2xl">
@@ -9353,6 +9543,31 @@ export default function App() {
                         />
                       </div>
                     )}
+                    {domadoEfetivo && (
+                      <div className="mt-1 space-y-1 rounded-lg border border-amber-300/20 bg-white/5 px-2.5 py-2">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-amber-200">
+                          <span>Energia / Fome</span>
+                          <span className="tabular-nums">{energiaCavPct}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              energiaCavPct <= 15
+                                ? 'bg-red-500'
+                                : energiaCavPct <= 40
+                                  ? 'bg-amber-400'
+                                  : 'bg-amber-500'
+                            }`}
+                            style={{ width: `${energiaCav}%` }}
+                          />
+                        </div>
+                        <p className="text-[10px] text-slate-400">
+                          {macaDisp
+                            ? `Maçã silvestre recarrega +${RECARGA_MACA_CAVALO_PCT}% da energia do cavalo.`
+                            : 'Sem Maçã silvestre na mochila ou barra.'}
+                        </p>
+                      </div>
+                    )}
                     {!domadoEfetivo && (
                       <p className="text-[10px] text-slate-400">
                         {!cavaloAberto.amarrado
@@ -9373,7 +9588,7 @@ export default function App() {
                     )}
                     {cavaloAberto.selado && (
                       <p className="text-[10px] text-slate-400">
-                        Montado: corre sem gastar energia, mas não sobe escadas em barrancos.
+                        W anda para frente, A/D viram o cavalo e o mouse move apenas a câmera.
                       </p>
                     )}
                   </div>
@@ -9403,6 +9618,32 @@ export default function App() {
                         className="w-full rounded-lg border border-[#f4c668]/60 bg-[#f4c668]/20 px-4 py-2 text-xs font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/30"
                       >
                         Alimentar com Maçã silvestre
+                      </button>
+                    )}
+
+                    {domadoEfetivo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const res = recarregarEnergiaCavaloComMaca(
+                            cavaloAberto,
+                            inventarioRef.current,
+                          );
+                          if (!res.ok) {
+                            tocarSfxUi('denied');
+                            mostrarAvisoHud(res.mensagem);
+                            return;
+                          }
+                          inventarioRef.current = res.inv;
+                          setInventario(res.inv);
+                          engineRef.current?.atualizarEstadoCavalo(res.cavalo);
+                          setCavaloAberto(res.cavalo);
+                          tocarSfxUi('gather');
+                          mostrarAvisoHud(res.mensagem);
+                        }}
+                        className="w-full rounded-lg border border-[#f4c668]/60 bg-[#f4c668]/20 px-4 py-2 text-xs font-semibold text-[#f4c668] transition hover:bg-[#f4c668]/30"
+                      >
+                        {`Dar Maçã silvestre (+${RECARGA_MACA_CAVALO_PCT}% Energia)`}
                       </button>
                     )}
 
@@ -9444,6 +9685,7 @@ export default function App() {
                           }
                           cavaloMontadoRef.current = montado;
                           setCavaloMontado(montado);
+                          setEnergiaCavaloFP(obterEnergiaCavalo(montado));
                           setEstadoMagia((e) => ({ ...e, modoMontaria: true, modoBarco: false }));
                           setCavaloAberto(null);
                           tocarSfxUi('equip');
@@ -9681,19 +9923,27 @@ export default function App() {
 
           {(() => {
             const missaoMapaAtiva = (() => {
+              const lista: Array<{ vilaId: string; estado: EstadoMissoesEvento }> = [];
               if (
                 missoesEvento &&
                 missoesEvento.missao &&
                 (missoesEvento.status === 'ativa' || missoesEvento.status === 'pronta_entrega')
               ) {
-                return { vilaId: 'principal', estado: missoesEvento };
+                lista.push({ vilaId: 'principal', estado: missoesEvento });
               }
-              const entrada = Object.entries(progressoVilas).find(
-                ([, pv]) =>
+              for (const [vilaId, pv] of Object.entries(progressoVilas)) {
+                if (
                   pv.missao.missao &&
-                  (pv.missao.status === 'ativa' || pv.missao.status === 'pronta_entrega'),
+                  (pv.missao.status === 'ativa' || pv.missao.status === 'pronta_entrega')
+                ) {
+                  lista.push({ vilaId, estado: pv.missao });
+                }
+              }
+              return (
+                lista.find((item) => item.estado.missao?.escolta?.estado === 'seguindo') ??
+                lista[0] ??
+                null
               );
-              return entrada ? { vilaId: entrada[0], estado: entrada[1].missao } : null;
             })();
             return (
               <MapaExpandido

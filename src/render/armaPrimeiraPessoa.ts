@@ -21,6 +21,7 @@ type ModeloArma =
   | 'adaga'
   | 'espada'
   | 'machado_pedra'
+  | 'machado_cobre'
   | 'pa_madeira'
   | 'pederneira_pedra'
   | 'martelo_pedra'
@@ -102,9 +103,10 @@ function resolverModelo(itemId: TipoItemId | null): ModeloArma {
     case 'espada_ferro':
       return 'espada';
     case 'machado_pedra':
-    case 'machado_cobre':
     case 'machado_ferro':
       return 'machado_pedra';
+    case 'machado_cobre':
+      return 'machado_cobre';
     case 'pa_madeira':
       return 'pa_madeira';
     case 'pederneira_pedra':
@@ -345,6 +347,7 @@ export class ArmaPrimeiraPessoa {
     const adaga = this.criarAdaga();
     const espada = this.criarEspada();
     const machado = this.criarMachadoPedra();
+    const machadoCobre = this.criarMachadoCobre();
     const paMadeira = this.criarPaMadeira();
     const pederneira = this.criarPederneiraPedra();
     const marteloPedra = this.criarMartelo(false);
@@ -363,6 +366,7 @@ export class ArmaPrimeiraPessoa {
       adaga,
       espada,
       machado_pedra: machado,
+      machado_cobre: machadoCobre,
       pa_madeira: paMadeira,
       pederneira_pedra: pederneira,
       martelo_pedra: marteloPedra,
@@ -549,6 +553,70 @@ export class ArmaPrimeiraPessoa {
       const y = -0.14 + i * 0.02;
       this.bar(g, V(0, y, 0), V(0, y + 0.016, 0), 0.035, 0.035, this.matGrass);
     }
+    return g;
+  }
+
+  private criarMachadoCobre(): THREE.Group {
+    const g = new THREE.Group();
+    const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+
+    const texCobre = criarTextura32((x, y) => {
+      const n = (((x * 13 + y * 29) % 17) - 8) * 1.3;
+      return [212 + n, 114 + n * 0.7, 52 + n * 0.45];
+    }, 2);
+    const texCobreFio = criarTextura32((x, y) => {
+      const n = (((x * 7 + y * 19) % 13) - 6) * 1.1;
+      return [242 + n, 162 + n * 0.75, 96 + n * 0.5];
+    }, 2);
+    const texBronze = criarTextura32((x, y) => {
+      const n = (((x * 11 + y * 23) % 15) - 7) * 1.0;
+      return [142 + n, 82 + n * 0.7, 40 + n * 0.5];
+    }, 2);
+    this.texturas.push(texCobre, texCobreFio, texBronze);
+
+    const matCobre = new THREE.MeshPhongMaterial({
+      map: texCobre,
+      flatShading: true,
+      shininess: 38,
+      specular: 0xffcfa0,
+    });
+    const matCobreFio = new THREE.MeshPhongMaterial({
+      map: texCobreFio,
+      flatShading: true,
+      shininess: 56,
+      specular: 0xffe8c8,
+    });
+    const matBronze = new THREE.MeshPhongMaterial({
+      map: texBronze,
+      flatShading: true,
+      shininess: 22,
+      specular: 0xd9a86c,
+    });
+    this.materiais.push(matCobre, matCobreFio, matBronze);
+
+    // Cabo firme de madeira torneada com empunhadura em couro (sem amarra de capim)
+    this.bar(g, V(0, -0.18, 0), V(0, -0.145, 0), 0.036, 0.029, matBronze);
+    this.bar(g, V(0, -0.145, 0), V(0, 0.03, 0), 0.029, 0.026, this.matLeather);
+    this.bar(g, V(0, 0.03, 0), V(0.008, 0.34, 0), 0.026, 0.029, this.matWood);
+    this.bar(g, V(0.008, 0.34, 0), V(0, 0.56, 0), 0.029, 0.026, this.matWood);
+    this.bar(g, V(0, 0.555, 0), V(0, 0.59, 0), 0.031, 0.022, matBronze);
+
+    // Cabeça metálica forjada de cobre com olhal central, contrapeso traseiro e lâmina larga curva
+    const head = new THREE.Group();
+    head.position.set(0, 0.455, 0);
+    g.add(head);
+
+    // Olhal / encaixe metálico no topo do cabo
+    this.bar(head, V(0, -0.055, 0), V(0, 0.055, 0), 0.041, 0.041, matBronze).scale.x = 0.72;
+    // Pescoço e contrapeso traseiro (martelo de forja)
+    this.bar(head, V(0, 0, 0.095), V(0, 0, 0.02), 0.034, 0.046, matBronze).scale.x = 0.52;
+    this.bar(head, V(0, 0, 0.02), V(0, -0.006, -0.095), 0.048, 0.078, matCobre).scale.x = 0.42;
+    // Lâmina expandida de cobre e gume afiado brilhante à frente
+    this.bar(head, V(0, -0.006, -0.095), V(0, -0.015, -0.185), 0.078, 0.125, matCobre).scale.x = 0.28;
+    this.bar(head, V(0, -0.015, -0.185), V(0, -0.022, -0.228), 0.125, 0.072, matCobreFio).scale.x = 0.11;
+    // Pontas curvas superior e inferior reforçando a silhueta metálica de machado
+    this.bar(head, V(0, 0.052, -0.11), V(0, 0.102, -0.198), 0.024, 0.012, matCobre).scale.x = 0.25;
+    this.bar(head, V(0, -0.068, -0.115), V(0, -0.125, -0.205), 0.026, 0.012, matCobre).scale.x = 0.25;
     return g;
   }
 
@@ -1300,7 +1368,7 @@ export class ArmaPrimeiraPessoa {
         this.hold.position.x += keyInterp(p, [[0, 0], [0.3, 0.06], [0.48, -0.22], [0.62, -0.2], [1, 0]]);
         this.hold.position.y += keyInterp(p, [[0, 0], [0.3, 0.1], [0.48, -0.02], [0.62, -0.04], [1, 0]]);
       }
-    } else if (m === 'machado_pedra' || m === 'martelo_pedra' || m === 'martelo_ferro') {
+    } else if (m === 'machado_pedra' || m === 'machado_cobre' || m === 'martelo_pedra' || m === 'martelo_ferro') {
       this.tool.rotation.set(-0.3, 0.95, 0.22);
       const p = dtGolpe / 0.78;
       if (p >= 0 && p < 1) {

@@ -153,6 +153,7 @@ import {
 } from './tochaPrimeiraPessoa';
 import { EscudoPrimeiraPessoa, type TipoEscudoPrimeiraPessoa } from './escudoPrimeiraPessoa';
 import { MaoColetandoPrimeiraPessoa } from './maoColetando';
+import { CavaloPrimeiraPessoa } from './cavaloPrimeiraPessoa';
 import type { EstadoAjudanteVila } from '../jogo/vilaProgressoLogica';
 import {
   escolherVegetalSelvagemPorBioma,
@@ -260,6 +261,7 @@ import { CoberturaGrama, alturaCoberturaGramaTile } from './coberturaGrama';
 import { ColisaoProps3D } from './colisaoProps';
 import {
   atualizarPuxadaArco,
+  avaliarImpactoProjetilCaverna,
   cancelarPuxadaArco,
   decidirAcaoCliquePrincipal,
   estaEmCombateComInimigoProximo,
@@ -360,6 +362,7 @@ export interface CallbacksPrimeiraPessoaEngine {
   onObterInfoTerreno: (gx: number, gz: number) => InfoTerrenoFP;
   onPointerLockChange: (ativo: boolean) => void;
   onEnergiaChange?: (energia: number) => void;
+  onEnergiaCavaloChange?: (energia: number) => void;
 }
 
 export interface ViewportMinimap {
@@ -411,6 +414,16 @@ export type AlvoMiraFP =
   | { tipo: 'loja_vila' }
   | { tipo: 'vendedor_cidade'; cidadeId: string; cidadeNome: string }
   | { tipo: 'npc_missao_evento'; vilaId?: string }
+  | {
+      tipo: 'npc_escolta_missao';
+      vilaId: string;
+      missaoId: string;
+      nome: string;
+      estado: 'esperando' | 'seguindo';
+      vida: number;
+      vidaMax: number;
+      destinoNome: string;
+    }
   | { tipo: 'npc_outra_vila'; vilaId?: string }
   | { tipo: 'npc_ajudante'; vilaId: string; ajudanteId: string }
   | { tipo: 'npc_agricultor'; vilaId: string }
@@ -496,6 +509,14 @@ export interface CallbacksEngine {
   onInteragirLojaVila?: () => void;
   onInteragirLojaCidade?: (cidadeId: string, cidadeNome: string) => void;
   onInteragirNpcMissaoEvento?: (vilaId: string) => void;
+  onIniciarEscoltaMissao?: (evento: { vilaId: string; missaoId: string }) => void;
+  onAtualizarEscoltaMissao?: (evento: {
+    vilaId: string;
+    missaoId: string;
+    mundoX: number;
+    mundoZ: number;
+    vida: number;
+  }) => void;
   onInteragirNpcOutraVila?: () => void;
   onInteragirNpcAjudante?: (vilaId: string, ajudanteId: string) => void;
   onInteragirNpcAgricultor?: (vilaId: string) => void;
@@ -1055,6 +1076,21 @@ export class EngineIlha {
     buffChefe?: { nomeProprio: string; multVida: number; multDano: number; multEscala: number };
     acompanhante?: { tipo: TipoCriatura; qtd: number };
   } | null = null;
+  private escoltasMissaoPendentes: Array<{
+    vilaId: string;
+    missaoId: string;
+    localEspecialId?: string;
+    nome: string;
+    estado: 'esperando' | 'seguindo';
+    mundoX: number;
+    mundoZ: number;
+    vida: number;
+    vidaMax: number;
+    destinoX: number;
+    destinoZ: number;
+    destinoNome: string;
+  }> = [];
+  private ultimoSyncEscoltaMs = 0;
   private readonly acampamento = new AcampamentoInicial();
   private readonly construcao = new SistemaConstrucao();
   private readonly fornos = new GerenciadorFornos();
@@ -1097,6 +1133,8 @@ export class EngineIlha {
   private escudoMaoEsquerdaAtivo = false;
   /** Mão direita articulada para coleta de itens no chão e colheita de vegetais. */
   private maoColetandoFP: MaoColetandoPrimeiraPessoa | null = null;
+  /** Cabeça/pescoço e rédeas do cavalo em primeira pessoa ao cavalgar. */
+  private cavaloFP: CavaloPrimeiraPessoa | null = null;
   private readonly grupoCulturasSelvagens = new THREE.Group();
   private readonly culturasSelvagens = new Map<
     string,
@@ -1476,6 +1514,7 @@ export class EngineIlha {
     this.tochaFP = new TochaPrimeiraPessoa(this.armaFP.cena);
     this.escudoFP = new EscudoPrimeiraPessoa(this.armaFP.cena);
     this.maoColetandoFP = new MaoColetandoPrimeiraPessoa(this.armaFP.cena);
+    this.cavaloFP = new CavaloPrimeiraPessoa(this.armaFP.cena);
     this.scene.add(this.grupoCulturasSelvagens);
     for (const l of this.poolPointLights) {
       l.intensity = 0;
@@ -1592,6 +1631,7 @@ export class EngineIlha {
         onConsultarEscadaParede: (x, footY, z, dirFrenteX, dirFrenteZ) =>
           this.construcao.consultarEscadaParaSubida(x, footY, z, dirFrenteX, dirFrenteZ),
         onEnergiaChange: (energia) => this.callbacksFP?.onEnergiaChange?.(energia),
+        onEnergiaCavaloChange: (energia) => this.callbacksFP?.onEnergiaCavaloChange?.(energia),
         onBotaoDireito: () => {
           this.cancelarArcoAtivo();
           this.callbacks.onBotaoDireito?.();
@@ -1983,6 +2023,8 @@ export class EngineIlha {
     this.itemPerdidoAtivo = null;
     this.ultimoItemPerdidoYMs = -1;
     this.spawnMissaoPendente = null;
+    this.escoltasMissaoPendentes = [];
+    this.ultimoSyncEscoltaMs = 0;
     this.grupoItemPerdido.visible = false;
     this.acampamento.limpar();
     this.estadoFogueira = criarEstadoFogueiraInicial();
@@ -2470,20 +2512,37 @@ export class EngineIlha {
     if (estavaAmarrado) {
       this.callbacks.onDevolverCordaDesamarrada?.();
     }
+    const energiaCavalo = typeof atual.energia === 'number' ? atual.energia : 100;
+    this.cameraFP.iniciarMontaria(atual.yaw, energiaCavalo);
     this.ultimoCheckMiraMs = 0;
-    return removido;
+    return {
+      ...removido,
+      energia: energiaCavalo,
+    };
+  }
+
+  restaurarCavaloMontadoFP(dados: EstadoCavaloDados | null): void {
+    if (dados) {
+      const energiaCavalo = typeof dados.energia === 'number' ? dados.energia : 100;
+      this.cameraFP.restaurarCavaloMontado(energiaCavalo);
+    } else {
+      this.cameraFP.definirModoMontaria(false);
+    }
   }
 
   desmontarCavalo(dados: EstadoCavaloDados): boolean {
     const px = this.cameraFP.posicao.x;
     const pz = this.cameraFP.posicao.z;
-    const yaw = this.cameraFP.yaw;
-    let sx = px - Math.cos(yaw) * 1.45;
-    let sz = pz + Math.sin(yaw) * 1.45;
+    const cavYawMundo = this.cameraFP.obterCavaloYaw() - Math.PI;
+    const cavYawCam = this.cameraFP.obterCavaloYaw();
+    const energiaAtual = this.cameraFP.obterEnergiaCavalo();
+    this.cameraFP.definirModoMontaria(false);
+    let sx = px - Math.cos(cavYawCam) * 1.45;
+    let sz = pz + Math.sin(cavYawCam) * 1.45;
     let am = this.amostrarMundoCriatura(sx, sz);
     if (!am || am.ehAgua) {
-      sx = px - Math.sin(yaw) * 1.4;
-      sz = pz - Math.cos(yaw) * 1.4;
+      sx = px - Math.sin(cavYawCam) * 1.4;
+      sz = pz - Math.cos(cavYawCam) * 1.4;
       am = this.amostrarMundoCriatura(sx, sz);
     }
     if (!am) {
@@ -2500,11 +2559,12 @@ export class EngineIlha {
         x: sx,
         y: sy,
         z: sz,
-        yaw: yaw + Math.PI * 0.5,
+        yaw: cavYawMundo,
         diasAlimentadoMaca: Math.max(DIAS_MACA_PARA_DOMAR, dados.diasAlimentadoMaca),
         ultimoDiaAlimentadoMaca: dados.ultimoDiaAlimentadoMaca,
         domado: true,
         selado: true,
+        energia: energiaAtual,
       },
       usarSombras,
     );
@@ -4166,6 +4226,18 @@ export class EngineIlha {
           if (!this.criaturas.ehCasaNecromanteHostil(npcAlvo.casaId)) {
             this.callbacks.onInteragirNpcNecromante?.(npcAlvo.casaId);
           }
+        } else if (npcAlvo.tipo === 'npc_escolta_missao') {
+          if (npcAlvo.estado === 'esperando') {
+            this.criaturas.iniciarSeguimentoNpcEscolta(npcAlvo.missaoId);
+            this.callbacks.onIniciarEscoltaMissao?.({
+              vilaId: npcAlvo.vilaId,
+              missaoId: npcAlvo.missaoId,
+            });
+          } else {
+            this.callbacks.onAvisoColeta?.(
+              `${npcAlvo.nome}: "Siga na frente! Precisamos chegar em ${npcAlvo.destinoNome}."`,
+            );
+          }
         } else if (npcAlvo.tipo === 'npc_missao_evento') {
           if (!this.criaturas.estaVilaEmSacrificio(npcAlvo.vilaId)) {
             this.callbacks.onInteragirNpcMissaoEvento?.(npcAlvo.vilaId);
@@ -5041,7 +5113,20 @@ export class EngineIlha {
         impactoParede = this.construcao.intersecarParedes(f.posAnt, dirSeg, distSeg);
       }
 
-      // 1. Impacto em criatura (se não houver parede mais próxima no mesmo segmento)
+      const cavHitFlecha = this.streaming.consultarCavernaGlobal(
+        f.pos.x - this.offsetCenaX,
+        f.posAnt.y,
+        f.pos.z - this.offsetCenaZ,
+      );
+      const impactoCavFlecha = avaliarImpactoProjetilCaverna({
+        cav: cavHitFlecha,
+        posAntY: f.posAnt.y,
+        posAtualY: f.pos.y,
+        entradaCavernaU: ENTRADA_CAVERNA_U,
+      });
+      const distCavFlecha = impactoCavFlecha ? Math.max(0.05, impactoCavFlecha.t * distSeg) : Infinity;
+
+      // 1. Impacto em criatura (se não houver parede/rocha mais próxima no mesmo segmento)
       const acerto = this.criaturas.atingirCriaturaPorProjetil(
         f.posAnt,
         f.pos,
@@ -5052,7 +5137,8 @@ export class EngineIlha {
       if (acerto) {
         const distCriatura = Math.hypot(acerto.x - f.posAnt.x, acerto.z - f.posAnt.z);
         const distParede = impactoParede ? impactoParede.distanceTo(f.posAnt) : Infinity;
-        if (distCriatura <= distParede + 0.5) {
+        const distBloqueio = Math.min(distParede, distCavFlecha);
+        if (distCriatura <= distBloqueio + 0.5) {
           f.atingidosUids.push(acerto.uid);
           this.processarAcertosCombate([acerto]);
           if (f.perfuracoesRestantes > 0) {
@@ -5069,22 +5155,30 @@ export class EngineIlha {
       if (acertoPeixe) {
         const distPeixe = Math.hypot(acertoPeixe.x - f.posAnt.x, acertoPeixe.z - f.posAnt.z);
         const distParede = impactoParede ? impactoParede.distanceTo(f.posAnt) : Infinity;
-        if (distPeixe <= distParede + 0.08) {
+        if (distPeixe <= Math.min(distParede, distCavFlecha) + 0.08) {
           this.projeteis.emitirImpacto(acertoPeixe.x, acertoPeixe.nivelAgua - 0.02, acertoPeixe.z, 0x9bdaf5, 12);
           this.projeteis.removerFlecha(i);
           continue;
         }
       }
 
-      // 2. Impacto em parede construída
+      // 2. Impacto em parede construída ou teto/rocha de caverna
       if (impactoParede) {
         this.projeteis.emitirImpacto(impactoParede.x, impactoParede.y, impactoParede.z, 0xd6c7b2, 7);
         this.projeteis.removerFlecha(i);
         continue;
       }
+      if (impactoCavFlecha) {
+        const ix = f.posAnt.x + (f.pos.x - f.posAnt.x) * impactoCavFlecha.t;
+        const iy = f.posAnt.y + (f.pos.y - f.posAnt.y) * impactoCavFlecha.t;
+        const iz = f.posAnt.z + (f.pos.z - f.posAnt.z) * impactoCavFlecha.t;
+        this.projeteis.emitirImpacto(ix, iy, iz, 0x9b958b, 6);
+        this.projeteis.removerFlecha(i);
+        continue;
+      }
 
-      // 3. Impacto no terreno ou travessia da superfície da água (alerta peixes no primeiro ataque)
-      const am = this.amostrarMundoCriatura(f.pos.x, f.pos.z);
+      // 3. Impacto no terreno/piso da caverna ou travessia da superfície da água
+      const am = this.amostrarMundoCriatura(f.pos.x, f.pos.z, f.posAnt.y);
       if (am && am.ehAgua) {
         const nivelAgua = am.alturaAgua ?? ALTURA_AGUA_MAR;
         if (f.posAnt.y > nivelAgua + 0.01 && f.pos.y <= nivelAgua + 0.01) {
@@ -5130,13 +5224,16 @@ export class EngineIlha {
         if (!bateuParede) {
           const cavHit = this.streaming.consultarCavernaGlobal(
             m.pos.x - this.offsetCenaX,
-            m.pos.y,
+            m.posAnt.y,
             m.pos.z - this.offsetCenaZ,
           );
           if (
-            cavHit &&
-            ((cavHit.emCaverna && cavHit.temTeto && m.pos.y >= cavHit.tetoY - 0.05) ||
-              (!cavHit.andavel && m.pos.y < cavHit.pisoY - 0.15))
+            avaliarImpactoProjetilCaverna({
+              cav: cavHit,
+              posAntY: m.posAnt.y,
+              posAtualY: m.pos.y,
+              entradaCavernaU: ENTRADA_CAVERNA_U,
+            }) !== null
           ) {
             bateuParede = true;
           }
@@ -5159,7 +5256,7 @@ export class EngineIlha {
           continue;
         }
 
-        const amM = this.amostrarMundoCriatura(m.pos.x, m.pos.z);
+        const amM = this.amostrarMundoCriatura(m.pos.x, m.pos.z, m.posAnt.y);
         if (amM && m.pos.y <= amM.altura + 0.08) {
           this.projeteis.emitirImpacto(m.pos.x, Math.max(amM.altura, m.pos.y) + 0.05, m.pos.z, m.corImpacto, 10);
           this.projeteis.removerMagia(i);
@@ -5375,6 +5472,21 @@ export class EngineIlha {
             this.callbacks.onAlvoMiraChange?.({
               tipo: 'npc_pista_lobisomem',
               vilaId: npcAlvo.vilaId,
+            });
+          }
+        } else if (npcAlvo.tipo === 'npc_escolta_missao') {
+          const chave = `npc_escolta_missao:${npcAlvo.missaoId}:${npcAlvo.estado}:${npcAlvo.vida}`;
+          if (this.ultimoAlvoMiraChave !== chave) {
+            this.ultimoAlvoMiraChave = chave;
+            this.callbacks.onAlvoMiraChange?.({
+              tipo: 'npc_escolta_missao',
+              vilaId: npcAlvo.vilaId,
+              missaoId: npcAlvo.missaoId,
+              nome: npcAlvo.nome,
+              estado: npcAlvo.estado,
+              vida: npcAlvo.vida,
+              vidaMax: npcAlvo.vidaMax,
+              destinoNome: npcAlvo.destinoNome,
             });
           }
         } else if (npcAlvo.tipo === 'npc_necromante') {
@@ -6514,13 +6626,17 @@ export class EngineIlha {
     const raioMax = 420;
     const plano = this.streaming.obterPlanoCavernas();
     const cavernasDisponiveis = (plano?.cavernas ?? [])
-      .map((c) => ({
-        id: c.id,
-        tema: c.nomeTemaInimigoCaverna || c.temaInimigoCaverna || 'pedra',
-        mundoX: c.origemGx,
-        mundoZ: c.origemGz,
-        dist: Math.hypot(c.origemGx - vilaMundoX, c.origemGz - vilaMundoZ),
-      }))
+      .map((c) => {
+        const cx = c.salaCentroGx + 0.5;
+        const cz = c.salaCentroGz + 0.5;
+        return {
+          id: c.id,
+          tema: c.nomeTemaInimigoCaverna || c.temaInimigoCaverna || 'pedra',
+          mundoX: cx,
+          mundoZ: cz,
+          dist: Math.hypot(cx - vilaMundoX, cz - vilaMundoZ),
+        };
+      })
       .filter((c) => c.dist >= 50 && c.dist <= raioMax)
       .sort((a, b) => a.dist - b.dist)
       .slice(0, 6)
@@ -8633,6 +8749,40 @@ export class EngineIlha {
     }
   }
 
+  /** Sincroniza todos os NPCs de resgate/escolta ativos (todas as vilas aceitas pelo jogador). */
+  sincronizarEscoltasAtivas(
+    escoltas: ReadonlyArray<{
+      vilaId: string;
+      missaoId: string;
+      localEspecialId?: string;
+      nome: string;
+      estado: 'esperando' | 'seguindo';
+      mundoX: number;
+      mundoZ: number;
+      vida: number;
+      vidaMax: number;
+      destinoX: number;
+      destinoZ: number;
+      destinoNome: string;
+    }>,
+  ): void {
+    const idsAtivos = new Set<string>();
+    const prox: typeof this.escoltasMissaoPendentes = [];
+    for (let i = 0; i < escoltas.length; i++) {
+      const e = escoltas[i];
+      if (e.estado !== 'esperando' && e.estado !== 'seguindo') continue;
+      idsAtivos.add(e.missaoId);
+      prox.push({ ...e });
+    }
+    for (let i = 0; i < this.escoltasMissaoPendentes.length; i++) {
+      const ant = this.escoltasMissaoPendentes[i];
+      if (!idsAtivos.has(ant.missaoId)) {
+        this.criaturas.removerNpcEscoltaPorMissao(ant.missaoId);
+      }
+    }
+    this.escoltasMissaoPendentes = prox;
+  }
+
   private garantirMalhaItemPerdido(): void {
     if (this.grupoItemPerdido.children.length > 0) return;
     // Baú/fardo reluzente + feixe vertical âmbar para fácil visualização à distância
@@ -10373,6 +10523,15 @@ export class EngineIlha {
         emitirParticulasSementes: (x, y, z) => this.projeteis.emitirImpacto(x, y, z, 0xd8c36a, 8),
         onFimCombateVila: () => this.callbacks.onFimCombateVila?.(),
         onAldeaoMortoVila: (ev) => this.callbacks.onAldeaoMortoVila?.(ev),
+        onEscoltaNpcMorreu: (ev) => {
+          this.callbacks.onAtualizarEscoltaMissao?.({
+            vilaId: ev.vilaId,
+            missaoId: ev.missaoId,
+            mundoX: ev.x - this.offsetCenaX,
+            mundoZ: ev.z - this.offsetCenaZ,
+            vida: 0,
+          });
+        },
         onSacrificioVitoria: (vilaId) => {
           this.removerFogueiraSacrificio();
           this.callbacks.onSacrificioVitoria?.(vilaId);
@@ -10724,6 +10883,98 @@ export class EngineIlha {
           }
         }
       }
+      if (!pausado && emFP && this.escoltasMissaoPendentes.length > 0) {
+        const usarSombras = !this.isSoftwareGl && this.qualidade !== 'baixa';
+        const jMx = this.cameraFP.posicao.x - this.offsetCenaX;
+        const jMz = this.cameraFP.posicao.z - this.offsetCenaZ;
+        const planoCav = this.streaming.obterPlanoCavernas();
+
+        for (let i = 0; i < this.escoltasMissaoPendentes.length; i++) {
+          const esc = this.escoltasMissaoPendentes[i];
+          if (this.criaturas.temNpcEscoltaAtivo(esc.missaoId)) continue;
+          const distEsc = Math.hypot(jMx - esc.mundoX, jMz - esc.mundoZ);
+          if (esc.estado === 'esperando' && distEsc > 116) continue;
+
+          let alvoMundoX = esc.mundoX;
+          let alvoMundoZ = esc.mundoZ;
+          let yInicial: number | undefined;
+          let ehCaverna = false;
+          let cavernaId: string | undefined;
+
+          if (esc.estado === 'seguindo' && distEsc > 26) {
+            alvoMundoX = jMx + 1.8;
+            alvoMundoZ = jMz + 1.8;
+            yInicial = this.cameraFP.posicao.y - 1.65;
+          } else if (
+            esc.estado === 'esperando' &&
+            planoCav &&
+            (esc.localEspecialId?.startsWith('caverna_') || distEsc <= 116)
+          ) {
+            const cavsProx = obterCavernasProximas(planoCav, esc.mundoX, esc.mundoZ, 78);
+            const cavAlvo = esc.localEspecialId?.startsWith('caverna_')
+              ? cavsProx.find((c) => c.id === esc.localEspecialId) ?? cavsProx[0]
+              : cavsProx.find(
+                  (c) =>
+                    Math.hypot(esc.mundoX - c.origemGx, esc.mundoZ - c.origemGz) <= 8 ||
+                    Math.hypot(esc.mundoX - c.salaCentroGx, esc.mundoZ - c.salaCentroGz) <= 12,
+                );
+            if (
+              cavAlvo &&
+              (esc.localEspecialId === cavAlvo.id ||
+                Math.hypot(esc.mundoX - cavAlvo.origemGx, esc.mundoZ - cavAlvo.origemGz) <= 8 ||
+                Math.hypot(esc.mundoX - cavAlvo.salaCentroGx, esc.mundoZ - cavAlvo.salaCentroGz) <= 12)
+            ) {
+              alvoMundoX = cavAlvo.salaCentroGx + 0.5;
+              alvoMundoZ = cavAlvo.salaCentroGz + 0.5;
+              yInicial = cavAlvo.salaPisoY;
+              ehCaverna = true;
+              cavernaId = cavAlvo.id;
+            }
+          } else if (esc.estado === 'seguindo' && this.streaming.consultarCavernaGlobal(esc.mundoX, this.cameraFP.posicao.y - 1.65, esc.mundoZ)?.emCaverna) {
+            const cavAtual = this.streaming.consultarCavernaGlobal(
+              esc.mundoX,
+              this.cameraFP.posicao.y - 1.65,
+              esc.mundoZ,
+            );
+            yInicial = cavAtual?.pisoY ?? (this.cameraFP.posicao.y - 1.65);
+            ehCaverna = true;
+          }
+
+          const sx = alvoMundoX + this.offsetCenaX;
+          const sz = alvoMundoZ + this.offsetCenaZ;
+          this.criaturas.spawnarNpcEscolta({
+            vilaId: esc.vilaId,
+            missaoId: esc.missaoId,
+            nome: esc.nome,
+            sx,
+            sz,
+            yInicial,
+            vida: esc.vida,
+            vidaMax: esc.vidaMax,
+            estado: esc.estado,
+            destinoNome: esc.destinoNome,
+            ehCaverna,
+            cavernaId,
+            amostrarMundo: (x, z, yRef) => this.amostrarMundoCriatura(x, z, yRef),
+            deslocarForaColisao: (x, y, z) =>
+              this.colisaoProps.resolverColisaoHorizontal(x, z, y, 1.8, 0.55),
+            usarSombras,
+          });
+        }
+
+        if (agora - this.ultimoSyncEscoltaMs >= 250) {
+          this.ultimoSyncEscoltaMs = agora;
+          this.criaturas.emitirEstadoNpcEscolta((item) => {
+            this.callbacks.onAtualizarEscoltaMissao?.({
+              vilaId: item.vilaId,
+              missaoId: item.missaoId,
+              mundoX: item.sx - this.offsetCenaX,
+              mundoZ: item.sz - this.offsetCenaZ,
+              vida: item.vida,
+            });
+          });
+        }
+      }
       if (!pausado && this.itemPerdidoAtivo && this.grupoItemPerdido.visible) {
         this.grupoItemPerdido.rotation.y = this.tempoAcumulado * 1.3;
         if (this.ultimoItemPerdidoYMs < 0 || agora - this.ultimoItemPerdidoYMs >= 500) {
@@ -10880,6 +11131,21 @@ export class EngineIlha {
       }
       this.armaFP.atualizar(dt, andando, mostrarArmaFP);
     }
+    const mostrarCavaloFP =
+      emFP &&
+      !this.jogadorMorto &&
+      !this.inputBloqueadoUI &&
+      this.cameraFP.estaEmMontaria();
+    this.cavaloFP?.atualizar(
+      dt,
+      mostrarCavaloFP,
+      this.cameraFP.obterCavaloYaw(),
+      this.cameraFP.yaw,
+      this.cameraFP.pitch,
+      this.cameraFP.estaEmMovimentoMontaria(),
+      this.cameraFP.estaCorrendoMontaria(),
+      this.cameraFP.obterVelocidadeVertical(),
+    );
 
     // Renderização (pós-processamento apenas em GPU real e qualidade Alta)
     const gl = this.renderer.getContext();
@@ -10924,7 +11190,7 @@ export class EngineIlha {
     } else {
       this.renderer.render(this.scene, cameraAtiva);
     }
-    if ((mostrarArmaFP || mostrarTochaFP || mostrarEscudoFP || mostrarMaoColetando) && !this.contextoPerdido && !gl.isContextLost()) {
+    if ((mostrarArmaFP || mostrarTochaFP || mostrarEscudoFP || mostrarMaoColetando || mostrarCavaloFP) && !this.contextoPerdido && !gl.isContextLost()) {
       const autoClearAntes = this.renderer.autoClear;
       this.renderer.autoClear = false;
       this.renderer.clearDepth();
@@ -11011,6 +11277,7 @@ export class EngineIlha {
     this.tochaFP?.dispose();
     this.escudoFP?.dispose();
     this.maoColetandoFP?.dispose();
+    this.cavaloFP?.dispose();
     for (const [k] of Array.from(this.culturasSelvagens.entries())) {
       this.removerCulturaSelvagem(k, false);
     }

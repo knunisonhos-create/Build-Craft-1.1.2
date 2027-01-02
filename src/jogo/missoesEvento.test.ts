@@ -288,6 +288,10 @@ test('máquina de estado de resgate/escolta: esperando -> seguindo -> entregue o
 
   est = iniciarEscoltaMissao(est);
   assert.equal(est.missao?.escolta?.estado, 'seguindo');
+  assert.equal(est.missao?.areaMapa?.mundoX, est.missao?.escolta?.destinoX);
+  assert.equal(est.missao?.areaMapa?.mundoZ, est.missao?.escolta?.destinoZ);
+  assert.equal(est.missao?.areaMapa?.tipoVisual, 'escolta');
+  assert.ok((est.missao?.areaMapa?.rotulo ?? '').includes('Escoltar'));
   assert.ok((formatarResumoHudMissao(est) ?? '').includes('Escolte'));
 
   // Chega perto do destino -> entregue e pronta para entrega

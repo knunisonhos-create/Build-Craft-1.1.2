@@ -3,8 +3,11 @@ import test from 'node:test';
 
 import {
   DIAS_MACA_PARA_DOMAR,
+  RECARGA_MACA_CAVALO_PCT,
   alimentarCavaloComMaca,
   colocarSelaNoCavalo,
+  obterEnergiaCavalo,
+  recarregarEnergiaCavaloComMaca,
   retirarSelaDoCavalo,
   type EstadoCavaloDados,
 } from './cavaloDomacaoLogica';
@@ -88,4 +91,36 @@ test('cavalo exige estar amarrado, ser alimentado com maçãs por 3 dias distint
   assert.equal(retirar.ok, true);
   assert.equal(retirar.cavalo.selado, false);
   assert.equal(retirar.inv.mochila.some((s) => s?.itemId === 'sela'), true);
+});
+
+test('cavalo domado desmontado recarrega +20% de energia/fome por maçã sem alterar fome do jogador', () => {
+  let inv = criarEstadoInventarioInicial();
+  inv = adicionarItemNaMochila(inv, 'maca_silvestre', 3).inv;
+  const fomeInicial = inv.fome;
+
+  // Não domado não usa recarga de energia
+  const naoDomado = criarCavaloBase({ domado: false, energia: 40 });
+  assert.equal(recarregarEnergiaCavaloComMaca(naoDomado, inv).ok, false);
+
+  let cavalo = criarCavaloBase({ domado: true, selado: true, energia: 55 });
+  const r1 = recarregarEnergiaCavaloComMaca(cavalo, inv);
+  assert.equal(r1.ok, true);
+  assert.equal(obterEnergiaCavalo(r1.cavalo), 55 + RECARGA_MACA_CAVALO_PCT);
+  assert.equal(r1.inv.fome, fomeInicial);
+
+  cavalo = r1.cavalo;
+  inv = r1.inv;
+
+  const r2 = recarregarEnergiaCavaloComMaca(cavalo, inv);
+  assert.equal(r2.ok, true);
+  assert.equal(obterEnergiaCavalo(r2.cavalo), 95);
+
+  const r3 = recarregarEnergiaCavaloComMaca(r2.cavalo, r2.inv);
+  assert.equal(r3.ok, true);
+  assert.equal(obterEnergiaCavalo(r3.cavalo), 100);
+
+  // Com energia cheia (100%), não consome maçã extra
+  inv = adicionarItemNaMochila(r3.inv, 'maca_silvestre', 1).inv;
+  const rCheio = recarregarEnergiaCavaloComMaca(r3.cavalo, inv);
+  assert.equal(rCheio.ok, false);
 });

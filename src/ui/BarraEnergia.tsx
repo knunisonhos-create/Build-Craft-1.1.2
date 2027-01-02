@@ -8,6 +8,8 @@ interface BarraEnergiaProps {
   maxEnergia?: number;
   fome?: number;
   sono?: number;
+  montadoCavalo?: boolean;
+  energiaCavalo?: number;
 }
 
 export function BarraEnergia({
@@ -15,9 +17,12 @@ export function BarraEnergia({
   maxEnergia,
   fome = 100,
   sono = 100,
+  montadoCavalo = false,
+  energiaCavalo = 100,
 }: BarraEnergiaProps) {
   const fomeClamped = Math.max(0, Math.min(100, fome));
   const sonoClamped = Math.max(0, Math.min(100, sono));
+  const cavaloClamped = Math.max(0, Math.min(100, energiaCavalo));
   const penalidadeFrac = calcularPenalidadeLaranjaSobrevivencia({
     fome: fomeClamped,
     sono: sonoClamped,
@@ -60,6 +65,13 @@ export function BarraEnergia({
         ? 'bg-sky-400'
         : 'bg-indigo-400';
 
+  const corCavalo =
+    cavaloClamped <= 15
+      ? 'bg-red-500 animate-pulse'
+      : cavaloClamped <= 40
+        ? 'bg-amber-400'
+        : 'bg-amber-500';
+
   return (
     <div
       className="pointer-events-none fixed bottom-[132px] left-1/2 z-30 flex -translate-x-1/2 flex-col items-center gap-1.5"
@@ -68,6 +80,32 @@ export function BarraEnergia({
       {travada && (
         <div className="rounded-full border border-orange-400/50 bg-orange-950/90 px-3 py-0.5 text-[11px] font-bold text-orange-100 shadow-lg animate-pulse">
           Sem energia: coma ou durma para recuperar!
+        </div>
+      )}
+
+      {montadoCavalo && cavaloClamped <= 0.1 && (
+        <div className="rounded-full border border-amber-400/55 bg-[#29170a]/92 px-3 py-0.5 text-[11px] font-bold text-amber-100 shadow-lg animate-pulse">
+          Cavalo com fome! Desmonte e dê Maçã (+20%)
+        </div>
+      )}
+
+      {montadoCavalo && (
+        <div className="flex items-center gap-1.5 rounded-full border border-amber-300/35 bg-[#1b120a]/88 px-2.5 py-0.5 shadow-lg">
+          <span
+            className="text-[10px] font-bold text-amber-300"
+            title="Energia / fome do cavalo (recarrega +20% por Maçã quando desmontado)"
+          >
+            CAVALO
+          </span>
+          <div className="h-2 w-36 overflow-hidden rounded-full bg-slate-900">
+            <div
+              className={'h-full rounded-full transition-[width,background-color] duration-150 ' + corCavalo}
+              style={{ width: cavaloClamped + '%' }}
+            />
+          </div>
+          <span className="w-8 text-right text-[10px] font-semibold text-amber-100 tabular-nums">
+            {Math.round(cavaloClamped)}%
+          </span>
         </div>
       )}
 

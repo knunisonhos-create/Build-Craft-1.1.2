@@ -680,6 +680,51 @@ export function obterTamanhoBandoCriatura(
   return 1;
 }
 
+export interface InfoCavernaProjetil {
+  emCaverna: boolean;
+  andavel: boolean;
+  pisoY: number;
+  tetoY: number;
+  ehAcessoExterior: boolean;
+  localU: number;
+  temTeto: boolean;
+}
+
+/**
+ * Avalia colisão de projétil (flecha/magia) com o teto ou paredes rochosas de uma caverna.
+ * Ignora células abertas da entrada (`ehAcessoExterior` ou `localU < entradaCavernaU`)
+ * e não bloqueia projéteis voando acima da superfície externa da montanha.
+ */
+export function avaliarImpactoProjetilCaverna(params: {
+  cav: InfoCavernaProjetil | null | undefined;
+  posAntY: number;
+  posAtualY: number;
+  entradaCavernaU: number;
+}): { tipo: 'teto' | 'rocha'; t: number } | null {
+  const { cav, posAntY, posAtualY, entradaCavernaU } = params;
+  if (!cav) return null;
+
+  if (cav.emCaverna && cav.temTeto && posAtualY >= cav.tetoY - 0.05) {
+    const dy = posAtualY - posAntY;
+    const t = Math.abs(dy) > 1e-5
+      ? Math.max(0, Math.min(1, (cav.tetoY - 0.05 - posAntY) / dy))
+      : 1;
+    return { tipo: 'teto', t };
+  }
+
+  const topoRochaY = cav.temTeto ? Math.max(cav.pisoY, cav.tetoY) : cav.pisoY;
+  if (
+    !cav.andavel &&
+    !cav.ehAcessoExterior &&
+    cav.localU >= entradaCavernaU &&
+    posAtualY < topoRochaY - 0.15
+  ) {
+    return { tipo: 'rocha', t: 0.5 };
+  }
+
+  return null;
+}
+
 export interface ResultadoColisaoArmaMonstro {
   emJanelaAtiva: boolean;
   acertou: boolean;
@@ -737,11 +782,28 @@ export function avaliarColisaoArmaMonstro(params: {
     ? (0.5 - tVarredura) * 1.9 * escBase
     : Math.sin((tVarredura - 0.5) * Math.PI) * (0.45 * escBase);
   const deslocVertical = golpeDiagonal ? (0.5 - tVarredura) * 1.5 * escBase : 0;
-  const avanco = Math.max(0.85, alcanceArma * 0.68) * (0.75 + 0.25 * Math.sin(tVarredura * Math.PI));
+
+  const dxMonJog = jogadorX - monstroX;
+  const dzMonJog = jogadorZ - monstroZ;
+  const distJogHoriz = Math.hypot(dxMonJog, dzMonJog);
+  const dotFrente = distJogHoriz > 1e-4 ? (dxMonJog * fx + dzMonJog * fz) / distJogHoriz : 1;
+  const avancoMax = Math.max(0.85, alcanceArma * 0.68);
+  const avancoAlvo = dotFrente > 0.2
+    ? Math.min(avancoMax, Math.max(0.55, distJogHoriz * 0.92))
+    : avancoMax;
+  const avanco = avancoAlvo * (0.75 + 0.25 * Math.sin(tVarredura * Math.PI));
+
+  const pivoArmaY = monstroY + 0.85 * Math.max(0.75, escala);
+  const jogadorCentroY = jogadorY - 0.5;
+  const maxInclinacaoVert = Math.max(1.5, 1.45 * escBase);
+  const miraVert = Math.max(
+    -maxInclinacaoVert,
+    Math.min(maxInclinacaoVert, jogadorCentroY - pivoArmaY),
+  );
 
   const pontoArma: Ponto3D = {
     x: monstroX + fx * avanco + rx * arcoLateral,
-    y: monstroY + 0.85 * Math.max(0.75, escala) + deslocVertical,
+    y: pivoArmaY + miraVert + deslocVertical,
     z: monstroZ + fz * avanco + rz * arcoLateral,
   };
 
@@ -752,7 +814,7 @@ export function avaliarColisaoArmaMonstro(params: {
   const dx = jogadorX - pontoArma.x;
   const dz = jogadorZ - pontoArma.z;
   const distHoriz = Math.hypot(dx, dz);
-  const distVert = Math.abs((jogadorY - 0.5) - pontoArma.y);
+  const distVert = Math.abs(jogadorCentroY - pontoArma.y);
   const raioArma = Math.max(0.58, 0.48 * escala, alcanceArma * 0.31);
   const acertou = distHoriz <= raioArma + raioCorpoJogador && distVert <= Math.max(1.5, 1.15 * escala);
 
@@ -1206,6 +1268,124 @@ export function avaliarMovimentoEnergiaTerreno(params: {
     gastandoEnergia: false,
     energia: energiaAtual,
     esgotouCorrida: false,
+  };
+}
+
+export const FATOR_DURACAO_ENERGIA_CAVALO = 30;
+export const ENERGIA_MAX_CAVALO = 100;
+/** ~30x mais duradoura que a energia de corrida do jogador (24 / 30 = 0.8/s). */
+export const CUSTO_ENERGIA_CAVALO_CORRER_SEG =
+  CUSTO_ENERGIA_CORRER_SEG / FATOR_DURACAO_ENERGIA_CAVALO;
+export const CUSTO_ENERGIA_CAVALO_ANDAR_SEG = CUSTO_ENERGIA_CAVALO_CORRER_SEG * 0.32;
+export const VEL_GIRO_CAVALO_RAD_SEG = 1.75;
+
+export function avancarDirecaoCavaloMontado(params: {
+  cavaloYaw: number;
+  cameraYaw: number;
+  teclaFrente: boolean;
+  teclaTras: boolean;
+  teclaEsquerda: boolean;
+  teclaDireita: boolean;
+  dt: number;
+}): {
+  cavaloYaw: number;
+  cameraYaw: number;
+  deltaYaw: number;
+  fwd: number;
+  strafe: number;
+  dirX: number;
+  dirZ: number;
+  tentandoDeslocar: boolean;
+} {
+  const dtLim = Math.max(0, params.dt);
+  // +yaw gira para a esquerda, -yaw gira para a direita
+  const steer = (params.teclaEsquerda ? 1 : 0) - (params.teclaDireita ? 1 : 0);
+  const deltaYaw = steer * VEL_GIRO_CAVALO_RAD_SEG * dtLim;
+  const cavaloYaw = params.cavaloYaw + deltaYaw;
+  const cameraYaw = params.cameraYaw + deltaYaw;
+
+  const fwdBruto = (params.teclaFrente ? 1 : 0) - (params.teclaTras ? 1 : 0);
+  const fwd = fwdBruto < 0 ? fwdBruto * 0.45 : fwdBruto;
+  const dirX = -Math.sin(cavaloYaw);
+  const dirZ = -Math.cos(cavaloYaw);
+
+  return {
+    cavaloYaw,
+    cameraYaw,
+    deltaYaw,
+    fwd,
+    strafe: 0,
+    dirX,
+    dirZ,
+    tentandoDeslocar: fwdBruto !== 0,
+  };
+}
+
+export function avancarEnergiaCavalo(params: {
+  energiaCavalo: number;
+  tentandoDeslocar: boolean;
+  querCorrer: boolean;
+  emInclinacao4?: boolean;
+  naAgua?: boolean;
+  dt: number;
+}): {
+  energiaCavalo: number;
+  correndo: boolean;
+  semEnergia: boolean;
+  velCavalo: number;
+} {
+  const dtLim = Math.max(0, params.dt);
+  const atual = Number.isFinite(params.energiaCavalo)
+    ? Math.max(0, Math.min(ENERGIA_MAX_CAVALO, params.energiaCavalo))
+    : ENERGIA_MAX_CAVALO;
+
+  if (atual <= 0.0001) {
+    return {
+      energiaCavalo: 0,
+      correndo: false,
+      semEnergia: true,
+      velCavalo: params.naAgua ? VEL_MOV_MUITO_LENTO * 0.85 : VEL_MOV_LENTO * 0.72,
+    };
+  }
+
+  if (!params.tentandoDeslocar) {
+    return {
+      energiaCavalo: atual,
+      correndo: false,
+      semEnergia: false,
+      velCavalo: VEL_MOV_NORMAL,
+    };
+  }
+
+  if (params.naAgua) {
+    const prox = Math.max(0, atual - CUSTO_ENERGIA_CAVALO_CORRER_SEG * 1.25 * dtLim);
+    return {
+      energiaCavalo: prox,
+      correndo: false,
+      semEnergia: prox <= 0.0001,
+      velCavalo: VEL_MOV_MUITO_LENTO,
+    };
+  }
+
+  if (params.querCorrer) {
+    const prox = Math.max(0, atual - CUSTO_ENERGIA_CAVALO_CORRER_SEG * dtLim);
+    const esgotou = prox <= 0.0001;
+    return {
+      energiaCavalo: esgotou ? 0 : prox,
+      correndo: !esgotou,
+      semEnergia: esgotou,
+      velCavalo: esgotou ? VEL_MOV_LENTO * 0.72 : VEL_MOV_CORRER,
+    };
+  }
+
+  const multTerreno = params.emInclinacao4 ? 1.5 : 1;
+  const prox = Math.max(0, atual - CUSTO_ENERGIA_CAVALO_ANDAR_SEG * multTerreno * dtLim);
+  const esgotou = prox <= 0.0001;
+  return {
+    energiaCavalo: esgotou ? 0 : prox,
+    correndo: false,
+    semEnergia: esgotou,
+    velCavalo: params.emInclinacao4 ? VEL_MOV_MUITO_LENTO : VEL_MOV_NORMAL,
   };
 }
 

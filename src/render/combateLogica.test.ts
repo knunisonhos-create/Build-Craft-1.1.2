@@ -6,7 +6,14 @@ import {
   criarEstadoInventarioInicial,
 } from '../jogo/inventarioLogica';
 import {
+  CUSTO_ENERGIA_CAVALO_CORRER_SEG,
+  CUSTO_ENERGIA_CORRER_SEG,
+  FATOR_DURACAO_ENERGIA_CAVALO,
+  VEL_MOV_CORRER,
+  avancarDirecaoCavaloMontado,
+  avancarEnergiaCavalo,
   avaliarColisaoArmaMonstro,
+  avaliarImpactoProjetilCaverna,
   intersecarSegmentoCilindroVertical,
   jogadorEstaTocandoAgua,
   obterDropsCriatura,
@@ -14,6 +21,7 @@ import {
   testarAcertoCone,
   testarContatoCorpoGolpe,
 } from './combateLogica';
+import { ENTRADA_CAVERNA_U } from '../gen/mundo/cavernas';
 import { CATALOGO_CRIATURAS, obterCandidatasParaBioma } from './criaturas/catalogo';
 import * as THREE from 'three';
 import { SistemaProjeteisEImpactos } from './projeteis';
@@ -327,4 +335,237 @@ test('troll executa animação arremesso abaixando-se, pegando pedra no chão e 
 
   cache.dispor();
 });
+
+test('projétil em caverna voa livre pelo corredor e só colide no teto ou em parede rochosa', () => {
+  // Corredor aberto dentro da caverna (pisoY=2, tetoY=7): flecha a y=3.6 não colide com nada
+  assert.equal(
+    avaliarImpactoProjetilCaverna({
+      cav: {
+        emCaverna: true,
+        andavel: true,
+        pisoY: 2.0,
+        tetoY: 7.0,
+        ehAcessoExterior: false,
+        localU: 15,
+        temTeto: true,
+      },
+      posAntY: 3.6,
+      posAtualY: 3.55,
+      entradaCavernaU: ENTRADA_CAVERNA_U,
+    }),
+    null,
+  );
+
+  // Flecha subindo e batendo no teto rochoso da caverna
+  const hitTeto = avaliarImpactoProjetilCaverna({
+    cav: {
+      emCaverna: true,
+      andavel: true,
+      pisoY: 2.0,
+      tetoY: 7.0,
+      ehAcessoExterior: false,
+      localU: 15,
+      temTeto: true,
+    },
+    posAntY: 6.7,
+    posAtualY: 7.1,
+    entradaCavernaU: ENTRADA_CAVERNA_U,
+  });
+  assert.equal(hitTeto?.tipo, 'teto');
+
+  // Parede rochosa sólida (ROCHA) dentro da montanha bloqueia a flecha
+  const hitRocha = avaliarImpactoProjetilCaverna({
+    cav: {
+      emCaverna: false,
+      andavel: false,
+      pisoY: 24.0,
+      tetoY: 7.0,
+      ehAcessoExterior: false,
+      localU: ENTRADA_CAVERNA_U + 4,
+      temTeto: true,
+    },
+    posAntY: 3.6,
+    posAtualY: 3.55,
+    entradaCavernaU: ENTRADA_CAVERNA_U,
+  });
+  assert.equal(hitRocha?.tipo, 'rocha');
+
+  // Área aberta na boca da caverna (localU < ENTRADA_CAVERNA_U) ou flecha acima da superfície não é bloqueada
+  assert.equal(
+    avaliarImpactoProjetilCaverna({
+      cav: {
+        emCaverna: false,
+        andavel: false,
+        pisoY: 24.0,
+        tetoY: 7.0,
+        ehAcessoExterior: false,
+        localU: ENTRADA_CAVERNA_U - 1,
+        temTeto: false,
+      },
+      posAntY: 3.6,
+      posAtualY: 3.55,
+      entradaCavernaU: ENTRADA_CAVERNA_U,
+    }),
+    null,
+  );
+  assert.equal(
+    avaliarImpactoProjetilCaverna({
+      cav: {
+        emCaverna: false,
+        andavel: false,
+        pisoY: 24.0,
+        tetoY: 7.0,
+        ehAcessoExterior: false,
+        localU: ENTRADA_CAVERNA_U + 4,
+        temTeto: true,
+      },
+      posAntY: 26.0,
+      posAtualY: 25.8,
+      entradaCavernaU: ENTRADA_CAVERNA_U,
+    }),
+    null,
+  );
+});
+
+test('ataque de esqueleto e inimigos acompanha altura do jogador em aclives/declives e erra se estiver muito distante', () => {
+  const esq = CATALOGO_CRIATURAS.esqueleto;
+  // Jogador no mesmo nível (pés em y=0 -> param jogadorY=1.35 como envia GerenciadorCriaturas)
+  assert.equal(
+    avaliarColisaoArmaMonstro({
+      monstroX: 0,
+      monstroY: 0,
+      monstroZ: 0,
+      monstroYaw: 0,
+      escala: esq.escala,
+      alcanceArma: esq.raioAtaque,
+      progressoAnim: 0.5,
+      jogadorX: 0,
+      jogadorY: 1.35,
+      jogadorZ: 1.35,
+    }).acertou,
+    true,
+  );
+
+  // Esqueleto 1.4m mais alto em rampa/laje da caverna inclina o golpe para baixo e acerta
+  assert.equal(
+    avaliarColisaoArmaMonstro({
+      monstroX: 0,
+      monstroY: 1.4,
+      monstroZ: 0,
+      monstroYaw: 0,
+      escala: esq.escala,
+      alcanceArma: esq.raioAtaque,
+      progressoAnim: 0.5,
+      jogadorX: 0,
+      jogadorY: 1.35,
+      jogadorZ: 1.35,
+    }).acertou,
+    true,
+  );
+
+  // Esqueleto 1.8m abaixo em declive inclina o golpe para cima e acerta
+  assert.equal(
+    avaliarColisaoArmaMonstro({
+      monstroX: 0,
+      monstroY: 0,
+      monstroZ: 0,
+      monstroYaw: 0,
+      escala: esq.escala,
+      alcanceArma: esq.raioAtaque,
+      progressoAnim: 0.5,
+      jogadorX: 0,
+      jogadorY: 1.8 + 1.35,
+      jogadorZ: 1.35,
+    }).acertou,
+    true,
+  );
+
+  // Jogador bem alto fora de alcance vertical (4.5m acima) ainda não é atingido
+  assert.equal(
+    avaliarColisaoArmaMonstro({
+      monstroX: 0,
+      monstroY: 0,
+      monstroZ: 0,
+      monstroYaw: 0,
+      escala: esq.escala,
+      alcanceArma: esq.raioAtaque,
+      progressoAnim: 0.5,
+      jogadorX: 0,
+      jogadorY: 4.5 + 1.35,
+      jogadorZ: 1.35,
+    }).acertou,
+    false,
+  );
+});
+
+test('montaria a cavalo anda na direção do cavalo (W), vira esquerda/direita com A/D sem strafe e mouse não muda direção', () => {
+  // Câmera olhando 90° para o lado (Math.PI / 2), cavalo ainda apontado para frente (cavaloYaw = 0 => -Z)
+  const frente = avancarDirecaoCavaloMontado({
+    cavaloYaw: 0,
+    cameraYaw: Math.PI / 2,
+    teclaFrente: true,
+    teclaTras: false,
+    teclaEsquerda: false,
+    teclaDireita: false,
+    dt: 0.1,
+  });
+  assert.equal(frente.strafe, 0);
+  assert.ok(Math.abs(frente.cavaloYaw) < 1e-6);
+  assert.ok(Math.abs(frente.dirX) < 1e-6 && frente.dirZ < -0.99);
+
+  // Pressionar A vira o cavalo um pouco para a esquerda (+yaw) sem andar de lado
+  const esq = avancarDirecaoCavaloMontado({
+    cavaloYaw: 0,
+    cameraYaw: 0,
+    teclaFrente: false,
+    teclaTras: false,
+    teclaEsquerda: true,
+    teclaDireita: false,
+    dt: 0.1,
+  });
+  assert.equal(esq.strafe, 0);
+  assert.ok(esq.deltaYaw > 0);
+  assert.ok(esq.cavaloYaw > 0);
+  assert.equal(esq.tentandoDeslocar, false);
+
+  // Pressionar D vira para a direita (-yaw)
+  const dir = avancarDirecaoCavaloMontado({
+    cavaloYaw: 0,
+    cameraYaw: 0,
+    teclaFrente: false,
+    teclaTras: false,
+    teclaEsquerda: false,
+    teclaDireita: true,
+    dt: 0.1,
+  });
+  assert.equal(dir.strafe, 0);
+  assert.ok(dir.deltaYaw < 0);
+  assert.ok(dir.cavaloYaw < 0);
+});
+
+test('barra de energia do cavalo dura 30x mais que a corrida normal e bloqueia galope quando zera', () => {
+  assert.equal(FATOR_DURACAO_ENERGIA_CAVALO, 30);
+  assert.ok(Math.abs(CUSTO_ENERGIA_CAVALO_CORRER_SEG * 30 - CUSTO_ENERGIA_CORRER_SEG) < 1e-6);
+
+  const apos10s = avancarEnergiaCavalo({
+    energiaCavalo: 100,
+    tentandoDeslocar: true,
+    querCorrer: true,
+    dt: 10,
+  });
+  assert.equal(apos10s.correndo, true);
+  assert.equal(apos10s.velCavalo, VEL_MOV_CORRER);
+  assert.ok(Math.abs(apos10s.energiaCavalo - 92) < 1e-6);
+
+  const exausto = avancarEnergiaCavalo({
+    energiaCavalo: 0,
+    tentandoDeslocar: true,
+    querCorrer: true,
+    dt: 1,
+  });
+  assert.equal(exausto.correndo, false);
+  assert.equal(exausto.semEnergia, true);
+  assert.ok(exausto.velCavalo < VEL_MOV_CORRER);
+});
+
 
