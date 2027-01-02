@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as THREE from 'three';
-import { GerenciadorCriaturas } from './gerenciadorCriaturas';
+import { GerenciadorCriaturas, calcularPosicaoAtrasJogador } from './gerenciadorCriaturas';
 import { CATALOGO_CRIATURAS } from './criaturas/catalogo';
 
 function criarEntidadeFake(
@@ -15,6 +15,7 @@ function criarEntidadeFake(
     morrendo: boolean;
     visivel: boolean;
     ehAldeia: boolean;
+    ehNpcEscoltaMissao: boolean;
     corrompidoCristal: boolean;
     ehAjudanteEsqueletoJogador: boolean;
     ehEsqueletoAmigoNecromante: boolean;
@@ -32,6 +33,7 @@ function criarEntidadeFake(
     vida: overrides.vida ?? 100,
     morrendo: overrides.morrendo ?? false,
     ehAldeia: overrides.ehAldeia ?? false,
+    ehNpcEscoltaMissao: overrides.ehNpcEscoltaMissao ?? false,
     corrompidoCristal: overrides.corrompidoCristal ?? false,
     ehAjudanteEsqueletoJogador: overrides.ehAjudanteEsqueletoJogador ?? false,
     ehEsqueletoAmigoNecromante: overrides.ehEsqueletoAmigoNecromante ?? false,
@@ -139,5 +141,63 @@ test('listarMonstrosProximos converte corretamente coordenadas de cena e mundo c
     assert.equal(semOffset.length, 0);
   } finally {
     g.dispose();
+  }
+});
+
+test('NPC escoltado exibe barra de vida 3D mesmo com Olho de Caçador desativado', () => {
+  const g = new GerenciadorCriaturas();
+  try {
+    const escolta = criarEntidadeFake({
+      uid: 99,
+      x: 4,
+      y: 2,
+      z: -3,
+      vida: 40,
+      vidaMax: 80,
+      ehAldeia: true,
+      ehNpcEscoltaMissao: true,
+    });
+    (g as unknown as { entidades: unknown[] }).entidades.push(escolta);
+
+    g.definirOlhoCacador(false, 20);
+    const quat = new THREE.Quaternion();
+    g.atualizarBarrasVida(0, 0, quat);
+
+    const grupoBarras = (g as unknown as { grupoBarrasVida: THREE.Group }).grupoBarrasVida;
+    const pool = (
+      g as unknown as {
+        poolBarrasVida: Array<{
+          grupo: THREE.Group;
+          fundo: THREE.Mesh;
+          preenchimento: THREE.Mesh;
+        }>;
+      }
+    ).poolBarrasVida;
+
+    assert.equal(grupoBarras.visible, true);
+    assert.equal(pool[0].grupo.visible, true);
+    assert.ok(Math.abs(pool[0].preenchimento.scale.x - pool[0].fundo.scale.x * 0.5) < 1e-4);
+
+    escolta.vida = 0;
+    g.atualizarBarrasVida(0, 0, quat);
+    assert.equal(grupoBarras.visible, false);
+  } finally {
+    g.dispose();
+  }
+});
+
+test('calcularPosicaoAtrasJogador sempre posiciona atrás do campo de visão da câmera', () => {
+  const yaws = [0, Math.PI * 0.5, Math.PI, -Math.PI * 0.5, 0.73, -2.1];
+  const offsets = [0, 0.38, -0.38, 0.72, -0.72, 1.02, -1.02];
+  for (const yaw of yaws) {
+    const frenteX = -Math.sin(yaw);
+    const frenteZ = -Math.cos(yaw);
+    for (const off of offsets) {
+      const [px, pz] = calcularPosicaoAtrasJogador(10, -20, yaw, off, 2.4);
+      const dx = px - 10;
+      const dz = pz - -20;
+      const projFrente = dx * frenteX + dz * frenteZ;
+      assert.ok(projFrente < -0.5, `esperado atrás da câmera para yaw=${yaw}, off=${off}, obteve ${projFrente}`);
+    }
   }
 });

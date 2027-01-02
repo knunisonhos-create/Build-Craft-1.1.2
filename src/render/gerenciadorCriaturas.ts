@@ -378,6 +378,9 @@ interface EntidadeAtiva {
   escoltaNome?: string;
   escoltaEstado?: 'esperando' | 'seguindo';
   escoltaDestinoNome?: string;
+  escoltaUltX?: number;
+  escoltaUltZ?: number;
+  escoltaPresoSeg?: number;
   /** Morador destinatário na segunda vila distante (missão de mensagem). */
   ehNpcOutraVila?: boolean;
   /** Identificador da vila a que este NPC pertence ('principal' | 'outra'). */
@@ -595,6 +598,27 @@ function aproximarAngulo(atual: number, alvo: number, passo: number): number {
   return atual + Math.sign(diff) * passo;
 }
 
+/**
+ * Calcula uma posição estritamente atrás da câmera do jogador no plano XZ.
+ * No referencial Three.js usado por CameraPrimeiraPessoa, a frente é (-sin(yaw), -cos(yaw)),
+ * portanto atrás do jogador é (+sin(yaw), +cos(yaw)).
+ */
+export function calcularPosicaoAtrasJogador(
+  jogX: number,
+  jogZ: number,
+  yaw: number,
+  angOffsetRad = 0,
+  dist = 2.4,
+): [number, number] {
+  const trasX = Math.sin(yaw);
+  const trasZ = Math.cos(yaw);
+  const c = Math.cos(angOffsetRad);
+  const s = Math.sin(angOffsetRad);
+  const dx = trasX * c - trasZ * s;
+  const dz = trasX * s + trasZ * c;
+  return [jogX + dx * dist, jogZ + dz * dist];
+}
+
 export class GerenciadorCriaturas {
   readonly grupo = new THREE.Group();
   private readonly entidades: EntidadeAtiva[] = [];
@@ -783,42 +807,47 @@ export class GerenciadorCriaturas {
     }
   }
 
-  /** Atualiza as barras de vida 3D flutuantes sobre monstros hostis próximos (Olho de Caçador). */
+  /** Atualiza as barras de vida 3D flutuantes sobre monstros próximos (Olho de Caçador) e NPCs escoltados (sempre visível). */
   atualizarBarrasVida(
     jogadorX: number,
     jogadorZ: number,
     cameraQuaternion?: THREE.Quaternion,
   ): void {
-    if (!this.exibirBarrasVidaInimigos) {
-      if (this.grupoBarrasVida.visible) this.ocultarBarrasVida();
-      return;
-    }
-    this.garantirRecursosBarrasVida();
     const MAX_BARRAS = 32;
-    const alcance2 = this.alcanceBarrasVida * this.alcanceBarrasVida;
+    const alcanceInimigos2 = this.alcanceBarrasVida * this.alcanceBarrasVida;
+    const alcanceEscolta = Math.max(this.alcanceBarrasVida, 48);
+    const alcanceEscolta2 = alcanceEscolta * alcanceEscolta;
     let usados = 0;
 
     for (let i = 0; i < this.entidades.length && usados < MAX_BARRAS; i++) {
       const e = this.entidades[i];
-      if (
-        e.vida <= 0 ||
-        e.morrendo ||
-        !e.inst.root.visible ||
-        e.ehAldeia ||
-        e.ehAjudanteEsqueletoJogador ||
-        e.ehEsqueletoAmigoNecromante
-      ) {
+      if (e.vida <= 0 || e.morrendo || !e.inst.root.visible) {
         continue;
       }
-      const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
-      if (!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) {
-        continue;
+      const ehEscoltaBarra = Boolean(e.ehNpcEscoltaMissao);
+      if (!ehEscoltaBarra) {
+        if (!this.exibirBarrasVidaInimigos) continue;
+        if (
+          e.ehAldeia ||
+          e.ehAjudanteEsqueletoJogador ||
+          e.ehEsqueletoAmigoNecromante
+        ) {
+          continue;
+        }
+        const ehNecroHostil = Boolean(e.ehNpcNecromante && e.necromanteHostil);
+        if (!ehNecroHostil && e.def.comportamento !== 'hostil' && !e.corrompidoCristal) {
+          continue;
+        }
       }
       const dx = e.x - jogadorX;
       const dz = e.z - jogadorZ;
       const d2 = dx * dx + dz * dz;
-      if (d2 > alcance2) continue;
+      const limite2 = ehEscoltaBarra ? alcanceEscolta2 : alcanceInimigos2;
+      if (d2 > limite2) continue;
 
+      if (usados === 0) {
+        this.garantirRecursosBarrasVida();
+      }
       const vidaMax = Math.max(1, e.vidaMaxChefe ?? e.vidaMax ?? e.def.vida);
       const pct = Math.max(0, Math.min(1, e.vida / vidaMax));
       const dist = Math.sqrt(d2);
@@ -847,10 +876,15 @@ export class GerenciadorCriaturas {
             : this.matBarraVidaBaixa!;
     }
 
+    if (usados === 0) {
+      if (this.grupoBarrasVida.visible) this.ocultarBarrasVida();
+      return;
+    }
+
     for (let i = usados; i < this.poolBarrasVida.length; i++) {
       this.poolBarrasVida[i].grupo.visible = false;
     }
-    this.grupoBarrasVida.visible = usados > 0;
+    this.grupoBarrasVida.visible = true;
   }
 
   definirBonusCombateHabilidades(opcoes: {
@@ -2837,6 +2871,7 @@ export class GerenciadorCriaturas {
         Boolean(e.ehMercadorAmaldicoado) ||
         Boolean(e.ehForasteiroLobisomem) ||
         Boolean(e.ehLobisomemEvento) ||
+        Boolean(e.ehNpcEscoltaMissao) ||
         dAiSq <= 28 * 28 ||
         e.lacoJogador ||
         Boolean(e.ancoraCorda) ||
@@ -4989,11 +5024,14 @@ export class GerenciadorCriaturas {
     for (let i = 0; i < this.entidades.length; i++) {
       const ex = this.entidades[i];
       if (ex.ehNpcEscoltaMissao && ex.escoltaMissaoId === params.missaoId && ex.vida > 0) {
-        ex.escoltaEstado = params.estado;
+        // Nunca regride de 'seguindo' de volta para 'esperando' em sincronizacoes atrasadas
+        if (ex.escoltaEstado !== 'seguindo' || params.estado === 'seguindo') {
+          ex.escoltaEstado = params.estado;
+        }
         ex.escoltaNome = params.nome;
         ex.escoltaDestinoNome = params.destinoNome;
         if (ex.marcadorExclamacao) {
-          ex.marcadorExclamacao.visible = params.estado === 'esperando';
+          ex.marcadorExclamacao.visible = ex.escoltaEstado === 'esperando';
         }
         return true;
       }
@@ -5004,7 +5042,11 @@ export class GerenciadorCriaturas {
     let spawnY = params.yInicial ?? 1.5;
     let achou = false;
 
-    const raios = params.ehCaverna ? [0, 1.5, 2.8, 4.0] : [2.4, 3.6, 4.8, 0, 1.4, 6.0, 8.0];
+    const raios = params.ehCaverna
+      ? [0, 1.5, 2.8, 4.0]
+      : params.estado === 'seguindo'
+        ? [0, 1.1, 2.0]
+        : [2.4, 3.6, 4.8, 0, 1.4, 6.0, 8.0];
     outer: for (let rIdx = 0; rIdx < raios.length; rIdx++) {
       const r = raios[rIdx];
       const passos = r === 0 ? 1 : 8;
@@ -6215,6 +6257,96 @@ export class GerenciadorCriaturas {
     e.capinadorUltZ = e.z;
   }
 
+  private posicionarEscoltaAtrasDoJogador(
+    e: EntidadeAtiva,
+    ctx: ContextoAtualizacaoCriaturas,
+  ): void {
+    const yaw = ctx.jogadorYaw ?? 0;
+    const frenteX = -Math.sin(yaw);
+    const frenteZ = -Math.cos(yaw);
+    const alturaFisica = Math.max(0.8, e.alturaCorpo * e.def.escala);
+    const angulos = [0, 0.38, -0.38, 0.72, -0.72, 1.02, -1.02];
+    const raios = [2.4, 3.2, 4.1, 1.7];
+
+    for (let limitarDesnivel = 0; limitarDesnivel < 2; limitarDesnivel++) {
+      const desnivelMax = limitarDesnivel === 0 ? 3.5 : Infinity;
+      for (let rIdx = 0; rIdx < raios.length; rIdx++) {
+        const raio = raios[rIdx];
+        for (let aIdx = 0; aIdx < angulos.length; aIdx++) {
+          let [tx, tz] = calcularPosicaoAtrasJogador(
+            ctx.jogadorX,
+            ctx.jogadorZ,
+            yaw,
+            angulos[aIdx],
+            raio,
+          );
+          if (ctx.resolverColisao) {
+            [tx, tz] = ctx.resolverColisao(tx, tz, ctx.jogadorY, alturaFisica, e.raioCorpo);
+          }
+          // Garante estritamente atras da camera mesmo apos resolver colisao
+          if ((tx - ctx.jogadorX) * frenteX + (tz - ctx.jogadorZ) * frenteZ > -0.35) {
+            continue;
+          }
+          if (ctx.estaBloqueadoCaverna?.(tx, tz, ctx.jogadorY)) {
+            continue;
+          }
+          const am = ctx.amostrarMundo(tx, tz, ctx.jogadorY);
+          if (
+            !am ||
+            !Number.isFinite(am.altura) ||
+            am.altura < LIMITE_QUEDA_ABISMO_CRIATURA ||
+            am.ehAgua
+          ) {
+            continue;
+          }
+          if (Math.abs(am.altura - ctx.jogadorY) > desnivelMax) {
+            continue;
+          }
+          e.x = tx;
+          e.z = tz;
+          e.y = am.altura;
+          e.ySoloCache = am.altura;
+          e.velY = 0;
+          e.emAgua = false;
+          e.ultSecoX = tx;
+          e.ultSecoZ = tz;
+          e.ultSoloX = tx;
+          e.ultSoloZ = tz;
+          e.escoltaUltX = tx;
+          e.escoltaUltZ = tz;
+          e.escoltaPresoSeg = 0;
+          e.caminho.pontos = [];
+          e.caminho.indice = 0;
+          e.yaw = Math.atan2(ctx.jogadorX - tx, ctx.jogadorZ - tz);
+          e.modoAnim = 'idle';
+          return;
+        }
+      }
+    }
+
+    // Fallback garantido atras do jogador (nunca na frente da camera)
+    const [fx, fz] = calcularPosicaoAtrasJogador(ctx.jogadorX, ctx.jogadorZ, yaw, 0, 2.0);
+    const amFallback = ctx.amostrarMundo(fx, fz, ctx.jogadorY);
+    const fy =
+      amFallback && Number.isFinite(amFallback.altura) && amFallback.altura >= LIMITE_QUEDA_ABISMO_CRIATURA
+        ? amFallback.altura
+        : ctx.jogadorY;
+    e.x = fx;
+    e.z = fz;
+    e.y = fy;
+    e.ySoloCache = fy;
+    e.velY = 0;
+    e.ultSoloX = fx;
+    e.ultSoloZ = fz;
+    e.escoltaUltX = fx;
+    e.escoltaUltZ = fz;
+    e.escoltaPresoSeg = 0;
+    e.caminho.pontos = [];
+    e.caminho.indice = 0;
+    e.yaw = Math.atan2(ctx.jogadorX - fx, ctx.jogadorZ - fz);
+    e.modoAnim = 'idle';
+  }
+
   private atualizarNpcEscolta(
     e: EntidadeAtiva,
     ctx: ContextoAtualizacaoCriaturas,
@@ -6241,33 +6373,27 @@ export class GerenciadorCriaturas {
 
     if (e.marcadorExclamacao) e.marcadorExclamacao.visible = false;
 
-    if (!ctx.jogadorMorto && dJog > 26) {
-      const ang = Math.random() * Math.PI * 2;
-      const tx = ctx.jogadorX + Math.cos(ang) * 2.2;
-      const tz = ctx.jogadorZ + Math.sin(ang) * 2.2;
-      const am = ctx.amostrarMundo(tx, tz, ctx.jogadorY);
-      if (am && Number.isFinite(am.altura) && !am.ehAgua) {
-        e.x = tx;
-        e.z = tz;
-        e.y = am.altura;
-        e.ySoloCache = am.altura;
-      } else {
-        e.x = ctx.jogadorX;
-        e.z = ctx.jogadorZ;
-        e.y = ctx.jogadorY;
-        e.ySoloCache = ctx.jogadorY;
-      }
-      e.ultSecoX = e.x;
-      e.ultSecoZ = e.z;
-      e.modoAnim = 'idle';
+    if (!ctx.jogadorMorto && (dJog > 26 || (dJog > 8.5 && (e.escoltaPresoSeg ?? 0) >= 2.8))) {
+      this.posicionarEscoltaAtrasDoJogador(e, ctx);
       return;
     }
 
     if (!ctx.jogadorMorto && dJog > 2.8) {
+      const xAntes = e.x;
+      const zAntes = e.z;
       const velEscolta = Math.max(4.8, e.def.velocidadePerseguicao * 1.65);
-      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, velEscolta, dt, ctx, true);
+      this.moverEmDirecao(e, ctx.jogadorX, ctx.jogadorZ, velEscolta, dt, ctx, !e.emAgua);
+      const moveuDist = Math.hypot(e.x - xAntes, e.z - zAntes);
+      if (dJog > 6.5 && moveuDist < Math.max(0.03, dt * 0.4)) {
+        e.escoltaPresoSeg = (e.escoltaPresoSeg ?? 0) + dt;
+      } else {
+        e.escoltaPresoSeg = 0;
+      }
+      e.escoltaUltX = e.x;
+      e.escoltaUltZ = e.z;
       e.modoAnim = dJog > 6.5 ? 'run' : 'walk';
     } else {
+      e.escoltaPresoSeg = 0;
       if (!ctx.jogadorMorto && dJog > 0.25) {
         const yawAlvo = Math.atan2(ctx.jogadorX - e.x, ctx.jogadorZ - e.z);
         e.yaw = aproximarAngulo(e.yaw, yawAlvo, dt * 4.5);

@@ -277,13 +277,13 @@ import {
   BENCAO_ENERGIA_VALOR,
   BENCAO_VIDA_VALOR,
   calcularBonusBencaosAnjo,
-  calcularIndiceNoite,
   criarEstadoBencaosAnjoInicial,
   criarEstadoEventosNoturnosInicial,
   deveCancelarSacrificioPendente,
   ehJanelaInicioSacrificio,
   ehNoiteEvento,
   escolherLocalSinalCeu,
+  obterIndiceNoiteMundo,
   reclamarRecompensaSacrificio,
   sanitizarEstadoBencaosAnjo,
   sanitizarEstadoEventosNoturnos,
@@ -1397,6 +1397,7 @@ export default function App() {
   const ultimaHoraUiRef = useRef<number>(HORA_INICIAL_JOGO);
   const timerFlashRef = useRef<number | null>(null);
   const timerAvisoRef = useRef<number | null>(null);
+  const avisoUrgenteAteRef = useRef<number>(0);
   const rafSonoRef = useRef<number | null>(null);
   const contadorFornoRef = useRef(1);
   const contadorForjaRef = useRef(1);
@@ -1428,17 +1429,30 @@ export default function App() {
     };
   }, [inventario, vida, bonusEnergiaCulinaria, bonusBencaosAnjo.energiaBonusPermanente]);
 
-  const mostrarAvisoHud = useCallback((msg: string) => {
-    setAvisoHud(msg);
-    if (timerAvisoRef.current !== null) {
-      window.clearTimeout(timerAvisoRef.current);
-    }
-    const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(msg);
-    timerAvisoRef.current = window.setTimeout(() => {
-      setAvisoHud(null);
-      timerAvisoRef.current = null;
-    }, ehAlertaCheia ? 3200 : 2400);
-  }, []);
+  const mostrarAvisoHud = useCallback(
+    (msg: string, opcoes?: { urgente?: boolean; duracaoMs?: number }) => {
+      const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(msg);
+      const ehUrgente = Boolean(opcoes?.urgente || ehAlertaCheia);
+      const agora = performance.now();
+      if (!ehUrgente && agora < avisoUrgenteAteRef.current) {
+        return;
+      }
+      const duracao = opcoes?.duracaoMs ?? (ehAlertaCheia ? 3200 : ehUrgente ? 5200 : 2400);
+      if (ehUrgente) {
+        avisoUrgenteAteRef.current = agora + duracao;
+      }
+      setAvisoHud(msg);
+      if (timerAvisoRef.current !== null) {
+        window.clearTimeout(timerAvisoRef.current);
+      }
+      timerAvisoRef.current = window.setTimeout(() => {
+        setAvisoHud(null);
+        timerAvisoRef.current = null;
+        avisoUrgenteAteRef.current = 0;
+      }, duracao);
+    },
+    [],
+  );
 
   const registrarDanoInimigosHud = useCallback((resultados: ReadonlyArray<ResultadoAtaque>) => {
     const agora = performance.now();
@@ -1551,10 +1565,9 @@ export default function App() {
       if (!res.ok) {
         return { ok: false, motivo: 'Não foi possível iniciar (já ativo, vila sem NPCs ou sem local livre a ~200 tiles).' };
       }
-      const diaAtual = obterDiaNoMundo(eng.obterHorasDecorridasMundo());
       const proxEv: EstadoEventosNoturnos = {
         ...criarEstadoEventosNoturnosInicial(),
-        noiteSorteada: calcularIndiceNoite(diaAtual, horaRef.current),
+        noiteSorteada: obterIndiceNoiteMundo(eng.obterHorasDecorridasMundo()),
         evento: 'sacrificio',
         sacrificioVilaId: res.vilaId ?? vid,
         sacrificioIniciado: true,
@@ -1585,7 +1598,7 @@ export default function App() {
           diaSorteado: atual.diaSorteado || diaAtual,
           evento: 'mercador_amaldicoado',
           maldicaoAtiva: true,
-          noiteMaldicao: calcularIndiceNoite(diaAtual, Math.max(horaRef.current, 6)),
+          noiteMaldicao: obterIndiceNoiteMundo(eng.obterHorasDecorridasMundo()),
           cacadorSpawnado: true,
           cacadorEncerrado: false,
           cacadorRecompensaConcedida: false,
@@ -1641,7 +1654,7 @@ export default function App() {
           forasteiroAtivo: false,
           investigacaoIniciada: true,
           lobisomemTransformado: true,
-          noiteLobisomem: calcularIndiceNoite(diaAtual, Math.max(horaRef.current, 6)),
+          noiteLobisomem: obterIndiceNoiteMundo(eng.obterHorasDecorridasMundo()),
           mortesMoradoresLobisomem: 0,
           lobisomemEncerrado: false,
           lobisomemRecompensaConcedida: false,
@@ -1665,7 +1678,7 @@ export default function App() {
         investigacaoIniciada: false,
         pistasLobisomem: [],
         lobisomemTransformado: false,
-        noiteLobisomem: calcularIndiceNoite(diaAtual, Math.max(horaRef.current, 6)),
+        noiteLobisomem: obterIndiceNoiteMundo(eng.obterHorasDecorridasMundo()),
         mortesMoradoresLobisomem: 0,
         lobisomemEncerrado: false,
         lobisomemRecompensaConcedida: false,
@@ -2340,8 +2353,7 @@ export default function App() {
             if (engEvento) {
               const evAtual = eventoNoturnoRef.current;
               if (ehNoiteEvento(h)) {
-                const diaAtualEv = obterDiaNoMundo(engEvento.obterHorasDecorridasMundo());
-                const indiceNoite = calcularIndiceNoite(diaAtualEv, h);
+                const indiceNoite = obterIndiceNoiteMundo(engEvento.obterHorasDecorridasMundo());
                 if (evAtual.noiteSorteada !== indiceNoite) {
                   const sorteado = sortearEventoNoite();
                   let proxEv: EstadoEventosNoturnos = {
@@ -2429,6 +2441,7 @@ export default function App() {
 
               // Eventos diurnos (O Mercador Amaldiçoado)
               const diaAtualDia = obterDiaNoMundo(engEvento.obterHorasDecorridasMundo());
+              const diaCalendarioDia = h < 6 ? diaAtualDia + 1 : diaAtualDia;
               let evDia = eventoDiurnoRef.current;
 
               // Ataque inimigo diário à vila (1×/dia em qualquer hora [0,24), marchando sempre da mesma direção a 200 tiles)
@@ -2575,7 +2588,7 @@ export default function App() {
               }
 
               // Spawn do único Caçador Amaldiçoado às 21:00 da mesma noite
-              if (deveSpawnarCacadorAmaldicoado(evDia, diaAtualDia, h)) {
+              if (deveSpawnarCacadorAmaldicoado(evDia, diaCalendarioDia, h)) {
                 const okC = engEvento.spawnarCacadorAmaldicoadoProximo();
                 if (okC) {
                   evDia = { ...evDia, cacadorSpawnado: true };
@@ -2633,7 +2646,7 @@ export default function App() {
                         ...evDia,
                         lobisomemVilaId: resFor.vilaId ?? vilaIdJog,
                         forasteiroAtivo: true,
-                        noiteLobisomem: calcularIndiceNoite(diaAtualDia, h),
+                        noiteLobisomem: obterIndiceNoiteMundo(engEvento.obterHorasDecorridasMundo()),
                       };
                       eventoDiurnoRef.current = evDia;
                       setEventoDiurno(evDia);
@@ -2666,7 +2679,7 @@ export default function App() {
               }
 
               // Transformação às 18:30 se o forasteiro continuar na vila
-              if (deveTransformarLobisomem(evDia, diaAtualDia, h)) {
+              if (deveTransformarLobisomem(evDia, diaCalendarioDia, h)) {
                 const okT = engEvento.transformarForasteiroEmLobisomem(
                   evDia.lobisomemVilaId ?? 'principal',
                   evDia.mortesMoradoresLobisomem,
@@ -3170,7 +3183,10 @@ export default function App() {
               escoltaIniciada = prox.missao.escolta;
               const proxMap = { ...pvMap, [alvoVilaId]: { ...progV, missao: prox } };
               progressoVilasRef.current = proxMap;
-              setProgressoVilas(proxMap);
+              setProgressoVilas((prev) => ({
+                ...prev,
+                [alvoVilaId]: { ...(prev[alvoVilaId] ?? progV), missao: prox },
+              }));
               if (alvoVilaId === 'principal') {
                 missoesEventoRef.current = prox;
                 setMissoesEvento(prox);
@@ -3181,6 +3197,7 @@ export default function App() {
             tocarSfxUi('confirm');
             mostrarAvisoHud(
               `${escoltaIniciada.npcNome} está seguindo você! Escolte até ${escoltaIniciada.destinoVilaNome}.`,
+              { urgente: true, duracaoMs: 4000 },
             );
           }
         },
@@ -3235,7 +3252,10 @@ export default function App() {
             if (precisaCommitEstado(ant, prox)) {
               const proxMap = { ...pvMap, [alvoVilaId]: { ...progV, missao: prox } };
               progressoVilasRef.current = proxMap;
-              setProgressoVilas(proxMap);
+              setProgressoVilas((prev) => ({
+                ...prev,
+                [alvoVilaId]: { ...(prev[alvoVilaId] ?? progV), missao: prox },
+              }));
               if (alvoVilaId === 'principal') {
                 missoesEventoRef.current = prox;
                 setMissoesEvento(prox);
@@ -3260,10 +3280,14 @@ export default function App() {
             tocarSfxUi('confirm');
             mostrarAvisoHud(
               `${notifStatus.nome} chegou em segurança em ${notifStatus.destino}! Volte ao aldeão da vila para receber sua recompensa.`,
+              { urgente: true, duracaoMs: 5000 },
             );
           } else if (notifStatus?.tipo === 'caido') {
             tocarSfxUi('denied');
-            mostrarAvisoHud(`${notifStatus.nome} caiu em combate! A missão de escolta falhou.`);
+            mostrarAvisoHud(
+              `${notifStatus.nome} caiu em combate! A missão de escolta falhou.`,
+              { urgente: true, duracaoMs: 6000 },
+            );
           }
         },
         onInteragirNpcOutraVila: () => {
@@ -6653,9 +6677,10 @@ export default function App() {
     const ehNoite = horaInicioSono < 6 || horaInicioSono >= 18;
     const novaHoraAlvo = ehNoite ? 6.0 : 19.0;
     const diaInicioSono = obterDiaNoMundo(engineRef.current?.obterHorasDecorridasMundo() ?? 0);
+    const diaCalendarioSono = horaInicioSono < 6 ? diaInicioSono + 1 : diaInicioSono;
     const interrupcaoCacador = verificarInterrupcaoSonoPorCacador(
       eventoDiurnoRef.current,
-      diaInicioSono,
+      diaCalendarioSono,
       horaInicioSono,
       novaHoraAlvo,
     );
@@ -6667,7 +6692,7 @@ export default function App() {
     }
     const interrupcaoLobisomem = verificarInterrupcaoSonoPorLobisomem(
       eventoDiurnoRef.current,
-      diaInicioSono,
+      diaCalendarioSono,
       horaInicioSono,
       novaHoraAlvo,
     );
@@ -8053,6 +8078,7 @@ export default function App() {
 
           {avisoHud && (() => {
             const ehAlertaCheia = /mochila.*cheia|cheia.*mochila|mochila pesada/i.test(avisoHud);
+            const ehFalhaMissao = /caiu em combate|missão.*falhou/i.test(avisoHud);
             if (ehAlertaCheia) {
               return (
                 <div
@@ -8063,6 +8089,17 @@ export default function App() {
                   <span className="font-display text-xl font-extrabold uppercase tracking-wide text-rose-100 sm:text-3xl">
                     {avisoHud}
                   </span>
+                </div>
+              );
+            }
+            if (ehFalhaMissao) {
+              return (
+                <div
+                  role="alert"
+                  className="pointer-events-none fixed left-1/2 top-20 z-[70] flex max-w-[min(92vw,560px)] -translate-x-1/2 items-center gap-2.5 rounded-xl border-2 border-rose-400/85 bg-[#220b10]/95 px-5 py-2.5 text-sm font-bold text-rose-100 shadow-[0_0_24px_rgba(244,63,94,0.4)] backdrop-blur-sm"
+                >
+                  <AlertTriangle className="h-5 w-5 shrink-0 text-rose-300" />
+                  <span>{avisoHud}</span>
                 </div>
               );
             }

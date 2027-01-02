@@ -19,6 +19,7 @@ import {
   escolherLocalRitualSacrificio,
   escolherLocalSinalCeu,
   INTERVALO_MORTE_SACRIFICIO_SEG,
+  obterIndiceNoiteMundo,
   reclamarRecompensaSacrificio,
   sanitizarEstadoBencaosAnjo,
   sanitizarEstadoEventosNoturnos,
@@ -59,6 +60,22 @@ test('ehNoiteEvento e calcularIndiceNoite agrupam 18h..05h59 na mesma noite', ()
   assert.equal(calcularIndiceNoite(3, 19), 3);
   assert.equal(calcularIndiceNoite(4, 2), 3);
   assert.equal(calcularIndiceNoite(4, 18), 4);
+});
+
+test('obterIndiceNoiteMundo mantém a mesma noite de 18:00 até 05:59 sem reiniciar à meia-noite', () => {
+  // Ciclo começa às 06:00 (horasNoMundo = 0). Noite 1 vai de 12h (18:00) até <24h (05:59)
+  assert.equal(obterIndiceNoiteMundo(12.0), 1);
+  assert.equal(obterIndiceNoiteMundo(17.99), 1); // 23:59
+  assert.equal(obterIndiceNoiteMundo(18.0), 1); // 00:00 (meia-noite)
+  assert.equal(obterIndiceNoiteMundo(23.99), 1); // 05:59 (antes do amanhecer)
+  assert.equal(obterIndiceNoiteMundo(24.0), 2); // 06:00 (amanhecer do Dia 2)
+
+  // Noite 2 (18:00 do Dia 2 até 05:59 antes do Dia 3): índice permanece 2 antes e depois de 00:00
+  assert.equal(obterIndiceNoiteMundo(36.0), 2);
+  assert.equal(obterIndiceNoiteMundo(41.99), 2);
+  assert.equal(obterIndiceNoiteMundo(42.0), 2);
+  assert.equal(obterIndiceNoiteMundo(47.99), 2);
+  assert.equal(obterIndiceNoiteMundo(48.0), 3);
 });
 
 test('calcularDirecaoCardeal segue referencial Three.js (-Z Norte, +X Leste)', () => {

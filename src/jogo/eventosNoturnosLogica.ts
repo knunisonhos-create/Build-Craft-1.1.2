@@ -136,6 +136,16 @@ export function calcularIndiceNoite(dia: number, hora: number): number {
 }
 
 /**
+ * Calcula o índice estável da noite usando `horasNoMundo` (que inicia em 0 às 06:00 do Dia 1).
+ * Como cada ciclo de 24h do mundo vai de 06:00 até 05:59 do dia seguinte, toda a janela noturna
+ * (18:00..23:59 e 00:00..05:59) mantém o mesmo índice até o amanhecer real às 06:00.
+ */
+export function obterIndiceNoiteMundo(horasNoMundo: number): number {
+  if (!Number.isFinite(horasNoMundo) || horasNoMundo <= 0) return 1;
+  return Math.floor(horasNoMundo / 24) + 1;
+}
+
+/**
  * Sorteia o evento da noite. Cada um dos três eventos tem exatamente 10% de chance por noite (máx. 1 por noite).
  */
 export function sortearEventoNoite(rng: () => number = Math.random): TipoEventoNoturno {

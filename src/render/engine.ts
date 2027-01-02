@@ -281,6 +281,7 @@ import {
 } from '../jogo/indicadoresDanoLogica';
 import {
   GerenciadorCriaturas,
+  calcularPosicaoAtrasJogador,
   type InfoAmostraMundoCriatura,
   type ResultadoAtaque,
 } from './gerenciadorCriaturas';
@@ -4229,6 +4230,11 @@ export class EngineIlha {
         } else if (npcAlvo.tipo === 'npc_escolta_missao') {
           if (npcAlvo.estado === 'esperando') {
             this.criaturas.iniciarSeguimentoNpcEscolta(npcAlvo.missaoId);
+            for (let k = 0; k < this.escoltasMissaoPendentes.length; k++) {
+              if (this.escoltasMissaoPendentes[k].missaoId === npcAlvo.missaoId) {
+                this.escoltasMissaoPendentes[k].estado = 'seguindo';
+              }
+            }
             this.callbacks.onIniciarEscoltaMissao?.({
               vilaId: npcAlvo.vilaId,
               missaoId: npcAlvo.missaoId,
@@ -10902,8 +10908,9 @@ export class EngineIlha {
           let cavernaId: string | undefined;
 
           if (esc.estado === 'seguindo' && distEsc > 26) {
-            alvoMundoX = jMx + 1.8;
-            alvoMundoZ = jMz + 1.8;
+            const [atrasX, atrasZ] = calcularPosicaoAtrasJogador(jMx, jMz, this.cameraFP.yaw, 0, 2.4);
+            alvoMundoX = atrasX;
+            alvoMundoZ = atrasZ;
             yInicial = this.cameraFP.posicao.y - 1.65;
           } else if (
             esc.estado === 'esperando' &&
