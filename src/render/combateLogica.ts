@@ -622,9 +622,14 @@ export function iniciarPuxadaArco(
   return { puxando: true, tensao: 0.08, armaId };
 }
 
-export function atualizarPuxadaArco(estado: EstadoTensaoArco, dt: number): EstadoTensaoArco {
+export function atualizarPuxadaArco(
+  estado: EstadoTensaoArco,
+  dt: number,
+  velocidadeCargaMult = 1,
+): EstadoTensaoArco {
   if (!estado.puxando) return estado;
-  const prox = Math.min(1, estado.tensao + Math.max(0, dt) / TEMPO_PUXADA_COMPLETA_ARCO_SEG);
+  const mult = Number.isFinite(velocidadeCargaMult) && velocidadeCargaMult > 0 ? velocidadeCargaMult : 1;
+  const prox = Math.min(1, estado.tensao + (Math.max(0, dt) * mult) / TEMPO_PUXADA_COMPLETA_ARCO_SEG);
   return { ...estado, tensao: prox };
 }
 

@@ -305,7 +305,7 @@ export function calcularProtecaoBonusAtiva(
   encantoArmaId: TipoItemId | null | undefined,
 ): number {
   let bonus = 0;
-  if (e.pelePedraSeg > 0) bonus += 8;
+  if (e.pelePedraSeg > 0) bonus += 12;
   if (e.escudoArcanoSeg > 0) bonus += 12;
   if (encantoArmaId === 'encantamento_guardiao') bonus += 4;
   return bonus;
@@ -313,7 +313,7 @@ export function calcularProtecaoBonusAtiva(
 
 /** Dano bônus vindo de poção de força. */
 export function calcularDanoBonusAlquimia(e: EstadoBuffsMagiaAlquimia): number {
-  return e.forcaSeg > 0 ? 5 : 0;
+  return e.forcaSeg > 0 ? 8 : 0;
 }
 
 export function obterEncantoArmaAtiva(inv: {
@@ -326,7 +326,7 @@ export function obterEncantoArmaAtiva(inv: {
 export const DURACOES_ALQUIMIA_SEG = {
   regeneracao: 60,
   visaoNoturna: 300,
-  invisibilidade: 30,
-  forca: 180,
-  pelePedra: 180,
+  invisibilidade: 60,
+  forca: 300,
+  pelePedra: 300,
 } as const;

@@ -40,9 +40,14 @@ import {
   criarPlantacoesIniciaisParaVila,
   gerarOfertasLegumesLoja,
 } from './plantacaoVilaLogica';
+import {
+  atualizarPuxadaArco,
+  criarEstadoTensaoArco,
+  iniciarPuxadaArco,
+} from '../render/combateLogica';
 
-test('árvore hexagonal possui centro + 6 anéis (48 nós), grafo simétrico, conectado e sem sobreposição', () => {
-  assert.equal(LISTA_HABILIDADES.length, 48);
+test('árvore hexagonal possui centro + 6 anéis (49 nós), grafo simétrico, conectado e sem sobreposição', () => {
+  assert.equal(LISTA_HABILIDADES.length, 49);
   assert.ok(ARESTAS_HABILIDADES.length >= 75);
 
   const contagemPorAnel = [0, 0, 0, 0, 0, 0, 0];
@@ -57,7 +62,7 @@ test('árvore hexagonal possui centro + 6 anéis (48 nós), grafo simétrico, co
       );
     }
   }
-  assert.deepEqual(contagemPorAnel, [1, 6, 8, 9, 9, 9, 6]);
+  assert.deepEqual(contagemPorAnel, [1, 7, 8, 9, 9, 9, 6]);
 
   // Conectividade a partir do centro via BFS
   const visitados = new Set<HabilidadeId>(['centro']);
@@ -105,9 +110,9 @@ test('compra exige hexágono adjacente e ponto disponível; cercar o centro pote
   // Sem pontos não compra outro
   assert.equal(comprarHabilidade(est, 'tiro_certo').ok, false);
 
-  // Compra os outros 5 vizinhos do centro para potencializar o centro
-  est = { ...est, pontos: 5 };
-  for (const id of ['tiro_certo', 'pele_dura', 'folego', 'maos_habeis', 'olho_cacador'] as const) {
+  // Compra os outros 6 vizinhos do centro para potencializar o centro
+  est = { ...est, pontos: 6 };
+  for (const id of ['tiro_certo', 'pele_dura', 'vigor', 'folego', 'maos_habeis', 'olho_cacador'] as const) {
     const r = comprarHabilidade(est, id);
     assert.equal(r.ok, true, r.motivo);
     est = r.estado;
@@ -153,7 +158,7 @@ test('sanitizarEstadoHabilidades protege contra dados inválidos', () => {
   assert.ok(!s.desbloqueadas.includes('invalida' as HabilidadeId));
 });
 
-test('todas as 48 habilidades aplicam efeito base e potencializado em calcularBonusHabilidades', () => {
+test('todas as 49 habilidades aplicam efeito base e potencializado em calcularBonusHabilidades', () => {
   const estZero = criarEstadoHabilidadesInicial();
   const base = calcularBonusHabilidades(estZero);
 
@@ -165,8 +170,9 @@ test('todas as 48 habilidades aplicam efeito base e potencializado em calcularBo
   }> = [
     { id: 'centro', campo: 'xpMult', normal: 1.05, potencializada: 1.15 },
     { id: 'golpe_preciso', campo: 'danoCorpoMult', normal: 1.08, potencializada: 1.16 },
-    { id: 'tiro_certo', campo: 'danoArcoMult', normal: 1.08, potencializada: 1.16 },
+    { id: 'tiro_certo', campo: 'arcoCargaVelMult', normal: 1.3, potencializada: 1.5 },
     { id: 'pele_dura', campo: 'danoRecebidoMult', normal: 0.94, potencializada: 0.88 },
+    { id: 'vigor', campo: 'energiaCustoMult', normal: 0.75, potencializada: 0.6 },
     { id: 'folego', campo: 'energiaRegenMult', normal: 1.15, potencializada: 1.3 },
     { id: 'maos_habeis', campo: 'coletaVelMult', normal: 1.1, potencializada: 1.2 },
     { id: 'olho_cacador', campo: 'olhoCacadorAlcanceBonus', normal: 8, potencializada: 16 },
@@ -418,4 +424,10 @@ test('efeitos mecânicos de coleta, combate, forja, encantamento, culinária e p
     }),
     1,
   );
+
+  // Tiro Certo acelera o carregamento do arco em +30% (1.3x) / +50% (1.5x)
+  const iniArco = iniciarPuxadaArco(criarEstadoTensaoArco(), 'arco_simples', true, true);
+  const tBase = atualizarPuxadaArco(iniArco, 0.5, 1).tensao - iniArco.tensao;
+  const tRapido = atualizarPuxadaArco(iniArco, 0.5, 1.3).tensao - iniArco.tensao;
+  assert.ok(Math.abs(tRapido / tBase - 1.3) < 1e-6);
 });

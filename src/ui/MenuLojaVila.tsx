@@ -1,14 +1,19 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import {
   CATALOGO_ITENS,
-  LABEL_CATEGORIA_ECONOMIA,
   calcularCapacidadeMochila,
   contarItemNaMochila,
   jogadorPossuiItem,
   type EstadoInventario,
   type TipoItemId,
 } from '../jogo/inventarioLogica';
+import {
+  GRUPOS_ORGANIZACAO_ITENS,
+  agruparPorCategoriaAplicacao,
+  classificarGrupoItem,
+  obterAplicacaoItem,
+} from '../jogo/organizacaoItensLogica';
 import {
   OFERTAS_LOJA_VILA,
   QTD_POR_MOEDA_LOTE_MINIMO,
@@ -172,36 +177,41 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
     }),
   ];
 
-  const ofertasCompra = todasOfertasCompra.filter((o) => correspondeFiltro(o, filtroCompra));
+  const ofertasCompra = useMemo(
+    () => todasOfertasCompra.filter((o) => correspondeFiltro(o, filtroCompra)),
+    [todasOfertasCompra, filtroCompra],
+  );
+  const gruposCompra = useMemo(
+    () => agruparPorCategoriaAplicacao(ofertasCompra, (o) => o.itemId),
+    [ofertasCompra],
+  );
   const qtdEstacoes = todasOfertasCompra.filter((o) => o.origem === 'estacao').length;
 
-  const itensVendaveis = inventario.mochila
-    .map((slot, idx) => ({ slot, idx }))
-    .filter((x): x is { slot: NonNullable<EstadoInventario['mochila'][number]>; idx: number } =>
-      Boolean(x.slot && x.slot.itemId !== 'moeda'),
-    );
+  const itensVendaveis = useMemo(
+    () =>
+      inventario.mochila
+        .map((slot, idx) => ({ slot, idx }))
+        .filter((x): x is { slot: NonNullable<EstadoInventario['mochila'][number]>; idx: number } =>
+          Boolean(x.slot && x.slot.itemId !== 'moeda'),
+        ),
+    [inventario.mochila],
+  );
+  const gruposVenda = useMemo(
+    () => agruparPorCategoriaAplicacao(itensVendaveis, (v) => v.slot.itemId),
+    [itensVendaveis],
+  );
 
   const ofertaAtiva =
     aba === 'comprar'
-      ? (ofertasCompra.find((o) => o.id === selecionadoId) ?? ofertasCompra[0] ?? null)
+      ? (ofertasCompra.find((o) => o.id === selecionadoId) ?? gruposCompra[0]?.itens[0] ?? null)
       : null;
 
   const vendavelAtivo =
     aba === 'vender'
-      ? (itensVendaveis.find((v) => String(v.idx) === selecionadoId) ?? itensVendaveis[0] ?? null)
+      ? (itensVendaveis.find((v) => String(v.idx) === selecionadoId) ?? gruposVenda[0]?.itens[0] ?? null)
       : null;
 
   const colunasCompra = semRolagem && ofertasCompra.length <= 3 ? 3 : 6;
-  const totalSlotsCompra = semRolagem
-    ? Math.max(colunasCompra, Math.ceil(ofertasCompra.length / colunasCompra) * colunasCompra)
-    : Math.max(
-        SLOTS_GRADE_MIN_COMPRA,
-        Math.ceil(ofertasCompra.length / 6) * 6,
-      );
-  const totalSlotsVenda = Math.max(
-    SLOTS_GRADE_MIN_VENDA,
-    Math.ceil(itensVendaveis.length / 6) * 6,
-  );
 
   const tituloLoja =
     tituloCustomizado ??
@@ -307,58 +317,112 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
           </div>
         )}
 
-        {/* Grade Y×Y somente com ícones (sem texto, sem preço e sem botões nos slots) */}
-        <div className={semRolagem ? 'p-4' : 'scroll-fino min-h-0 flex-1 overflow-y-auto p-4'}>
+        {/* Grades Y×Y agrupadas por categoria e aplicação (somente ícones e quantidades nos slots) */}
+        <div className={semRolagem ? 'space-y-3 p-4' : 'scroll-fino min-h-0 flex-1 space-y-3 overflow-y-auto p-4'}>
           {aba === 'comprar' ? (
-            <GradeItensPadrao colunas={colunasCompra}>
-              {Array.from({ length: totalSlotsCompra }, (_, i) => {
-                const oferta = ofertasCompra[i] ?? null;
-                if (!oferta) {
-                  return <SlotItemPadrao key={`vazio-c-${i}`} itemId={null} />;
-                }
-                const podePagar = moedas >= oferta.precoMoedas;
-                const indisponivel = oferta.esgotado || oferta.bolsaJaLiberada || !podePagar;
+            gruposCompra.length > 0 ? (
+              gruposCompra.map((grupo) => {
+                const slotsVaziosGrupo =
+                  gruposCompra.length === 1
+                    ? Math.max(
+                        0,
+                        (semRolagem
+                          ? Math.max(colunasCompra, Math.ceil(grupo.itens.length / colunasCompra) * colunasCompra)
+                          : Math.max(SLOTS_GRADE_MIN_COMPRA, Math.ceil(grupo.itens.length / 6) * 6)) -
+                          grupo.itens.length,
+                      )
+                    : 0;
                 return (
-                  <SlotItemPadrao
-                    key={oferta.id}
-                    itemId={oferta.itemId}
-                    quantidade={contarItemNaMochila(inventario, oferta.itemId)}
-                    selecionado={ofertaAtiva?.id === oferta.id}
-                    indisponivel={indisponivel}
-                    tamanhoIconeClassName="h-10 w-10"
-                    onClick={() => {
-                      setSelecionadoId(oferta.id);
-                      setFeedback('');
-                    }}
-                  />
+                  <section key={grupo.id}>
+                    <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                        {grupo.nome}
+                      </span>
+                      <span className="text-[10px] text-slate-400 tabular-nums">
+                        {grupo.itens.length} {grupo.itens.length === 1 ? 'oferta' : 'ofertas'}
+                      </span>
+                    </div>
+                    <GradeItensPadrao colunas={colunasCompra}>
+                      {grupo.itens.map((oferta) => {
+                        const podePagar = moedas >= oferta.precoMoedas;
+                        const indisponivel = oferta.esgotado || oferta.bolsaJaLiberada || !podePagar;
+                        return (
+                          <SlotItemPadrao
+                            key={oferta.id}
+                            itemId={oferta.itemId}
+                            quantidade={contarItemNaMochila(inventario, oferta.itemId)}
+                            selecionado={ofertaAtiva?.id === oferta.id}
+                            indisponivel={indisponivel}
+                            tamanhoIconeClassName="h-10 w-10"
+                            onClick={() => {
+                              setSelecionadoId(oferta.id);
+                              setFeedback('');
+                            }}
+                          />
+                        );
+                      })}
+                      {Array.from({ length: slotsVaziosGrupo }, (_, i) => (
+                        <SlotItemPadrao key={`vazio-c-${grupo.id}-${i}`} itemId={null} />
+                      ))}
+                    </GradeItensPadrao>
+                  </section>
                 );
-              })}
-            </GradeItensPadrao>
+              })
+            ) : (
+              <div className="py-10 text-center text-xs text-slate-500">
+                Nenhuma oferta disponível nesta categoria.
+              </div>
+            )
+          ) : gruposVenda.length > 0 ? (
+            gruposVenda.map((grupo) => {
+              const slotsVaziosGrupo =
+                gruposVenda.length === 1
+                  ? Math.max(
+                      0,
+                      Math.max(SLOTS_GRADE_MIN_VENDA, Math.ceil(grupo.itens.length / 6) * 6) -
+                        grupo.itens.length,
+                    )
+                  : 0;
+              return (
+                <section key={grupo.id}>
+                  <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-emerald-200/90">
+                      {grupo.nome}
+                    </span>
+                    <span className="text-[10px] text-slate-400 tabular-nums">
+                      {grupo.itens.length} {grupo.itens.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  </div>
+                  <GradeItensPadrao colunas={6}>
+                    {grupo.itens.map((entry) => {
+                      const loteMin = ehItemVendaLoteMinimo(entry.slot.itemId);
+                      const semLote = loteMin && entry.slot.quantidade < QTD_POR_MOEDA_LOTE_MINIMO;
+                      return (
+                        <SlotItemPadrao
+                          key={`${entry.idx}-${entry.slot.itemId}`}
+                          itemId={entry.slot.itemId}
+                          quantidade={entry.slot.quantidade}
+                          selecionado={vendavelAtivo?.idx === entry.idx}
+                          indisponivel={semLote}
+                          tamanhoIconeClassName="h-10 w-10"
+                          onClick={() => {
+                            setSelecionadoId(String(entry.idx));
+                            setFeedback('');
+                          }}
+                        />
+                      );
+                    })}
+                    {Array.from({ length: slotsVaziosGrupo }, (_, i) => (
+                      <SlotItemPadrao key={`vazio-v-${grupo.id}-${i}`} itemId={null} />
+                    ))}
+                  </GradeItensPadrao>
+                </section>
+              );
+            })
           ) : (
-            <GradeItensPadrao colunas={6}>
-              {Array.from({ length: totalSlotsVenda }, (_, i) => {
-                const entry = itensVendaveis[i] ?? null;
-                if (!entry) {
-                  return <SlotItemPadrao key={`vazio-v-${i}`} itemId={null} />;
-                }
-                const loteMin = ehItemVendaLoteMinimo(entry.slot.itemId);
-                const semLote = loteMin && entry.slot.quantidade < QTD_POR_MOEDA_LOTE_MINIMO;
-                return (
-                  <SlotItemPadrao
-                    key={`${entry.idx}-${entry.slot.itemId}`}
-                    itemId={entry.slot.itemId}
-                    quantidade={entry.slot.quantidade}
-                    selecionado={vendavelAtivo?.idx === entry.idx}
-                    indisponivel={semLote}
-                    tamanhoIconeClassName="h-10 w-10"
-                    onClick={() => {
-                      setSelecionadoId(String(entry.idx));
-                      setFeedback('');
-                    }}
-                  />
-                );
-              })}
-            </GradeItensPadrao>
+            <div className="py-10 text-center text-xs text-slate-400">
+              Você não tem itens para vender na mochila.
+            </div>
           )}
         </div>
 
@@ -390,7 +454,8 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
                             {def.nome}
                           </span>
                           <span className="text-xs text-slate-400">
-                            {LABEL_CATEGORIA_ECONOMIA[def.categoriaEconomia]} ·{' '}
+                            {GRUPOS_ORGANIZACAO_ITENS[classificarGrupoItem(def.id)].nome} ·{' '}
+                            {obterAplicacaoItem(def.id)} ·{' '}
                             {textoOrigemOferta(ofertaAtiva)}
                             {ofertaAtiva.estoqueTexto ? ` · ${ofertaAtiva.estoqueTexto}` : ''}
                           </span>
@@ -485,8 +550,8 @@ export const MenuLojaVila: React.FC<MenuLojaVilaProps> = ({
                       <div className="flex flex-wrap items-baseline gap-2">
                         <span className="text-base font-semibold text-slate-100">{def.nome}</span>
                         <span className="text-xs text-slate-400 tabular-nums">
-                          {LABEL_CATEGORIA_ECONOMIA[def.categoriaEconomia]} · Na mochila:{' '}
-                          {slot.quantidade} un.
+                          {GRUPOS_ORGANIZACAO_ITENS[classificarGrupoItem(def.id)].nome} ·{' '}
+                          {obterAplicacaoItem(def.id)} · Na mochila: {slot.quantidade} un.
                         </span>
                       </div>
                       <p className="mt-1 text-xs leading-relaxed text-emerald-300 tabular-nums">

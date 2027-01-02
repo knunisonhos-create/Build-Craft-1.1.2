@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Flame, Utensils, X } from 'lucide-react';
 import {
   DURACAO_FOGUEIRA_HORAS,
@@ -12,6 +12,12 @@ import {
   CATALOGO_ITENS,
   type EstadoInventario,
 } from '../jogo/inventarioLogica';
+import {
+  GRUPOS_ORGANIZACAO_ITENS,
+  agruparPorCategoriaAplicacao,
+  classificarGrupoItem,
+  obterAplicacaoItem,
+} from '../jogo/organizacaoItensLogica';
 import {
   contarItemComBaus,
   jogadorPossuiItemComBaus,
@@ -49,9 +55,12 @@ export function MenuFogueira({
   );
   const temPederneira = jogadorPossuiItemComBaus(inventario, bausProximos, 'pederneira_pedra');
   const bloqueadoSemPederneira = !estado.acesa && !temPederneira;
+  const gruposReceitas = useMemo(
+    () => agruparPorCategoriaAplicacao(RECEITAS_FOGUEIRA, (r) => r.resultadoId),
+    [],
+  );
   const receitaAtiva =
     RECEITAS_FOGUEIRA.find((r) => r.id === receitaSelId) ?? RECEITAS_FOGUEIRA[0] ?? null;
-  const totalSlots = Math.max(8, Math.ceil(RECEITAS_FOGUEIRA.length / 4) * 4);
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/50 px-4">
@@ -158,26 +167,36 @@ export function MenuFogueira({
               </button>
             </div>
 
-            {/* Grade Y×Y somente com ícone */}
-            <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
-              <GradeItensPadrao colunas={4}>
-                {Array.from({ length: totalSlots }, (_, i) => {
-                  const r = RECEITAS_FOGUEIRA[i] ?? null;
-                  if (!r) return <SlotItemPadrao key={`vazio-${i}`} itemId={null} />;
-                  const check = podeAssarNaFogueira(inventario, r, estado.acesa, { bausProximos });
-                  return (
-                    <SlotItemPadrao
-                      key={r.id}
-                      itemId={r.resultadoId}
-                      quantidade={contarItemComBaus(inventario, bausProximos, r.resultadoId)}
-                      selecionado={receitaAtiva?.id === r.id}
-                      semRecursos={!check.ok}
-                      tamanhoIconeClassName="h-10 w-10"
-                      onClick={() => setReceitaSelId(r.id)}
-                    />
-                  );
-                })}
-              </GradeItensPadrao>
+            {/* Grades Y×Y agrupadas por categoria e aplicação (somente ícone e quantidade) */}
+            <div className="scroll-fino max-h-[240px] space-y-3 overflow-y-auto rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
+              {gruposReceitas.map((grupo) => (
+                <section key={grupo.id}>
+                  <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      {grupo.nome}
+                    </span>
+                    <span className="text-[10px] text-slate-400 tabular-nums">
+                      {grupo.itens.length} {grupo.itens.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  </div>
+                  <GradeItensPadrao colunas={4}>
+                    {grupo.itens.map((r) => {
+                      const check = podeAssarNaFogueira(inventario, r, estado.acesa, { bausProximos });
+                      return (
+                        <SlotItemPadrao
+                          key={r.id}
+                          itemId={r.resultadoId}
+                          quantidade={contarItemComBaus(inventario, bausProximos, r.resultadoId)}
+                          selecionado={receitaAtiva?.id === r.id}
+                          semRecursos={!check.ok}
+                          tamanhoIconeClassName="h-10 w-10"
+                          onClick={() => setReceitaSelId(r.id)}
+                        />
+                      );
+                    })}
+                  </GradeItensPadrao>
+                </section>
+              ))}
             </div>
 
             {/* Painel inferior obrigatório: detalhes, ingredientes e botão Assar */}
@@ -194,7 +213,13 @@ export function MenuFogueira({
                         <IconeItem itemId={defRes.id} className="h-9 w-9" />
                       </div>
                       <div className="min-w-0 flex-1">
-                        <div className="text-sm font-semibold text-slate-100">{defRes.nome}</div>
+                        <div className="flex flex-wrap items-baseline gap-2">
+                          <span className="text-sm font-semibold text-slate-100">{defRes.nome}</span>
+                          <span className="text-[11px] text-slate-400">
+                            {GRUPOS_ORGANIZACAO_ITENS[classificarGrupoItem(defRes.id)].nome} ·{' '}
+                            {obterAplicacaoItem(defRes.id)}
+                          </span>
+                        </div>
                         <p className="mt-0.5 text-xs text-amber-200/90">{receitaAtiva.descricao}</p>
                         <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-2 text-xs tabular-nums">
                           <span

@@ -2496,7 +2496,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'amora_roxa', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Reduz em 50% o consumo de energia em trabalhos de madeira e pedra por 5 minutos.',
+    nota: 'Fome -40 · Energia +25 · Vida +6 · -50% energia em madeira/pedra (5 min).',
   },
   {
     id: 'culinaria_geleia_amora',
@@ -2505,7 +2505,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'geleia_amora',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_vermelha', quantidade: 1 },
     ],
     requerMartelo: false,
@@ -2524,7 +2524,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'amora_branca', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: '+30 de vida imediato.',
+    nota: '+45 de vida imediato.',
   },
   {
     id: 'alquimia_pocao_energia',
@@ -2538,7 +2538,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'mel_silvestre', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: '+50 de energia imediato.',
+    nota: '+75 de energia imediato.',
   },
   {
     id: 'alquimia_pocao_regeneracao',
@@ -2565,7 +2565,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'amora_branca', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Cura veneno imediatamente.',
+    nota: 'Cura veneno imediatamente e restaura +15 de vida.',
   },
   {
     id: 'alquimia_pocao_visao_noturna',
@@ -2592,7 +2592,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'essencia_sombria', quantidade: 2 },
     ],
     requerMartelo: false,
-    nota: 'Monstros não veem você por 30s (atacar cancela).',
+    nota: 'Monstros não veem você por 1 minuto (atacar cancela).',
   },
   {
     id: 'alquimia_pocao_forca',
@@ -2606,7 +2606,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'amora_negra', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: '+5 de dano por 3 minutos.',
+    nota: '+8 de dano por 5 minutos.',
   },
   {
     id: 'alquimia_pocao_pele_pedra',
@@ -2620,7 +2620,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'pedra', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: '+8 de proteção por 3 minutos.',
+    nota: '+12 de proteção por 5 minutos.',
   },
   {
     id: 'alquimia_pocao_purificadora',
@@ -2634,7 +2634,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'flor_lunar', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Remove a corrupção do Cristal de criaturas próximas.',
+    nota: 'Remove a corrupção em raio amplo e restaura +20 de vida.',
   },
   {
     id: 'alquimia_bomba_fogo',
@@ -2648,7 +2648,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'carvao', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Arremesso com dano de fogo em área (18 de dano).',
+    nota: 'Arremesso com dano de fogo em área (28 de dano).',
   },
   // === CULINÁRIA NOVA (17 receitas da Bancada Culinária) ===
   {
@@ -2664,7 +2664,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'cenoura', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -55 · Energia +25 · Vida +6 · Fome cai 30% mais devagar (8 min).',
+    nota: 'Fome -70 · Energia +40 · Vida +14 · Fome cai 30% mais devagar (10 min).',
   },
   {
     id: 'culinaria_caldo_ossos',
@@ -2678,7 +2678,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'erva_medicinal', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -25 · Energia +10 · Vida +12 · Regenera 1 de vida/10s (3 min).',
+    nota: 'Fome -40 · Energia +20 · Vida +18 · Regenera 1 de vida/10s (4 min).',
   },
   {
     id: 'culinaria_cha_amora_azul',
@@ -2692,7 +2692,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'hortela', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -10 · Energia +20 · Vida +2 · Proteção contra frio (5 min).',
+    nota: 'Fome -20 · Energia +35 · Vida +8 · Proteção contra frio (7 min).',
   },
   {
     id: 'culinaria_arroz_coco',
@@ -2706,7 +2706,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'coco', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -45 · Energia +35 · -30% energia ao atacar (4 min).',
+    nota: 'Fome -55 · Energia +50 · Vida +8 · -30% energia ao atacar (6 min).',
   },
   {
     id: 'culinaria_feijoada_javali',
@@ -2721,7 +2721,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'tomate', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -70 · Energia +10 · Vida +8 · +3 de proteção (6 min).',
+    nota: 'Fome -85 · Energia +25 · Vida +16 · +5 de proteção (8 min).',
   },
   {
     id: 'culinaria_nectar_pescador',
@@ -2730,12 +2730,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'nectar_pescador',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'fruta_cacto', quantidade: 1 },
       { itemId: 'mel_silvestre', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -15 · Energia +30 · Chance inicial de pesca 25% (2 min).',
+    nota: 'Fome -25 · Energia +45 · Vida +8 · Chance inicial de pesca 25% (4 min).',
   },
   {
     id: 'culinaria_geleia_dourada',
@@ -2744,12 +2744,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'geleia_dourada',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_dourada', quantidade: 1 },
       { itemId: 'mel_silvestre', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -25 · Energia +50 · Vida +10 · Energia infinita (30s).',
+    nota: 'Fome -40 · Energia +70 · Vida +15 · Energia infinita (45s).',
   },
   {
     id: 'culinaria_sopa_lumina',
@@ -2763,7 +2763,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'brocolis', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -30 · Energia +15 · Emite luz como tocha (5 min).',
+    nota: 'Fome -40 · Energia +30 · Vida +8 · Emite luz como tocha (7 min).',
   },
   {
     id: 'culinaria_cha_lua',
@@ -2777,7 +2777,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'amora_branca', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -5 · Energia +20 · Vida +6 · Revela segredos e rastros (3 min).',
+    nota: 'Fome -15 · Energia +35 · Vida +12 · Revela segredos e rastros (5 min).',
   },
   {
     id: 'culinaria_elixir_fragmento',
@@ -2786,13 +2786,13 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'elixir_fragmento',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'fragmento_sombrio', quantidade: 1 },
       { itemId: 'flor_lunar', quantidade: 1 },
       { itemId: 'mel_silvestre', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Energia +40 · Vida -10 · 2× dano (1 min); depois zera a energia.',
+    nota: 'Energia +65 · Vida -10 · 2× dano (1:30); depois zera a energia.',
   },
   {
     id: 'culinaria_antidoto_amora_branca',
@@ -2801,12 +2801,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'antidoto_amora_branca',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_branca', quantidade: 2 },
       { itemId: 'erva_medicinal', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -10 · Energia +5 · Vida +10 · Remove corrupção do Cristal.',
+    nota: 'Fome -20 · Energia +20 · Vida +25 · Remove corrupção e veneno.',
   },
   {
     id: 'culinaria_vitamina_construtor',
@@ -2815,12 +2815,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'vitamina_construtor',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'banana_selvagem', quantidade: 1 },
       { itemId: 'leite', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -35 · Energia +40 · Vida +3 · -50% energia ao construir/madeira (5 min).',
+    nota: 'Fome -50 · Energia +60 · Vida +10 · -50% energia ao construir/madeira (7 min).',
   },
   {
     id: 'culinaria_pure_abobora',
@@ -2834,7 +2834,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'leite', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -55 · Energia +15 · Vida +4 · Purê cremoso e nutritivo.',
+    nota: 'Fome -65 · Energia +30 · Vida +12 · Purê cremoso e nutritivo.',
   },
   {
     id: 'culinaria_salada_minerador',
@@ -2848,7 +2848,7 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
       { itemId: 'pepino', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -30 · Energia +30 · Vida +2 · 20% chance de minério extra (4 min).',
+    nota: 'Fome -40 · Energia +45 · Vida +8 · 20% chance de minério extra (6 min).',
   },
   {
     id: 'culinaria_suco_coco_banana',
@@ -2857,12 +2857,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'suco_coco_banana',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'coco', quantidade: 1 },
       { itemId: 'banana_selvagem', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -30 · Energia +35 · Vida +2 · -30% energia ao correr e coletar (3 min).',
+    nota: 'Fome -45 · Energia +55 · Vida +8 · -30% energia ao correr e coletar (5 min).',
   },
   {
     id: 'culinaria_refresco_cacto_hortela',
@@ -2871,12 +2871,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'refresco_cacto_hortela',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'fruta_cacto', quantidade: 2 },
       { itemId: 'hortela', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -15 · Energia +30 · Proteção contra o calor (6 min).',
+    nota: 'Fome -25 · Energia +50 · Vida +8 · Proteção contra o calor (10 min).',
   },
   {
     id: 'culinaria_compota_maca',
@@ -2885,12 +2885,12 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'compota_maca',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'tigela_madeira', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'maca_silvestre', quantidade: 2 },
       { itemId: 'mel_silvestre', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -40 · Energia +25 · Vida +6 · Regenera 1 de vida/10s (2 min).',
+    nota: 'Fome -55 · Energia +40 · Vida +12 · Regenera 1 de vida/10s (4 min).',
   },
   // === Fabricação Monstros (Bancada Culinária / Alquimia) ===
   {
@@ -2912,8 +2912,8 @@ export const RECEITAS_BANCADA_CULINARIA: ReceitaForja[] = [
     resultadoId: 'perfume_deserto',
     resultadoQtd: 1,
     ingredientes: [
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'flor_cacto', quantidade: 2 },
-      { itemId: 'tigela_madeira', quantidade: 1 },
     ],
     requerMartelo: false,
     nota: 'Proteção contra o calor por 8 min.',
@@ -2985,7 +2985,7 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'vinho_amora',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_vermelha', quantidade: 4 },
     ],
     requerMartelo: false,
@@ -2998,7 +2998,7 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'vinho_amora_azul',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_azul', quantidade: 4 },
     ],
     requerMartelo: false,
@@ -3011,12 +3011,12 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'vinho_dourado',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_dourada', quantidade: 3 },
       { itemId: 'mel_silvestre', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -10 · Energia +60 · Vida +8 · 20% chance de item raro (5 min).',
+    nota: 'Fome -20 · Energia +80 · Vida +15 · 20% chance de item raro (8 min).',
   },
   {
     id: 'ferm_vinho_sombrio',
@@ -3025,12 +3025,12 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'vinho_sombrio',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_negra', quantidade: 4 },
       { itemId: 'essencia_sombria', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -5 · Energia +30 · Vida -8 · +4 de dano (2 min).',
+    nota: 'Fome -15 · Energia +50 · Vida -6 · +6 de dano (4 min).',
   },
   {
     id: 'ferm_vinho_lua',
@@ -3039,12 +3039,12 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'vinho_lua',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'amora_branca', quantidade: 3 },
       { itemId: 'flor_lunar', quantidade: 1 },
     ],
     requerMartelo: false,
-    nota: 'Fome -5 · Energia +25 · Vida +4 · Visão noturna (5 min).',
+    nota: 'Fome -15 · Energia +45 · Vida +12 · Visão noturna (8 min).',
   },
   {
     id: 'ferm_hidromel',
@@ -3053,7 +3053,7 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'hidromel',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'mel_silvestre', quantidade: 2 },
     ],
     requerMartelo: false,
@@ -3066,7 +3066,7 @@ export const RECEITAS_BARRIL_FERMENTACAO: ReceitaForja[] = [
     resultadoId: 'sidra_maca',
     resultadoQtd: 1,
     ingredientes: [
-      { itemId: 'odre_couro', quantidade: 1 },
+      { itemId: 'frasco_vidro', quantidade: 1 },
       { itemId: 'maca_silvestre', quantidade: 3 },
     ],
     requerMartelo: false,

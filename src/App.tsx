@@ -5588,23 +5588,23 @@ export default function App() {
       mostrarAvisoHud('Visão Noturna ativa por 5:00.');
     } else if (itemId === 'pocao_invisibilidade') {
       setEstadoMagia((e) => ({ ...e, invisibilidadeSeg: DURACOES_ALQUIMIA_SEG.invisibilidade }));
-      mostrarAvisoHud('Invisibilidade ativa por 30s (atacar cancela).');
+      mostrarAvisoHud('Invisibilidade ativa por 1:00 (atacar cancela).');
     } else if (itemId === 'pocao_forca') {
       setEstadoMagia((e) => ({ ...e, forcaSeg: DURACOES_ALQUIMIA_SEG.forca }));
-      mostrarAvisoHud('Poção de Força: +5 de dano por 3:00.');
+      mostrarAvisoHud('Poção de Força: +8 de dano por 5:00.');
     } else if (itemId === 'pocao_pele_pedra') {
       setEstadoMagia((e) => ({ ...e, pelePedraSeg: DURACOES_ALQUIMIA_SEG.pelePedra }));
-      mostrarAvisoHud('Poção de Pele de Pedra: +8 de proteção por 3:00.');
+      mostrarAvisoHud('Poção de Pele de Pedra: +12 de proteção por 5:00.');
     } else if (itemId === 'pocao_purificadora') {
-      const qtd = engineRef.current?.purificarCriaturasProximas(18) ?? 0;
+      const qtd = engineRef.current?.purificarCriaturasProximas(28) ?? 0;
       mostrarAvisoHud(
         qtd > 0
-          ? `Poção Purificadora: ${qtd} criatura(s) corrompida(s) purificada(s)!`
-          : 'Poção Purificadora lançada (nenhuma criatura corrompida próxima).',
+          ? `Poção Purificadora: ${qtd} criatura(s) corrompida(s) purificada(s) (+20 vida)!`
+          : 'Poção Purificadora lançada (+20 vida; nenhuma criatura corrompida próxima).',
       );
     } else if (itemId === 'bomba_fogo') {
-      const r = engineRef.current?.executarEfeitoAreaMagico(4.8, 18, {
-        queimaSeg: 3,
+      const r = engineRef.current?.executarEfeitoAreaMagico(5.5, 28, {
+        queimaSeg: 4,
         corParticula: 0xf97316,
       });
       mostrarAvisoHud(
@@ -5638,6 +5638,8 @@ export default function App() {
     }
     if (rCul.purificarCorrupcao) {
       engineRef.current?.purificarCriaturasProximas(18);
+      venenoRef.current = 0;
+      setVenenoRestanteSeg(0);
     }
     if (rCul.danoDireto && rCul.danoDireto > 0) {
       const dmg = rCul.danoDireto;
@@ -7683,12 +7685,12 @@ export default function App() {
               )}
               {estadoMagia.forcaSeg > 0 && (
                 <div className="flex items-center gap-1.5 rounded-lg border border-red-400/50 bg-[#2b1212]/88 px-2 py-1 text-xs font-semibold text-red-100 shadow-lg">
-                  <span className="tabular-nums">Força +5 · {formatarTempoBuff(estadoMagia.forcaSeg)}</span>
+                  <span className="tabular-nums">Força +8 · {formatarTempoBuff(estadoMagia.forcaSeg)}</span>
                 </div>
               )}
               {estadoMagia.pelePedraSeg > 0 && (
                 <div className="flex items-center gap-1.5 rounded-lg border border-amber-300/50 bg-[#241e12]/88 px-2 py-1 text-xs font-semibold text-amber-100 shadow-lg">
-                  <span className="tabular-nums">Pele de Pedra +8 · {formatarTempoBuff(estadoMagia.pelePedraSeg)}</span>
+                  <span className="tabular-nums">Pele de Pedra +12 · {formatarTempoBuff(estadoMagia.pelePedraSeg)}</span>
                 </div>
               )}
               {estadoMagia.escudoArcanoSeg > 0 && (

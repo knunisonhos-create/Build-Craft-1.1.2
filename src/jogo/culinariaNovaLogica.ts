@@ -150,13 +150,13 @@ export function aplicarBuffCulinario(
   switch (itemId) {
     case 'ensopado_viajante':
       return {
-        estado: { ...atual, fomeLentaSeg: 480 },
-        aviso: 'Ensopado do Viajante: fome cai 30% mais devagar por 8:00.',
+        estado: { ...atual, fomeLentaSeg: 600 },
+        aviso: 'Ensopado do Viajante: fome cai 30% mais devagar por 10:00.',
       };
     case 'caldo_ossos':
       return {
-        estado: { ...atual, regenVidaSeg: Math.max(atual.regenVidaSeg, 180) },
-        aviso: 'Caldo de Ossos: regenera +1 de vida a cada 10s por 3:00.',
+        estado: { ...atual, regenVidaSeg: Math.max(atual.regenVidaSeg, 240) },
+        aviso: 'Caldo de Ossos: regenera +1 de vida a cada 10s por 4:00.',
       };
     case 'peixe_folha_hortela':
       return {
@@ -166,8 +166,8 @@ export function aplicarBuffCulinario(
       };
     case 'cha_amora_azul':
       return {
-        estado: { ...atual, protegeFrioSeg: Math.max(atual.protegeFrioSeg, 300) },
-        aviso: 'Chá Quente de Amora Azul: proteção contra o frio por 5:00.',
+        estado: { ...atual, protegeFrioSeg: Math.max(atual.protegeFrioSeg, 420) },
+        aviso: 'Chá Quente de Amora Azul: proteção contra o frio por 7:00.',
       };
     case 'pao_nozes':
       return {
@@ -190,38 +190,38 @@ export function aplicarBuffCulinario(
       };
     case 'arroz_coco':
       return {
-        estado: { ...atual, descontoAtaqueSeg: 240 },
-        aviso: 'Arroz no Coco: -30% energia ao atacar por 4:00.',
+        estado: { ...atual, descontoAtaqueSeg: 360 },
+        aviso: 'Arroz no Coco: -30% energia ao atacar por 6:00.',
       };
     case 'feijoada_javali':
       return {
         estado: {
           ...atual,
-          protecaoBonus: Math.max(atual.protecaoBonus, 3),
-          protecaoBonusSeg: 360,
+          protecaoBonus: Math.max(atual.protecaoBonus, 5),
+          protecaoBonusSeg: 480,
         },
-        aviso: 'Feijoada de Javali: +3 de proteção por 6:00.',
+        aviso: 'Feijoada de Javali: +5 de proteção por 8:00.',
       };
     case 'nectar_pescador':
       return {
-        estado: { ...atual, pescaBonusSeg: 120 },
-        ativarMinhocaPescaSeg: 120,
-        aviso: 'Néctar do Pescador: chance inicial de pesca em 25% por 2:00.',
+        estado: { ...atual, pescaBonusSeg: 240 },
+        ativarMinhocaPescaSeg: 240,
+        aviso: 'Néctar do Pescador: chance inicial de pesca em 25% por 4:00.',
       };
     case 'geleia_dourada':
       return {
-        estado: { ...atual, energiaInfinitaSeg: 30 },
-        aviso: 'Geleia Dourada: energia infinita por 30s!',
+        estado: { ...atual, energiaInfinitaSeg: 45 },
+        aviso: 'Geleia Dourada: energia infinita por 45s!',
       };
     case 'sopa_lumina':
       return {
-        estado: { ...atual, luzPropriaSeg: 300 },
-        aviso: 'Sopa Lumina: seu personagem emite luz por 5:00.',
+        estado: { ...atual, luzPropriaSeg: 420 },
+        aviso: 'Sopa Lumina: seu personagem emite luz por 7:00.',
       };
     case 'cha_lua':
       return {
-        estado: { ...atual, visaoOcultaSeg: 180 },
-        aviso: 'Chá da Lua: revela segredos e rastros ocultos por 3:00.',
+        estado: { ...atual, visaoOcultaSeg: 300 },
+        aviso: 'Chá da Lua: revela segredos e rastros ocultos por 5:00.',
       };
     case 'torta_veu_sombrio':
       return {
@@ -231,31 +231,31 @@ export function aplicarBuffCulinario(
       };
     case 'elixir_fragmento':
       return {
-        estado: { ...atual, danoDobroSeg: 60 },
+        estado: { ...atual, danoDobroSeg: 90 },
         danoDireto: 10,
-        aviso: 'Elixir do Fragmento: 2× dano por 1:00! (-10 vida; energia zera ao acabar).',
+        aviso: 'Elixir do Fragmento: 2× dano por 1:30! (-10 vida; energia zera ao acabar).',
       };
     case 'antidoto_amora_branca':
       return {
         estado: atual,
         purificarCorrupcao: true,
-        aviso: 'Antídoto de Amora Branca: corrupção do Cristal Sombrio removida!',
+        aviso: 'Antídoto de Amora Branca: corrupção e veneno removidos!',
       };
     case 'vitamina_construtor':
       return {
-        estado: { ...atual, descontoConstrucaoSeg: 300 },
-        ativarSopaTrabalhoSeg: 300,
-        aviso: 'Vitamina do Construtor: -50% energia ao construir e coletar madeira por 5:00.',
+        estado: { ...atual, descontoConstrucaoSeg: 420 },
+        ativarSopaTrabalhoSeg: 420,
+        aviso: 'Vitamina do Construtor: -50% energia ao construir e cortar madeira por 7:00.',
       };
     case 'pure_abobora':
       return {
         estado: atual,
-        aviso: 'Purê de Abóbora: refeição cremosa (+15 energia, +4 vida).',
+        aviso: 'Purê de Abóbora: refeição cremosa (-65 fome, +30 energia, +12 vida).',
       };
     case 'salada_minerador':
       return {
-        estado: { ...atual, minerioExtraSeg: 240 },
-        aviso: 'Salada do Minerador: 20% de chance de minério extra por 4:00.',
+        estado: { ...atual, minerioExtraSeg: 360 },
+        aviso: 'Salada do Minerador: 20% de chance de minério extra por 6:00.',
       };
     case 'torta_maca_noz':
       return {
@@ -278,19 +278,19 @@ export function aplicarBuffCulinario(
       };
     case 'vinho_dourado':
       return {
-        estado: { ...atual, sorteRaroSeg: 300 },
-        aviso: 'Vinho Dourado: 20% de chance de item raro na coleta por 5:00.',
+        estado: { ...atual, sorteRaroSeg: 480 },
+        aviso: 'Vinho Dourado: 20% de chance de item raro na coleta por 8:00.',
       };
     case 'vinho_sombrio':
       return {
-        estado: { ...atual, danoBonus: 4, danoBonusSeg: Math.max(atual.danoBonusSeg, 120) },
-        danoDireto: 8,
-        aviso: 'Vinho Sombrio: +4 de dano por 2:00 (-8 vida).',
+        estado: { ...atual, danoBonus: Math.max(atual.danoBonus, 6), danoBonusSeg: Math.max(atual.danoBonusSeg, 240) },
+        danoDireto: 6,
+        aviso: 'Vinho Sombrio: +6 de dano por 4:00 (-6 vida).',
       };
     case 'vinho_lua':
       return {
-        estado: { ...atual, visaoNoturnaSeg: 300 },
-        aviso: 'Vinho da Lua: visão noturna aprimorada por 5:00.',
+        estado: { ...atual, visaoNoturnaSeg: 480 },
+        aviso: 'Vinho da Lua: visão noturna aprimorada por 8:00.',
       };
     case 'hidromel':
       return {
@@ -305,19 +305,19 @@ export function aplicarBuffCulinario(
       };
     case 'suco_coco_banana':
       return {
-        estado: { ...atual, descontoConstrucaoSeg: Math.max(atual.descontoConstrucaoSeg, 180) },
-        ativarSopaTrabalhoSeg: 180,
-        aviso: 'Suco de Coco e Banana: -30% energia ao correr e coletar por 3:00.',
+        estado: { ...atual, descontoConstrucaoSeg: Math.max(atual.descontoConstrucaoSeg, 300) },
+        ativarSopaTrabalhoSeg: 300,
+        aviso: 'Suco de Coco e Banana: -30% energia ao correr e coletar por 5:00.',
       };
     case 'refresco_cacto_hortela':
       return {
-        estado: { ...atual, protegeCalorSeg: 360 },
-        aviso: 'Refresco de Cacto com Hortelã: proteção contra o calor por 6:00.',
+        estado: { ...atual, protegeCalorSeg: 600 },
+        aviso: 'Refresco de Cacto com Hortelã: proteção contra o calor por 10:00.',
       };
     case 'compota_maca':
       return {
-        estado: { ...atual, regenVidaSeg: Math.max(atual.regenVidaSeg, 120) },
-        aviso: 'Compota de Maçã: regenera +1 de vida a cada 10s por 2:00.',
+        estado: { ...atual, regenVidaSeg: Math.max(atual.regenVidaSeg, 240) },
+        aviso: 'Compota de Maçã: regenera +1 de vida a cada 10s por 4:00.',
       };
     case 'torta_tres_amoras':
       return {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Flame, Hammer, CheckCircle2, AlertTriangle, Minus, Plus, X } from 'lucide-react';
 import {
   CATALOGO_ITENS,
@@ -6,6 +6,13 @@ import {
   type EstadoInventario,
   type TipoItemId,
 } from '../jogo/inventarioLogica';
+import {
+  GRUPOS_ORGANIZACAO_ITENS,
+  agruparPorCategoriaAplicacao,
+  classificarGrupoItem,
+  obterAplicacaoItem,
+  type GrupoOrganizacaoItemId,
+} from '../jogo/organizacaoItensLogica';
 import {
   contarItemComBaus,
   jogadorPossuiItemComBaus,
@@ -86,6 +93,7 @@ export function MenuForja({
     ehBancadaMagia;
   const [aba, setAba] = useState<'fundicao' | 'forja'>(ehMesa ? 'forja' : 'fundicao');
   const [abaCulinaria, setAbaCulinaria] = useState<'culinaria' | 'fermentacao' | 'magia'>('culinaria');
+  const [filtroGrupo, setFiltroGrupo] = useState<'todos' | GrupoOrganizacaoItemId>('todos');
   const [receitaSelId, setReceitaSelId] = useState<string | null>(null);
   const [saidaSelId, setSaidaSelId] = useState<TipoItemId | null>(null);
   const [qtdFila, setQtdFila] = useState(1);
@@ -94,17 +102,38 @@ export function MenuForja({
   const temBarrilFermentacao = jogadorPossuiItemComBaus(inventario, bausProximos, 'barril_fermentacao');
   const temBancadaMagia = jogadorPossuiItemComBaus(inventario, bausProximos, 'bancada_magia');
   const ehFerro = forja.tipo === 'forja_ferro';
-  const receitas = ehCulinaria
-    ? obterReceitasForja(
-        abaCulinaria === 'fermentacao'
-          ? 'barril_fermentacao'
-          : abaCulinaria === 'magia'
-            ? 'bancada_magia'
-            : 'bancada_culinaria',
-      )
-    : ehMesa
-      ? obterReceitasForja(forja.tipo)
-      : obterReceitasForja(forja.tipo).filter((r) => r.categoriaForja === aba);
+  const receitasBase = useMemo(
+    () =>
+      ehCulinaria
+        ? obterReceitasForja(
+            abaCulinaria === 'fermentacao'
+              ? 'barril_fermentacao'
+              : abaCulinaria === 'magia'
+                ? 'bancada_magia'
+                : 'bancada_culinaria',
+          )
+        : ehMesa
+          ? obterReceitasForja(forja.tipo)
+          : obterReceitasForja(forja.tipo).filter((r) => r.categoriaForja === aba),
+    [ehCulinaria, abaCulinaria, ehMesa, forja.tipo, aba],
+  );
+  const gruposTodos = useMemo(
+    () => agruparPorCategoriaAplicacao(receitasBase, (r) => r.resultadoId),
+    [receitasBase],
+  );
+  const filtroGrupoEfetivo =
+    filtroGrupo !== 'todos' && gruposTodos.some((g) => g.id === filtroGrupo) ? filtroGrupo : 'todos';
+  const gruposVisiveis = useMemo(
+    () =>
+      filtroGrupoEfetivo === 'todos'
+        ? gruposTodos
+        : gruposTodos.filter((g) => g.id === filtroGrupoEfetivo),
+    [gruposTodos, filtroGrupoEfetivo],
+  );
+  const receitas = useMemo(
+    () => gruposVisiveis.flatMap((g) => g.itens),
+    [gruposVisiveis],
+  );
   const receitaAtiva = receitas.find((r) => r.id === receitaSelId) ?? receitas[0] ?? null;
   const martelo = obterMarteloDoJogador(inventario, bausProximos);
   const defMartelo = martelo ? CATALOGO_ITENS[martelo] : null;
@@ -120,10 +149,6 @@ export function MenuForja({
   const receitaNaFila = encontrarReceitaEstacaoPorId(forja.receitaId) ?? null;
   const progressoFrac = Math.max(0, Math.min(1, progressoMs / TEMPO_PRODUCAO_ESTACAO_MS));
   const segRestantes = Math.max(0, (TEMPO_PRODUCAO_ESTACAO_MS - progressoMs) / 1000).toFixed(1);
-
-  const totalCelulas = receitas.length;
-  const totalSlots = Math.max(12, Math.ceil(totalCelulas / 6) * 6);
-  const slotsVazios = Math.max(0, totalSlots - totalCelulas);
 
   const maxQtd = receitaAtiva ? maxFabricavelNaForja(inventario, receitaAtiva, { custoZero, bausProximos }) : 0;
   const qtdEfetiva = maxQtd > 0 ? Math.min(Math.max(1, qtdFila), maxQtd) : 1;
@@ -218,6 +243,7 @@ export function MenuForja({
                   type="button"
                   onClick={() => {
                     setAbaCulinaria('culinaria');
+                    setFiltroGrupo('todos');
                     setReceitaSelId(null);
                     setMensagem(null);
                   }}
@@ -240,6 +266,7 @@ export function MenuForja({
                   onClick={() => {
                     if (!temBarrilFermentacao) return;
                     setAbaCulinaria('fermentacao');
+                    setFiltroGrupo('todos');
                     setReceitaSelId(null);
                     setMensagem(null);
                   }}
@@ -264,6 +291,7 @@ export function MenuForja({
                   onClick={() => {
                     if (!temBancadaMagia) return;
                     setAbaCulinaria('magia');
+                    setFiltroGrupo('todos');
                     setReceitaSelId(null);
                     setMensagem(null);
                   }}
@@ -288,6 +316,7 @@ export function MenuForja({
                   type="button"
                   onClick={() => {
                     setAba('fundicao');
+                    setFiltroGrupo('todos');
                     setReceitaSelId(null);
                     setSaidaSelId(null);
                     setMensagem(null);
@@ -305,6 +334,7 @@ export function MenuForja({
                   type="button"
                   onClick={() => {
                     setAba('forja');
+                    setFiltroGrupo('todos');
                     setReceitaSelId(null);
                     setSaidaSelId(null);
                     setMensagem(null);
@@ -336,33 +366,89 @@ export function MenuForja({
             </div>
           )}
 
-          {/* Grade Y×Y somente com ícone e quantidade (sem texto e sem botão dentro do slot) */}
-          <div className="scroll-fino min-h-0 flex-1 overflow-y-auto rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
-            <GradeItensPadrao colunas={6}>
-              {receitas.map((rec) => {
-                const check = podeFabricarNaForja(inventario, rec, { custoZero, bausProximos });
-                return (
-                  <SlotItemPadrao
-                    key={rec.id}
-                    itemId={rec.resultadoId}
-                    quantidade={contarItemComBaus(inventario, bausProximos, rec.resultadoId)}
-                    selecionado={!saidaSelecionada && receitaAtiva?.id === rec.id}
-                    semRecursos={!check.ok}
-                    tamanhoIconeClassName="h-10 w-10"
-                    ariaLabel={`Receita: ${CATALOGO_ITENS[rec.resultadoId].nome}`}
-                    onClick={() => {
-                      setSaidaSelId(null);
-                      setReceitaSelId(rec.id);
-                      setQtdFila(1);
-                      setMensagem(null);
-                    }}
-                  />
-                );
-              })}
-              {Array.from({ length: slotsVazios }, (_, i) => (
-                <SlotItemPadrao key={`vazio-${i}`} itemId={null} />
+          {gruposTodos.length >= 2 && (
+            <div className="mb-2.5 flex flex-wrap gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setFiltroGrupo('todos');
+                  setReceitaSelId(null);
+                  setMensagem(null);
+                }}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
+                  filtroGrupoEfetivo === 'todos'
+                    ? 'border-[#f4c668]/60 bg-[#f4c668]/15 text-[#f4c668]'
+                    : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Todos ({receitasBase.length})
+              </button>
+              {gruposTodos.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => {
+                    setFiltroGrupo(g.id);
+                    setReceitaSelId(null);
+                    setMensagem(null);
+                  }}
+                  className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition whitespace-nowrap ${
+                    filtroGrupoEfetivo === g.id
+                      ? 'border-[#f4c668]/60 bg-[#f4c668]/15 text-[#f4c668]'
+                      : 'border-white/10 bg-white/5 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {g.nome} ({g.itens.length})
+                </button>
               ))}
-            </GradeItensPadrao>
+            </div>
+          )}
+
+          {/* Grades Y×Y agrupadas por categoria e aplicação (somente ícone e quantidade nos slots) */}
+          <div className="scroll-fino min-h-0 flex-1 space-y-3 overflow-y-auto rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
+            {gruposVisiveis.map((grupo) => {
+              const slotsVaziosGrupo =
+                gruposVisiveis.length === 1
+                  ? Math.max(0, Math.max(12, Math.ceil(grupo.itens.length / 6) * 6) - grupo.itens.length)
+                  : 0;
+              return (
+                <section key={grupo.id}>
+                  <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                    <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                      {grupo.nome}
+                    </span>
+                    <span className="text-[10px] text-slate-400 tabular-nums">
+                      {grupo.itens.length} {grupo.itens.length === 1 ? 'item' : 'itens'}
+                    </span>
+                  </div>
+                  <GradeItensPadrao colunas={6}>
+                    {grupo.itens.map((rec) => {
+                      const check = podeFabricarNaForja(inventario, rec, { custoZero, bausProximos });
+                      return (
+                        <SlotItemPadrao
+                          key={rec.id}
+                          itemId={rec.resultadoId}
+                          quantidade={contarItemComBaus(inventario, bausProximos, rec.resultadoId)}
+                          selecionado={!saidaSelecionada && receitaAtiva?.id === rec.id}
+                          semRecursos={!check.ok}
+                          tamanhoIconeClassName="h-10 w-10"
+                          ariaLabel={`Receita: ${CATALOGO_ITENS[rec.resultadoId].nome}`}
+                          onClick={() => {
+                            setSaidaSelId(null);
+                            setReceitaSelId(rec.id);
+                            setQtdFila(1);
+                            setMensagem(null);
+                          }}
+                        />
+                      );
+                    })}
+                    {Array.from({ length: slotsVaziosGrupo }, (_, i) => (
+                      <SlotItemPadrao key={`vazio-${grupo.id}-${i}`} itemId={null} />
+                    ))}
+                  </GradeItensPadrao>
+                </section>
+              );
+            })}
           </div>
 
           {/* Painel inferior obrigatório: informações, ingredientes e botão da receita */}
@@ -415,7 +501,8 @@ export function MenuForja({
                           {defRes.nome}
                         </span>
                         <span className="text-xs text-slate-400 tabular-nums">
-                          {LABEL_CATEGORIA_ECONOMIA[defRes.categoriaEconomia]}
+                          {GRUPOS_ORGANIZACAO_ITENS[classificarGrupoItem(defRes.id)].nome} ·{' '}
+                          {obterAplicacaoItem(defRes.id)}
                           {receitaAtiva.resultadoQtd > 1 ? ` · Produz ${receitaAtiva.resultadoQtd} un.` : ''}
                           {` · 2s por produção · Prontos: ${prontosTotal} un.`}
                         </span>

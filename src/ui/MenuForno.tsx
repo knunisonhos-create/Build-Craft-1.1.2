@@ -1,10 +1,16 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Minus, Plus, X } from 'lucide-react';
 import {
   CATALOGO_ITENS,
   RECEITAS_FORNO_SIMPLES,
   type EstadoInventario,
 } from '../jogo/inventarioLogica';
+import {
+  GRUPOS_ORGANIZACAO_ITENS,
+  agruparPorCategoriaAplicacao,
+  classificarGrupoItem,
+  obterAplicacaoItem,
+} from '../jogo/organizacaoItensLogica';
 import {
   contarItemComBaus,
   jogadorPossuiItemComBaus,
@@ -101,6 +107,10 @@ export function MenuForno({
       ? prontosLista.find((item) => item.itemId === selecao.itemId) ?? null
       : null;
 
+  const gruposReceitas = useMemo(
+    () => agruparPorCategoriaAplicacao(RECEITAS_FORNO_SIMPLES, (r) => r.resultadoId),
+    [],
+  );
   const tempoMs = (receitaAtiva.tempoSegundos ?? 2) * 1000;
   const tempoBaseMs = TEMPO_PRODUCAO_ESTACAO_MS;
   const temPederneira = jogadorPossuiItemComBaus(inventario, bausProximos, 'pederneira_pedra');
@@ -157,28 +167,40 @@ export function MenuForno({
             />
           </div>
 
-          {/* Grade padrão somente-ícone (receitas de tijolos) */}
-          <div className="rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
-            <GradeItensPadrao colunas={4}>
-              {RECEITAS_FORNO_SIMPLES.map((rec) => {
-                const recMax = maxFabricavelReceitaComBaus(inventario, rec, { custoZero, bausProximos });
-                const recId = rec.id as ReceitaFornoSimplesId;
-                return (
-                  <SlotItemPadrao
-                    key={rec.id}
-                    itemId={rec.resultadoId}
-                    quantidade={contarItemComBaus(inventario, bausProximos, rec.resultadoId)}
-                    selecionado={selecao.tipo === 'receita' && selecao.receitaId === recId}
-                    semRecursos={recMax <= 0}
-                    ariaLabel={`Receita: ${CATALOGO_ITENS[rec.resultadoId].nome}`}
-                    onClick={() => {
-                      setSelecao({ tipo: 'receita', receitaId: recId });
-                      setQtd(1);
-                    }}
-                  />
-                );
-              })}
-            </GradeItensPadrao>
+          {/* Grades padrão somente-ícone agrupadas por categoria e aplicação */}
+          <div className="space-y-3 rounded-lg border border-white/10 bg-[#121c26]/90 p-3">
+            {gruposReceitas.map((grupo) => (
+              <section key={grupo.id}>
+                <div className="mb-1.5 flex items-center justify-between border-b border-white/10 pb-1">
+                  <span className="text-[11px] font-semibold uppercase tracking-wide text-amber-200/90">
+                    {grupo.nome}
+                  </span>
+                  <span className="text-[10px] text-slate-400 tabular-nums">
+                    {grupo.itens.length} {grupo.itens.length === 1 ? 'item' : 'itens'}
+                  </span>
+                </div>
+                <GradeItensPadrao colunas={4}>
+                  {grupo.itens.map((rec) => {
+                    const recMax = maxFabricavelReceitaComBaus(inventario, rec, { custoZero, bausProximos });
+                    const recId = rec.id as ReceitaFornoSimplesId;
+                    return (
+                      <SlotItemPadrao
+                        key={rec.id}
+                        itemId={rec.resultadoId}
+                        quantidade={contarItemComBaus(inventario, bausProximos, rec.resultadoId)}
+                        selecionado={selecao.tipo === 'receita' && selecao.receitaId === recId}
+                        semRecursos={recMax <= 0}
+                        ariaLabel={`Receita: ${CATALOGO_ITENS[rec.resultadoId].nome}`}
+                        onClick={() => {
+                          setSelecao({ tipo: 'receita', receitaId: recId });
+                          setQtd(1);
+                        }}
+                      />
+                    );
+                  })}
+                </GradeItensPadrao>
+              </section>
+            ))}
           </div>
 
           {/* Painel inferior obrigatório: detalhes, ingredientes e botão */}
@@ -217,7 +239,8 @@ export function MenuForno({
                       {CATALOGO_ITENS[receitaAtiva.resultadoId].nome}
                     </div>
                     <div className="text-xs text-slate-400 tabular-nums">
-                      Tempo de fabricação: {Math.round(tempoMs / 1000)}s por unidade · Prontos no forno:{' '}
+                      {GRUPOS_ORGANIZACAO_ITENS[classificarGrupoItem(receitaAtiva.resultadoId)].nome} ·{' '}
+                      {obterAplicacaoItem(receitaAtiva.resultadoId)} · {Math.round(tempoMs / 1000)}s/un. · Prontos:{' '}
                       {totalProntos} un.
                     </div>
                     {receitaAtiva.nota && (

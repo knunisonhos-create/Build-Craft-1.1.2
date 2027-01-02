@@ -30,6 +30,7 @@ export type HabilidadeId =
   | 'tiro_certo'
   | 'pele_dura'
   | 'folego'
+  | 'vigor'
   | 'maos_habeis'
   | 'olho_cacador'
   // Anel 2
@@ -109,6 +110,7 @@ export interface BonusHabilidades {
   xpMult: number;
   danoCorpoMult: number;
   danoArcoMult: number;
+  arcoCargaVelMult: number;
   danoGlobalMult: number;
   danoNoturnoMult: number;
   danoChefeMult: number;
@@ -121,6 +123,7 @@ export interface BonusHabilidades {
   danoRecebidoMult: number;
   escudoReducaoExtraPct: number;
   energiaRegenMult: number;
+  energiaCustoMult: number;
   fomeSonoQuedaMult: number;
   coletaVelMult: number;
   picaretaVelMult: number;
@@ -263,6 +266,7 @@ const ANEL_1: HabilidadeId[] = [
   'golpe_preciso',
   'tiro_certo',
   'pele_dura',
+  'vigor',
   'folego',
   'maos_habeis',
   'olho_cacador',
@@ -334,17 +338,17 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     x: 0,
     y: 0,
     descricao: 'Origem da sua jornada. Concede +5% de XP ganho em combates e missões.',
-    descricaoPotencializada: 'Potencializado (todos os 6 vizinhos): bônus de XP sobe para +15%!',
+    descricaoPotencializada: 'Potencializado (todos os 7 vizinhos): bônus de XP sobe para +15%!',
     custo: 0,
   },
 
-  // Anel 1 (6)
+  // Anel 1 (7)
   {
     id: 'golpe_preciso',
     nome: 'Golpe Preciso',
     anel: 1,
     categoria: 'combate',
-    ...posAnel(1, 0, 6),
+    ...posAnel(1, 0, 7),
     descricao: '+8% de dano com armas corpo a corpo.',
     descricaoPotencializada: 'Potencializado: +16% de dano corpo a corpo.',
   },
@@ -353,25 +357,34 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     nome: 'Tiro Certo',
     anel: 1,
     categoria: 'combate',
-    ...posAnel(1, 1, 6),
-    descricao: '+8% de dano com arco.',
-    descricaoPotencializada: 'Potencializado: +16% de dano com arco.',
+    ...posAnel(1, 1, 7),
+    descricao: 'Carrega o tiro de flecha 30% mais rápido.',
+    descricaoPotencializada: 'Potencializado: carrega o tiro de flecha 50% mais rápido.',
   },
   {
     id: 'pele_dura',
     nome: 'Pele Dura',
     anel: 1,
     categoria: 'sobrevivencia',
-    ...posAnel(1, 2, 6),
+    ...posAnel(1, 2, 7),
     descricao: '-6% de dano recebido.',
     descricaoPotencializada: 'Potencializado: -12% de dano recebido.',
+  },
+  {
+    id: 'vigor',
+    nome: 'Vigor',
+    anel: 1,
+    categoria: 'sobrevivencia',
+    ...posAnel(1, 3, 7),
+    descricao: 'Consome 25% menos energia em ações e combate.',
+    descricaoPotencializada: 'Potencializado: consome 40% menos energia em ações e combate.',
   },
   {
     id: 'folego',
     nome: 'Fôlego',
     anel: 1,
     categoria: 'sobrevivencia',
-    ...posAnel(1, 3, 6),
+    ...posAnel(1, 4, 7),
     descricao: 'Energia regenera 15% mais rápido.',
     descricaoPotencializada: 'Potencializado: energia regenera 30% mais rápido.',
   },
@@ -380,7 +393,7 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     nome: 'Mãos Hábeis',
     anel: 1,
     categoria: 'coleta',
-    ...posAnel(1, 4, 6),
+    ...posAnel(1, 5, 7),
     descricao: 'Coleta de recursos 10% mais rápida.',
     descricaoPotencializada: 'Potencializado: coleta de recursos 20% mais rápida.',
   },
@@ -389,7 +402,7 @@ const SPECS_BASE: SpecSemVizinhos[] = [
     nome: 'Olho de Caçador',
     anel: 1,
     categoria: 'exploracao',
-    ...posAnel(1, 5, 6),
+    ...posAnel(1, 6, 7),
     descricao: 'Exibe barra de vida sobre monstros hostis próximos.',
     descricaoPotencializada: 'Potencializado: aumenta o alcance das barras de vida sobre monstros.',
   },
@@ -1109,8 +1122,8 @@ export function calcularBonusHabilidades(estado: EstadoHabilidades): BonusHabili
   let danoCorpo = 1;
   if (tem('golpe_preciso')) danoCorpo += pot('golpe_preciso') ? 0.16 : 0.08;
 
-  let danoArco = 1;
-  if (tem('tiro_certo')) danoArco += pot('tiro_certo') ? 0.16 : 0.08;
+  const danoArco = 1;
+  const arcoCargaVel = tem('tiro_certo') ? (pot('tiro_certo') ? 1.5 : 1.3) : 1;
 
   let danoGlobal = 1;
   if (tem('mestre_armas')) danoGlobal += pot('mestre_armas') ? 0.2 : 0.1;
@@ -1126,6 +1139,7 @@ export function calcularBonusHabilidades(estado: EstadoHabilidades): BonusHabili
     xpMult: pot('centro') ? 1.15 : 1.05,
     danoCorpoMult: danoCorpo,
     danoArcoMult: danoArco,
+    arcoCargaVelMult: arcoCargaVel,
     danoGlobalMult: danoGlobal,
     danoNoturnoMult: tem('cacador_noturno') ? (pot('cacador_noturno') ? 1.24 : 1.12) : 1,
     danoChefeMult: tem('cacador_chefes') ? (pot('cacador_chefes') ? 1.35 : 1.2) : 1,
@@ -1138,6 +1152,7 @@ export function calcularBonusHabilidades(estado: EstadoHabilidades): BonusHabili
     danoRecebidoMult: danoRecebido,
     escudoReducaoExtraPct: tem('bloqueio_firme') ? (pot('bloqueio_firme') ? 35 : 20) : 0,
     energiaRegenMult: tem('folego') ? (pot('folego') ? 1.3 : 1.15) : 1,
+    energiaCustoMult: tem('vigor') ? (pot('vigor') ? 0.6 : 0.75) : 1,
     fomeSonoQuedaMult: tem('resistencia') ? (pot('resistencia') ? 0.76 : 0.88) : 1,
     coletaVelMult: coletaVel,
     picaretaVelMult: tem('minerador') ? (pot('minerador') ? 1.28 : 1.15) : 1,

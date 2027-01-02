@@ -3349,7 +3349,7 @@ export class EngineIlha {
     const val = Number.isFinite(mult) && mult > 0 ? mult : 1;
     if (this.custoEnergiaClimaMult === val) return;
     this.custoEnergiaClimaMult = val;
-    this.cameraFP.definirMultiplicadorCustoEnergia(val);
+    this.atualizarMultiplicadoresEnergia();
   }
 
   ativarFuriaCombate(duracaoSeg: number, bonusPct: number): void {
@@ -3632,7 +3632,9 @@ export class EngineIlha {
         this.adornoEfeitos.multRegenEnergia *
         (this.bonusHabilidades?.energiaRegenMult ?? 1),
     );
-    this.cameraFP.definirMultiplicadorCustoEnergia(this.custoEnergiaClimaMult);
+    this.cameraFP.definirMultiplicadorCustoEnergia(
+      this.custoEnergiaClimaMult * (this.bonusHabilidades?.energiaCustoMult ?? 1),
+    );
   }
 
   private calcularRaioRadarMonstros(raioBase = RAIO_RADAR_MONSTROS_BRINCOS): number {
@@ -4925,7 +4927,11 @@ export class EngineIlha {
           this.callbacks.onAvisoColeta?.('Sem flechas! Fabrique flechas na Mesa de Artesanato.');
           return true;
         }
-        const temEnergia = this.cameraFP.obterEnergia() >= paramsArma.custoEnergia;
+        const custoEfArco =
+          paramsArma.custoEnergia *
+          this.custoEnergiaClimaMult *
+          (this.bonusHabilidades?.energiaCustoMult ?? 1);
+        const temEnergia = this.cameraFP.obterEnergia() >= custoEfArco;
         if (!temEnergia) {
           this.callbacks.onAvisoColeta?.('Sem energia! Coma ou descanse para puxar o arco.');
           return true;
@@ -11135,7 +11141,11 @@ export class EngineIlha {
         if (!this.cameraFP.pointerLockAtivo || this.inputBloqueadoUI) {
           this.cancelarArcoAtivo();
         } else {
-          this.estadoArco = atualizarPuxadaArco(this.estadoArco, dt);
+          this.estadoArco = atualizarPuxadaArco(
+            this.estadoArco,
+            dt,
+            this.bonusHabilidades?.arcoCargaVelMult ?? 1,
+          );
           this.armaFP.definirTensaoArco(this.estadoArco.tensao);
           if (Math.abs(this.estadoArco.tensao - this.ultimaTensaoArcoEmitida) >= 0.02) {
             this.ultimaTensaoArcoEmitida = this.estadoArco.tensao;

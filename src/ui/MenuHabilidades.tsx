@@ -85,6 +85,8 @@ function iconePorHabilidade(id: HabilidadeId) {
     case 'passo_leve':
     case 'equilibrio':
       return Wind;
+    case 'vigor':
+      return Zap;
     case 'resistencia':
     case 'cura_rapida':
       return HeartPulse;
